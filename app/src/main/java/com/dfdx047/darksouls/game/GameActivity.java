@@ -59,6 +59,7 @@ public class GameActivity extends SDLActivity {
     private static final String TAG = "DarkSoulsGame";
     private SoulsGame mGame = SoulsGame.DS1;
     private GameOverlay mOverlay;
+    private AutoPilot mAutoPilot;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,6 +102,10 @@ public class GameActivity extends SDLActivity {
         if (mLayout != null) {
             mOverlay = new GameOverlay(this, mGame);
             mOverlay.attachTo(mLayout);
+        }
+        if (com.dfdx047.darksouls.BuildConfig.DEBUG) {
+            mAutoPilot = new AutoPilot(this);
+            mAutoPilot.register();
         }
 
         try {
@@ -185,6 +190,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         if (mOverlay != null) mOverlay.onDestroy();
+        if (mAutoPilot != null) mAutoPilot.unregister();
         super.onDestroy();
     }
 

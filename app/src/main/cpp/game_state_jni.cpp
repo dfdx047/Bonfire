@@ -3,7 +3,10 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include <rex/audio/audio_system.h>
 #include <rex/audio/downmix.h>
@@ -14,6 +17,10 @@ extern std::atomic<bool> g_souls_pause;
 extern std::mutex g_souls_pause_mu;
 extern std::condition_variable g_souls_pause_cv;
 extern std::atomic<uint64_t> g_souls_frames;
+extern std::atomic<bool> g_souls_bench;
+extern std::mutex g_souls_bench_mu;
+extern std::vector<int64_t> g_souls_bench_ns;
+int SoulsPinThreads(uint64_t mask, const std::string& prefixes);
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
@@ -57,6 +64,51 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetVolume(JNIEnv*, jclass,
   const int p = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
   const float linear = (p / 100.0f) * (p / 100.0f);
   rex::audio::SetOutputGain(linear);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dfdx047_darksouls_game_NativeGameState_nativeBenchStart(JNIEnv*, jclass) {
+  {
+    std::lock_guard<std::mutex> lock(g_souls_bench_mu);
+    g_souls_bench_ns.clear();
+    g_souls_bench_ns.reserve(1 << 16);
+  }
+  g_souls_bench.store(true, std::memory_order_relaxed);
+}
+
+// Para a medicao e grava em `path` o intervalo entre VdSwaps seguidos, um por linha (ms).
+// Devolve quantos intervalos gravou (-1 se nao abriu o arquivo).
+extern "C" JNIEXPORT jint JNICALL
+Java_com_dfdx047_darksouls_game_NativeGameState_nativeBenchStop(JNIEnv* env, jclass, jstring path) {
+  g_souls_bench.store(false, std::memory_order_relaxed);
+  std::vector<int64_t> ns;
+  {
+    std::lock_guard<std::mutex> lock(g_souls_bench_mu);
+    ns.swap(g_souls_bench_ns);
+  }
+  const char* p = env->GetStringUTFChars(path, nullptr);
+  FILE* f = std::fopen(p, "w");
+  env->ReleaseStringUTFChars(path, p);
+  if (!f) return -1;
+  jint written = 0;
+  for (size_t i = 1; i < ns.size(); ++i) {
+    std::fprintf(f, "%.3f\n", double(ns[i] - ns[i - 1]) / 1.0e6);
+    ++written;
+  }
+  std::fclose(f);
+  return written;
+}
+
+// Fixa as threads do processo cujo nome comeca por um dos prefixos (separados por virgula; "*" =
+// todas) nos CPUs de `mask`. Devolve quantas threads mudou.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_dfdx047_darksouls_game_NativeGameState_nativePinThreads(JNIEnv* env, jclass, jlong mask,
+                                                                 jstring prefixes) {
+  const char* p = env->GetStringUTFChars(prefixes, nullptr);
+  std::string list(p);
+  env->ReleaseStringUTFChars(prefixes, p);
+  const int changed = SoulsPinThreads(static_cast<uint64_t>(mask), list);
+  return changed;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

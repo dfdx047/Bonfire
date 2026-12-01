@@ -16,6 +16,27 @@ object NativeGameState {
     @JvmStatic
     private external fun nativeInvokeCommand(name: String, args: String): Boolean
 
+    @JvmStatic
+    private external fun nativeBenchStart()
+
+    @JvmStatic
+    private external fun nativeBenchStop(path: String): Int
+
+    @JvmStatic
+    private external fun nativePinThreads(mask: Long, prefixes: String): Int
+
+    /** Fixa as threads cujo nome comeca por um dos [prefixes] (virgulas; "*" = todas) nos CPUs de [mask]. */
+    fun pinThreads(mask: Long, prefixes: String): Int =
+        runCatching { nativePinThreads(mask, prefixes) }.getOrDefault(-1)
+
+    /** Medicao de frames (AutoPilot, tools/bench.sh): grava o instante de cada VdSwap. */
+    fun benchStart() {
+        runCatching { nativeBenchStart() }
+    }
+
+    /** Para a medicao e grava os intervalos entre frames (ms, um por linha) em [path]. */
+    fun benchStop(path: String): Int = runCatching { nativeBenchStop(path) }.getOrDefault(-1)
+
     fun setPaused(paused: Boolean) {
         runCatching { nativeSetPaused(paused) }
     }
