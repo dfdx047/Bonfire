@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Launcher – Fogueira</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&amp;family=Cormorant+Garamond:ital,wght@0,500;1,500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+.ember{position:absolute;bottom:40px;width:3px;height:3px;border-radius:50%;background:#ffa24a;box-shadow:0 0 6px 2px rgba(255,120,40,.7);animation:rise ease-out infinite;pointer-events:none}
+@keyframes rise{0%{transform:translate(0,0);opacity:0}10%{opacity:1}100%{transform:translate(-30px,-520px);opacity:0}}
+@keyframes glow{0%,100%{opacity:.75;transform:translateX(-50%) scale(1)}40%{opacity:1;transform:translateX(-50%) scale(1.06)}70%{opacity:.85;transform:translateX(-50%) scale(.97)}}
+.fire{animation:glow 2.6s ease-in-out infinite}
+button.half{all:unset;cursor:pointer;position:absolute;top:0;bottom:0;width:50%;overflow:hidden}
+.menu a{color:#b3aa9a;text-decoration:none;padding:12px 6px}
+.menu a:hover{color:#ffcf99}
+</style>
+</helmet>
+<div style="width:1280px;height:720px;position:relative;overflow:hidden;background:#050505;font-family:'Cormorant Garamond',serif;color:#d9d2c3">
+
+  <button class="half" aria-label="Escolher Dark Souls" onClick="{{pick1}}" style="left:0">
+    <img src="./assets/b7997cbdda4c3ac9c48ed8b1e7c880b2.jpg" alt="" style="width:100%;height:100%;object-fit:cover;object-position:center 20%;filter:{{f1}};transform:scale({{s1}});transition:filter .7s,transform 1.2s ease">
+  </button>
+  <button class="half" aria-label="Escolher Dark Souls II" onClick="{{pick2}}" style="left:50%">
+    <img src="./assets/a69bbf6a5d3eb47441376c651940fa4b.jpg" alt="" style="width:100%;height:100%;object-fit:cover;object-position:center 30%;filter:{{f2}};transform:scale({{s2}});transition:filter .7s,transform 1.2s ease">
+  </button>
+
+  <div style="position:absolute;inset:0;background:radial-gradient(ellipse 75% 85% at 50% 45%,rgba(0,0,0,0) 40%,rgba(0,0,0,.85) 100%),linear-gradient(180deg,rgba(0,0,0,0) 50%,rgba(0,0,0,.9) 100%);pointer-events:none"></div>
+
+  <div aria-hidden="true" style="position:absolute;left:50%;top:0;bottom:0;width:3px;transform:translateX(-50%);background:linear-gradient(180deg,#000 0%,#1a120c 55%,#8a3a12 100%);box-shadow:0 0 0 1px #000;pointer-events:none"></div>
+
+  <div class="fire" aria-hidden="true" style="position:absolute;left:50%;bottom:-140px;width:520px;height:300px;border-radius:50%;background:radial-gradient(ellipse at 50% 60%,rgba(255,150,60,.75) 0%,rgba(230,90,20,.35) 35%,rgba(120,30,0,0) 70%);pointer-events:none"></div>
+
+  <svg aria-hidden="true" width="40" height="150" viewBox="0 0 40 150" style="position:absolute;left:50%;bottom:58px;transform:translateX(-50%) rotate(-6deg);pointer-events:none">
+    <path d="M20 4 L20 120" stroke="#2b221b" stroke-width="5" stroke-linecap="round"></path>
+    <path d="M20 4 L20 120" stroke="#ffb066" stroke-width="1" opacity=".55"></path>
+    <path d="M6 30 L34 30" stroke="#2b221b" stroke-width="5" stroke-linecap="round"></path>
+    <path d="M20 10 L20 26" stroke="#5a4636" stroke-width="3"></path>
+  </svg>
+
+  <div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none">
+    <span class="ember" style="left:49%;animation-duration:4s;animation-delay:-1s"></span>
+    <span class="ember" style="left:50%;animation-duration:5s;animation-delay:-3s"></span>
+    <span class="ember" style="left:51%;animation-duration:3.5s;animation-delay:-2s"></span>
+    <span class="ember" style="left:48.5%;animation-duration:6s;animation-delay:-4s"></span>
+    <span class="ember" style="left:50.5%;animation-duration:4.5s;animation-delay:-.5s"></span>
+    <span class="ember" style="left:51.5%;animation-duration:5.5s;animation-delay:-5s"></span>
+  </div>
+
+  <div style="position:absolute;left:0;width:50%;top:72px;display:flex;flex-direction:column;align-items:center;gap:8px;opacity:{{o1}};transition:opacity .6s;pointer-events:none">
+    <div style="font-family:'Cinzel',serif;font-weight:600;font-size:46px;letter-spacing:.1em;line-height:1;color:#ece4d2;text-shadow:0 2px 20px #000">DARK SOULS</div>
+    <div style="font-style:italic;font-size:19px;color:#b3aa9a">Port do Xbox 360</div>
+  </div>
+  <div style="position:absolute;left:50%;width:50%;top:72px;display:flex;flex-direction:column;align-items:center;gap:8px;opacity:{{o2}};transition:opacity .6s;pointer-events:none">
+    <div style="font-family:'Cinzel',serif;font-weight:600;font-size:46px;letter-spacing:.1em;line-height:1;color:#ece4d2;text-shadow:0 2px 20px #000">DARK SOULS II</div>
+    <div style="font-style:italic;font-size:19px;color:#b3aa9a">Port do Xbox 360</div>
+  </div>
+
+  <nav class="menu" aria-label="Menu" style="position:absolute;left:0;right:0;bottom:14px;display:flex;justify-content:center;gap:56px;font-family:'Cinzel',serif;font-size:15px;letter-spacing:.3em">
+    <a href="#">INICIAR</a>
+    <a href="#">CONFIGURAÇÕES</a>
+    <a href="#">SAIR</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  constructor(p){ super(p); this.state = { picked: 1 }; }
+  renderVals() {
+    const p = this.state.picked;
+    const lit = 'brightness(1) saturate(1)';
+    const dim = 'brightness(.3) grayscale(.9)';
+    return {
+      f1: p === 1 ? lit : dim, f2: p === 2 ? lit : dim,
+      s1: p === 1 ? 1.05 : 1, s2: p === 2 ? 1.05 : 1,
+      o1: p === 1 ? 1 : 0.35, o2: p === 2 ? 1 : 0.35,
+      pick1: () => this.setState({ picked: 1 }),
+      pick2: () => this.setState({ picked: 2 })
+    };
+  }
+}
+</script>
+</body>
+</html>

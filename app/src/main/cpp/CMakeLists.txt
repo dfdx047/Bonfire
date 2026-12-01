@@ -1,0 +1,95 @@
+cmake_minimum_required(VERSION 3.25)
+project(darksouls_android LANGUAGES C CXX)
+
+get_filename_component(DS_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
+set(REXSDK_ROOT "${DS_ROOT}/external/rexglue-sdk")
+set(ADRENO_ROOT "${DS_ROOT}/external/adrenotools")
+
+if(NOT EXISTS "${REXSDK_ROOT}/CMakeLists.txt")
+    message(FATAL_ERROR "SDK ReXGlue nao encontrado em ${REXSDK_ROOT}")
+endif()
+
+set(REXGLUE_OUTPUT_DIR "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}" CACHE STRING "" FORCE)
+set(REXGLUE_USE_VULKAN ON CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "" FORCE)
+set(REXGLUE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_DLSS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_FSR_SDK OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
+
+if(NOT DS_MARCH)
+    set(DS_MARCH "armv8.2-a")
+endif()
+option(DS_BUILD_DS1 "Compilar libgame_ds1.so (Dark Souls 1)" ON)
+option(DS_BUILD_DS2 "Compilar libgame_ds2.so (Dark Souls II)" OFF)
+
+string(APPEND CMAKE_C_FLAGS " -march=armv8-a")
+string(APPEND CMAKE_CXX_FLAGS " -march=armv8-a")
+add_subdirectory("${REXSDK_ROOT}" rexglue-sdk)
+
+# libadrenotools (cache local em external/adrenotools)
+if(NOT CMAKE_ANDROID_ARCH_ABI)
+    set(CMAKE_ANDROID_ARCH_ABI "${ANDROID_ABI}")
+endif()
+if(EXISTS "${ADRENO_ROOT}/CMakeLists.txt")
+    add_subdirectory("${ADRENO_ROOT}" adrenotools)
+else()
+    include(FetchContent)
+    FetchContent_Declare(adrenotools
+        GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
+        GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80
+        GIT_SUBMODULES_RECURSE TRUE
+    )
+    FetchContent_MakeAvailable(adrenotools)
+endif()
+target_link_libraries(rexui PRIVATE adrenotools)
+target_compile_definitions(rexui PRIVATE REX_HAS_ADRENOTOOLS=1)
+target_link_libraries(rexruntime PRIVATE adrenotools)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+function(ds_add_game TARGET MAIN_CPP GEN_DIR PCH_NAME)
+    if(NOT EXISTS "${GEN_DIR}/sources.cmake")
+        message(FATAL_ERROR "Falta ${GEN_DIR}/sources.cmake. Rode bash tools/codegen.sh")
+    endif()
+    set(GENERATED_SOURCES "")
+    include("${GEN_DIR}/sources.cmake")
+    set_source_files_properties(${GENERATED_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-gline-tables-only;-ffp-contract=off;-fno-strict-aliasing")
+
+    set(RECOMP "${TARGET}_recomp")
+    add_library(${RECOMP} OBJECT ${GENERATED_SOURCES})
+    target_include_directories(${RECOMP} PRIVATE "${DS_ROOT}" "${DS_ROOT}/src" "${GEN_DIR}")
+    target_link_libraries(${RECOMP} PRIVATE rex::runtime)
+    target_precompile_headers(${RECOMP} PRIVATE "${GEN_DIR}/${PCH_NAME}")
+    target_compile_options(${RECOMP} PRIVATE -march=${DS_MARCH} -ffp-contract=off -fomit-frame-pointer)
+
+    add_library(${TARGET} SHARED
+        "${MAIN_CPP}"
+        "${CMAKE_CURRENT_LIST_DIR}/android_hooks.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/game_state_jni.cpp"
+        $<TARGET_OBJECTS:${RECOMP}>
+    )
+    target_include_directories(${TARGET} PRIVATE
+        "${DS_ROOT}"
+        "${DS_ROOT}/src"
+        "${GEN_DIR}"
+        "${REXSDK_ROOT}/thirdparty/imgui"
+        "${REXSDK_ROOT}/thirdparty/xxHash"
+        "${CMAKE_BINARY_DIR}/rexglue-sdk/include"
+    )
+    target_compile_options(${TARGET} PRIVATE -fno-strict-aliasing -ffp-contract=off)
+    target_link_libraries(${TARGET} PRIVATE rex::runtime rex::gpu-xenos imgui::imgui android log)
+    rexglue_configure_target(${TARGET} GPU_PLUGINS xenos)
+    target_compile_options(${TARGET} PRIVATE -march=${DS_MARCH})
+    target_link_options(${TARGET} PRIVATE -Wl,-Bsymbolic-functions)
+endfunction()
+
+if(DS_BUILD_DS1)
+    ds_add_game(game_ds1 "${DS_ROOT}/src/ds1_main.cpp" "${DS_ROOT}/generated/ds1" "ds1_pch.h")
+endif()
+
+if(DS_BUILD_DS2)
+    ds_add_game(game_ds2 "${DS_ROOT}/src/ds2_main.cpp" "${DS_ROOT}/generated/ds2" "ds2_pch.h")
+endif()

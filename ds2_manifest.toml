@@ -1,0 +1,9 @@
+[project]
+name = "ds2"
+sdk_version = "0.10.0"
+game_root = "assets/ds2"
+
+[entrypoint]
+file_path = "assets/ds2/Default.xex"
+out_directory_path = "generated/ds2"
+includes = ["ds2_overrides.toml", "souls_codegen.toml"]

@@ -1,0 +1,114 @@
+--- a/src/codegen/phase_gapfill.cpp
++++ b/src/codegen/phase_gapfill.cpp
+@@ -35,10 +35,11 @@
+ // GapFill to register uncovered code regions
+ //=============================================================================
+ 
+-// Split a code region into function segments based on terminators (blr, tail calls).
++// Split a code region into function segments based on terminators (blr, non-switch bctr, tail calls).
+ std::vector<CodeRegion> splitRegionOnTerminators(
+     const CodeRegion& region, const BinaryView& binary,
+-    const std::unordered_set<uint32_t>& knownCallables) {
++    const std::unordered_set<uint32_t>& knownCallables,
++    const std::unordered_set<uint32_t>& switchBctrs) {
+   std::vector<CodeRegion> segments;
+   uint32_t segmentStart = region.start;
+ 
+@@ -52,10 +53,13 @@
+     bool shouldSplit = false;
+     const char* reason = nullptr;
+ 
+-    // Check for terminators
++    // Check for terminators (blr, non-switch bctr for MSVC vcall/dispatch thunks, and tail calls)
+     if (decoded.is_return()) {
+       shouldSplit = true;
+       reason = "blr";
++    } else if (raw == 0x4E800420u && !switchBctrs.contains(addr)) {
++      shouldSplit = true;
++      reason = "bctr";
+     } else if (decoded.opcode == Opcode::b && decoded.branch_target.has_value()) {
+       uint32_t target = decoded.branch_target.value();
+       // Don't split on tail recursion (branch to own segment start)
+@@ -126,26 +130,41 @@
+   auto& binary = ctx.binary();
+   auto& scan = ctx.scan;
+ 
+-  // Build set of known callables for tail call detection
++  // Build set of known callables, switch bctr sites, and existing function spans
+   std::unordered_set<uint32_t> knownCallables;
++  std::unordered_set<uint32_t> switchBctrs;
++  std::vector<std::pair<uint32_t, uint32_t>> existingSpans;
++  existingSpans.reserve(graph.functions().size());
+   for (const auto& [addr, node] : graph.functions()) {
+     knownCallables.insert(addr);
++    for (const auto& jt : node->jumpTables()) {
++      switchBctrs.insert(jt.bctrAddress);
++    }
++    if (node->end() > node->base()) {
++      existingSpans.emplace_back(node->base(), node->end());
++    }
+   }
++  auto insideExistingSpan = [&](uint32_t addr) -> bool {
++    for (const auto& [lo, hi] : existingSpans) {
++      if (addr >= lo && addr < hi) return true;
++    }
++    return false;
++  };
+ 
+   size_t gapsFound = 0;
+   size_t segmentsCreated = 0;
+ 
+   for (const auto& region : scan.codeRegions) {
+-    // Split region on terminators (blr, tail calls), then check each segment
+-    auto segments = splitRegionOnTerminators(region, binary, knownCallables);
++    // Split region on terminators (blr, non-switch bctr, tail calls), then check each segment
++    auto segments = splitRegionOnTerminators(region, binary, knownCallables, switchBctrs);
+ 
+     for (const auto& segment : segments) {
+       // Skip if this segment's start is already a registered function entry
+       if (graph.isEntryPoint(segment.start))
+         continue;
+ 
+-      // Skip if this segment's start is inside another function
+-      if (auto* containingFunc = graph.getFunctionContaining(segment.start)) {
++      // Skip if this segment's start is inside another function or its inline jump-table span
++      if (graph.getFunctionContaining(segment.start) || insideExistingSpan(segment.start)) {
+         continue;
+       }
+ 
+--- a/src/codegen/phase_discover.cpp
++++ b/src/codegen/phase_discover.cpp
+@@ -441,10 +441,19 @@
+       if (!word_at(t, first) || first == 0 || !word_at(t - 4, prev))
+         continue;
+       const bool prev_blr = prev == 0x4E800020u || prev == 0x4E800420u;  // blr, bctr
+-      const bool prev_b = (prev >> 26) == 18 && (prev & 1) == 0;         // b (sem link)
+-      const bool prev_pad = prev == 0;
++      const bool prev_b = (prev >> 26) == 18;                            // b ou bl (assert/noreturn)
++      const bool prev_pad = prev == 0 || prev == 0x60000000u;            // zero ou nop padding
+       if (!prev_blr && !prev_b && !prev_pad)
+         continue;
++      bool in_code_region = false;
++      for (const auto& r : ctx.scan.codeRegions) {
++        if (r.contains(t)) {
++          in_code_region = true;
++          break;
++        }
++      }
++      if (!in_code_region)
++        continue;
+       graph.addFunction(t, 4, FunctionAuthority::DISCOVERED, true);
+       found.push_back(t);
+     }
+--- a/src/codegen/builders/context.cpp
++++ b/src/codegen/builders/context.cpp
+@@ -402,6 +402,9 @@
+   // Use classifyTarget for consistent branch classification
+   // false = branch instruction (not a call), so own-base means loop back
+   auto kind = graph().classifyTarget(target, base, false);
++  if (kind == TargetKind::Unknown && fn.labels().contains(target)) {
++    kind = TargetKind::InternalLabel;
++  }
+ 
+   switch (kind) {
+     case TargetKind::InternalLabel:

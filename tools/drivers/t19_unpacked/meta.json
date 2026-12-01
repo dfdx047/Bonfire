@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "name": "Turnip Adreno Driver 25.1.0-devel-Unified (@Mr_Purple_666)",
+  "description": "Open-source Vulkan driver build from mesa drivers repo",
+  "author": "Mr_Purple_666",
+  "packageVersion": "T19-toasted",
+  "vendor": "Mesa",
+  "driverVersion": "25.1.0-devel-Unified-1.4.305",
+  "minApi": 30,
+  "libraryName": "vulkan.purple.so"
+}

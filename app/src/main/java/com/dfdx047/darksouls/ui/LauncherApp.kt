@@ -1,0 +1,342 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.dfdx047.darksouls.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dfdx047.darksouls.BuildConfig
+import com.dfdx047.darksouls.R
+import com.dfdx047.darksouls.data.SoulsGame
+import com.dfdx047.darksouls.ui.screens.AboutScreen
+import com.dfdx047.darksouls.ui.screens.BonfireScreen
+import com.dfdx047.darksouls.ui.screens.ControlsScreen
+import com.dfdx047.darksouls.ui.screens.DebugScreen
+import com.dfdx047.darksouls.ui.screens.DriversScreen
+import com.dfdx047.darksouls.ui.screens.GamesScreen
+import com.dfdx047.darksouls.ui.screens.MoreScreen
+import com.dfdx047.darksouls.ui.screens.PerformanceScreen
+import com.dfdx047.darksouls.ui.screens.SystemScreen
+
+enum class SettingsTab(@StringRes val title: Int, val icon: ImageVector, val main: Boolean = true) {
+    GAMES(R.string.tab_games, Icons.Filled.Album),
+    GRAPHICS(R.string.tab_graphics, Icons.Filled.Tune),
+    CONTROLS(R.string.tab_controls, Icons.Filled.Gamepad),
+    DRIVERS(R.string.tab_drivers, Icons.Filled.Memory),
+    MORE(R.string.tab_more, Icons.Filled.MoreHoriz),
+    SYSTEM(R.string.tab_system, Icons.Filled.Settings, main = false),
+    DEBUG(R.string.tab_debug, Icons.Filled.BugReport, main = false),
+    ABOUT(R.string.tab_about, Icons.Filled.Info, main = false),
+}
+
+@Composable
+fun LauncherApp(
+    vm: LauncherViewModel,
+    onExitApp: () -> Unit,
+) {
+    var inSettings by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(SettingsTab.GRAPHICS) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+    var showNotImported by remember { mutableStateOf(false) }
+    var showNativeWip by remember { mutableStateOf(false) }
+
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    LaunchedEffect(vm.message) {
+        val m = vm.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(context.getString(m.res, *m.args.toTypedArray()))
+        vm.message = null
+    }
+
+    if (!inSettings) {
+        BonfireScreen(
+            selected = vm.selectedGame,
+            installs = vm.installs,
+            onSelect = vm::selectGame,
+            onStart = {
+                val info = vm.installs[vm.selectedGame]
+                val gameBuilt = when (vm.selectedGame) {
+                    SoulsGame.DS1 -> BuildConfig.HAS_DS1
+                    SoulsGame.DS2 -> BuildConfig.HAS_DS2
+                }
+                when {
+                    info == null || !info.ready -> showNotImported = true
+                    !gameBuilt -> showNativeWip = true
+                    else -> {
+                        val intent = android.content.Intent(
+                            context,
+                            com.dfdx047.darksouls.game.GameActivity::class.java,
+                        ).putExtra(SoulsGame.EXTRA, vm.selectedGame.id)
+                        context.startActivity(intent)
+                    }
+                }
+            },
+            onSettings = {
+                tab = SettingsTab.GRAPHICS
+                inSettings = true
+            },
+            onExit = { showExitConfirm = true },
+        )
+    } else {
+        BackHandler {
+            if (!tab.main) tab = SettingsTab.MORE else inSettings = false
+        }
+        val config = LocalConfiguration.current
+        val rail = config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 600
+        val current = if (tab.main) tab else SettingsTab.MORE
+        val mains = SettingsTab.entries.filter { it.main }
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (!rail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 0.dp,
+                    ) {
+                        mains.forEach { t ->
+                            NavigationBarItem(
+                                selected = t == current,
+                                onClick = { tab = t },
+                                icon = { Icon(t.icon, null) },
+                                label = { Text(stringResource(t.title), maxLines = 1, softWrap = false) },
+                                alwaysShowLabel = true,
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { inner ->
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(inner)
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                if (rail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        windowInsets = WindowInsets(0),
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        mains.forEach { t ->
+                            NavigationRailItem(
+                                selected = t == current,
+                                onClick = { tab = t },
+                                icon = { Icon(t.icon, null) },
+                                label = { Text(stringResource(t.title), maxLines = 1, softWrap = false) },
+                                alwaysShowLabel = true,
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                ),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    SettingsTopBar(
+                        tab = tab,
+                        selectedGame = vm.selectedGame,
+                        onSelectGame = vm::selectGame,
+                        onBack = { if (!tab.main) tab = SettingsTab.MORE else inSettings = false },
+                    )
+                    BusyBar(vm.busy)
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (tab) {
+                            SettingsTab.GAMES -> GamesScreen(vm)
+                            SettingsTab.GRAPHICS -> PerformanceScreen(vm)
+                            SettingsTab.CONTROLS -> ControlsScreen(vm)
+                            SettingsTab.DRIVERS -> DriversScreen(vm)
+                            SettingsTab.MORE -> MoreScreen { tab = it }
+                            SettingsTab.SYSTEM -> SystemScreen(vm)
+                            SettingsTab.DEBUG -> DebugScreen(vm)
+                            SettingsTab.ABOUT -> AboutScreen(vm)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNotImported) {
+        AlertDialog(
+            onDismissRequest = { showNotImported = false },
+            title = { Text(stringResource(R.string.bonfire_not_ready_title, vm.selectedGame.displayName)) },
+            text = { Text(stringResource(R.string.bonfire_not_ready_text, vm.selectedGame.displayName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNotImported = false
+                    tab = SettingsTab.GAMES
+                    inSettings = true
+                }) { Text(stringResource(R.string.bonfire_go_import)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotImported = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    if (showNativeWip) {
+        AlertDialog(
+            onDismissRequest = { showNativeWip = false },
+            title = { Text(stringResource(R.string.bonfire_native_wip_title, vm.selectedGame.displayName)) },
+            text = { Text(stringResource(R.string.bonfire_native_wip_text, vm.selectedGame.displayName)) },
+            confirmButton = {
+                TextButton(onClick = { showNativeWip = false }) { Text(stringResource(R.string.ok)) }
+            },
+        )
+    }
+
+    if (showExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirm = false },
+            title = { Text(stringResource(R.string.bonfire_exit_title)) },
+            text = { Text(stringResource(R.string.bonfire_exit_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExitConfirm = false
+                    onExitApp()
+                }) { Text(stringResource(R.string.bonfire_exit)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitConfirm = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsTopBar(
+    tab: SettingsTab,
+    selectedGame: SoulsGame,
+    onSelectGame: (SoulsGame) -> Unit,
+    onBack: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cfg_back))
+        }
+        Icon(tab.icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            stringResource(tab.title),
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+                selected = selectedGame == SoulsGame.DS1,
+                onClick = { onSelectGame(SoulsGame.DS1) },
+                label = { Text("DS1", maxLines = 1) },
+            )
+            FilterChip(
+                selected = selectedGame == SoulsGame.DS2,
+                onClick = { onSelectGame(SoulsGame.DS2) },
+                label = { Text("DS2", maxLines = 1) },
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+    }
+}
+
+@Composable
+private fun BusyBar(busy: BusyState?) {
+    if (busy == null) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            stringResource(busy.label) + if (busy.detail.isNotEmpty()) " · ${busy.detail}" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.heightIn(min = 4.dp))
+        if (busy.progress != null) {
+            LinearProgressIndicator(progress = { busy.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+    }
+}

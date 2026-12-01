@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Glow da fogueira -->
+    <path android:pathData="M24,78 a30,18 0 1,0 60,0 a30,18 0 1,0 -60,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="78"
+                android:gradientRadius="32">
+                <item android:offset="0.0" android:color="#EEFF9D42" />
+                <item android:offset="0.5" android:color="#88E65A14" />
+                <item android:offset="1.0" android:color="#00781E00" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Chama estilizada -->
+    <path
+        android:fillColor="#FFFFA84C"
+        android:pathData="M54,50 C60,60 66,68 62,79 C59,84 49,84 46,79 C42,68 48,60 54,50 Z" />
+    <path
+        android:fillColor="#FFFFE2A8"
+        android:pathData="M54,60 C57,66 60,72 58,78 C56,81 52,81 50,78 C48,72 51,66 54,60 Z" />
+    <!-- Espada Espiral inclinada (-6 graus) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="56"
+        android:rotation="-6">
+        <path
+            android:pathData="M54,22 L54,82"
+            android:strokeColor="#FF2B221B"
+            android:strokeWidth="4.2"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M54,22 L54,82"
+            android:strokeColor="#FFFFB066"
+            android:strokeWidth="1.2"
+            android:strokeAlpha="0.7"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M42,38 L66,38"
+            android:strokeColor="#FF2B221B"
+            android:strokeWidth="4.2"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M43,38 L65,38"
+            android:strokeColor="#FF9A7452"
+            android:strokeWidth="1.1"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M54,25 L54,35"
+            android:strokeColor="#FF6B5340"
+            android:strokeWidth="2.4"
+            android:strokeLineCap="round" />
+    </group>
+    <!-- Brasas -->
+    <path android:fillColor="#FFFFB86B" android:pathData="M44,44 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+    <path android:fillColor="#FFFF9640" android:pathData="M62,36 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <path android:fillColor="#FFFFC480" android:pathData="M58,28 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0" />
+</vector>

@@ -1,0 +1,452 @@
+package com.dfdx047.darksouls.game;
+
+import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.dfdx047.darksouls.data.AppLog;
+import com.dfdx047.darksouls.data.GameConfig;
+import com.dfdx047.darksouls.data.GameOrientation;
+import com.dfdx047.darksouls.data.IsoSource;
+import com.dfdx047.darksouls.data.LauncherPrefs;
+import com.dfdx047.darksouls.data.SoulsGame;
+import com.dfdx047.darksouls.drivers.DriverRepository;
+import com.dfdx047.darksouls.drivers.TurnipSupport;
+
+import org.libsdl.app.SDLActivity;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Activity do jogo (roda em processo separado ":game").
+ * Carrega SDL3 + libgame_ds1.so ou libgame_ds2.so conforme o jogo selecionado na Fogueira.
+ */
+public class GameActivity extends SDLActivity {
+    private static final String TAG = "DarkSoulsGame";
+    private SoulsGame mGame = SoulsGame.DS1;
+    private GameOverlay mOverlay;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        String id = getIntent() != null ? getIntent().getStringExtra(SoulsGame.EXTRA) : null;
+        LauncherPrefs prefs = new LauncherPrefs(this);
+        mGame = id != null ? SoulsGame.Companion.byId(id) : prefs.getSelectedGame();
+        applyOrientation(prefs.getGameOrientation());
+
+        File appDir = getExternalFilesDir(null);
+        if (appDir == null) appDir = getFilesDir();
+        //noinspection ResultOfMethodCallIgnored
+        appDir.mkdirs();
+
+        // Garante que o arquivo .toml existe atualizado antes do runtime ler
+        GameConfig.Companion.save(mGame, GameConfig.Companion.load(mGame));
+
+        setEnv("REX_APP_DIR", appDir.getAbsolutePath());
+        setEnv("REX_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir);
+        setEnv("REX_ASYNC_SHADER_COMPILATION", "true");
+        setEnv("SDL_POLL_SENTINEL", "0");
+        // Coleta automatica de funcoes indiretas faltantes na fase inicial de port
+        setEnv("DBZ3_COLLECT_UNREGISTERED", "1");
+
+        int isoFd = IsoSource.openFd(this, mGame.getId());
+        if (isoFd >= 0) {
+            setEnv("SOULS_ISO_FD", Integer.toString(isoFd));
+            Log.i(TAG, "Montando ISO direta (fd=" + isoFd + ") para " + mGame.getId());
+        }
+
+        installCustomVulkanDriver(appDir);
+        applyTurnipAutoEnv(appDir);
+        applyCvarOverrides(new File(appDir, "cvars.txt"));
+        prepareLogFile(appDir);
+
+        AppLog.INSTANCE.i("game", "Iniciando " + mGame.getDisplayName() + " (" + mGame.getLibName() + ".so)");
+        super.onCreate(savedInstanceState);
+        enterImmersive();
+        NativeGameState.INSTANCE.setVolume(GameConfig.Companion.load(mGame).getVolume());
+
+        if (mLayout != null) {
+            mOverlay = new GameOverlay(this, mGame);
+            mOverlay.attachTo(mLayout);
+        }
+
+        try {
+            getWindow().setSustainedPerformanceMode(true);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    @Override
+    protected String[] getLibraries() {
+        return new String[] {"SDL3", "rexruntime", "rexgpu-xenos", "game_" + mGame.getId()};
+    }
+
+    @Override
+    protected String getMainSharedObject() {
+        return getApplicationInfo().nativeLibraryDir + "/libgame_" + mGame.getId() + ".so";
+    }
+
+    @Override
+    protected String[] getArguments() {
+        File appDir = getExternalFilesDir(null);
+        if (appDir == null) appDir = getFilesDir();
+        File toml = new File(appDir, mGame.getTomlName());
+        return new String[] {"--config=" + toml.getAbsolutePath()};
+    }
+
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        runOnUiThread(() -> applyOrientation(new LauncherPrefs(this).getGameOrientation()));
+    }
+
+    private void applyOrientation(GameOrientation mode) {
+        int ori;
+        if (mode == GameOrientation.PORTRAIT) {
+            ori = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        } else if (mode == GameOrientation.AUTO) {
+            ori = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        } else {
+            ori = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+        }
+        if (getRequestedOrientation() != ori) {
+            setRequestedOrientation(ori);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void enterImmersive() {
+        Window window = getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        WindowManager.LayoutParams params = window.getAttributes();
+        params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        window.setAttributes(params);
+        window.setDecorFitsSystemWindows(false);
+        WindowInsetsController ctrl = window.getInsetsController();
+        if (ctrl != null) {
+            ctrl.hide(WindowInsets.Type.systemBars());
+            ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) enterImmersive();
+    }
+
+    @Override
+    protected void onPause() {
+        if (mOverlay != null) mOverlay.onPause();
+        NativeGameState.INSTANCE.setPaused(true);
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mOverlay != null) mOverlay.onResume();
+        NativeGameState.INSTANCE.setPaused(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mOverlay != null) mOverlay.onDestroy();
+        super.onDestroy();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (mOverlay != null) mOverlay.onScreenTouch(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (mOverlay != null) mOverlay.onPhysicalInput(ev.getDevice());
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (mOverlay != null) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                if (mOverlay.onBackPressed()) return true;
+            }
+            mOverlay.onPhysicalInput(event.getDevice());
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void applyTurnipAutoEnv(File appDir) {
+        File activeDir = new File(appDir, "driver");
+        File[] sos = activeDir.listFiles((d, n) -> n.endsWith(".so"));
+        if (sos == null || sos.length == 0) return;
+        TurnipSupport.Gpu gpu = TurnipSupport.detect();
+        HashMap<String, String> env = new HashMap<>();
+        TurnipSupport.applyAutoEnv(gpu, env);
+        for (Map.Entry<String, String> e : env.entrySet()) {
+            setEnv(e.getKey(), e.getValue());
+            Log.i(TAG, "Turnip auto: " + e.getKey() + "=" + e.getValue());
+        }
+    }
+
+    private void installCustomVulkanDriver(File appDir) {
+        File internalDir = new File(getFilesDir(), "driver");
+        File activeDir = new File(appDir, "driver");
+        File[] candidates = activeDir.listFiles((dir, name) -> name.endsWith(".so"));
+        File mainLib = DriverRepository.INSTANCE.libraryIn(activeDir);
+        if (candidates == null || candidates.length == 0 || mainLib == null) {
+            deleteRecursively(internalDir);
+            return;
+        }
+        try {
+            deleteRecursively(internalDir);
+            //noinspection ResultOfMethodCallIgnored
+            internalDir.mkdirs();
+            for (File so : candidates) {
+                Files.copy(so.toPath(), new File(internalDir, so.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            setEnv("REX_VULKAN_DRIVER_DIR", internalDir.getAbsolutePath() + "/");
+            setEnv("REX_VULKAN_DRIVER_NAME", mainLib.getName());
+            Log.i(TAG, "Driver Vulkan alternativo: " + mainLib.getName());
+        } catch (IOException e) {
+            Log.e(TAG, "Erro ao preparar driver alternativo", e);
+        }
+    }
+
+    private void prepareLogFile(File appDir) {
+        File logs = new File(appDir, "logs");
+        //noinspection ResultOfMethodCallIgnored
+        logs.mkdirs();
+        File log = new File(logs, mGame.getId() + "_last.log");
+        //noinspection ResultOfMethodCallIgnored
+        log.delete();
+        if (Os.getenv("REX_LOG_FILE") == null) {
+            setEnv("REX_LOG_FILE", log.getAbsolutePath());
+        }
+    }
+
+    private static void applyCvarOverrides(File file) {
+        if (!file.isFile()) return;
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String name = line.substring(0, eq).trim();
+                String value = line.substring(eq + 1).trim();
+                if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                if (name.startsWith("env:")) {
+                    setEnv(name.substring(4).trim(), value);
+                } else {
+                    setEnv("REX_" + name.toUpperCase(Locale.ROOT), value);
+                }
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "Falha a ler cvars.txt", e);
+        }
+    }
+
+    private static void deleteRecursively(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File c : children) deleteRecursively(c);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+
+    private static void setEnv(String name, String value) {
+        try {
+            Os.setenv(name, value, true);
+        } catch (ErrnoException e) {
+            Log.e(TAG, "Falha setenv " + name, e);
+        }
+    }
+
+    /**
+     * Chamado via JNI por XamShowKeyboardUI (criacao de personagem / nome do save).
+     * Mostra um painel escuro dentro da propria janela do jogo (mLayout) para nunca tirar o foco
+     * do SDL/Vulkan nem pausar a superficie de renderizacao.
+     */
+    public String showKeyboardDialog(String title, String description, String defaultText, int maxLength) {
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<String> result = new AtomicReference<>(null);
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || mLayout == null) {
+                latch.countDown();
+                return;
+            }
+            final float d = getResources().getDisplayMetrics().density;
+            final FrameLayout backdrop = new FrameLayout(this);
+            backdrop.setBackgroundColor(Color.argb(175, 4, 3, 2));
+            backdrop.setClickable(true);
+            backdrop.setFocusable(true);
+
+            final LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            int pad = (int) (18 * d);
+            card.setPadding(pad, (int) (14 * d), pad, (int) (14 * d));
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.rgb(18, 14, 12));
+            cardBg.setCornerRadius(10 * d);
+            cardBg.setStroke((int) (1.5f * d), Color.rgb(162, 120, 74));
+            card.setBackground(cardBg);
+
+            String headerText = (description != null && !description.isEmpty())
+                    ? description
+                    : ((title != null && !title.isEmpty()) ? title : mGame.getDisplayName());
+            TextView header = new TextView(this);
+            header.setText(headerText);
+            header.setTextColor(Color.rgb(236, 220, 192));
+            header.setTextSize(15f);
+            header.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            header.setPadding(0, 0, 0, (int) (10 * d));
+            card.addView(header);
+
+            final EditText input = new EditText(this);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            input.setTextColor(Color.rgb(244, 232, 208));
+            input.setHintTextColor(Color.rgb(138, 124, 106));
+            GradientDrawable inputBg = new GradientDrawable();
+            inputBg.setColor(Color.rgb(10, 8, 7));
+            inputBg.setCornerRadius(6 * d);
+            inputBg.setStroke((int) (1 * d), Color.rgb(112, 86, 58));
+            input.setBackground(inputBg);
+            input.setPadding((int) (12 * d), (int) (9 * d), (int) (12 * d), (int) (9 * d));
+            if (maxLength > 0) {
+                input.setFilters(new InputFilter[] { new InputFilter.LengthFilter(maxLength) });
+            }
+            String initial = (defaultText != null && !defaultText.isEmpty()) ? defaultText : "";
+            input.setText(initial);
+            input.setSelection(initial.length());
+            input.setHint("Nome");
+            card.addView(input);
+
+            final Runnable[] closeRef = new Runnable[1];
+            final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
+            closeRef[0] = () -> {
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+                }
+                mLayout.removeView(backdrop);
+                enterImmersive();
+                latch.countDown();
+            };
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END);
+            actions.setPadding(0, (int) (12 * d), 0, 0);
+
+            Button cancelBtn = new Button(this);
+            cancelBtn.setText("Cancelar");
+            cancelBtn.setTextColor(Color.rgb(196, 178, 152));
+            cancelBtn.setBackgroundColor(Color.TRANSPARENT);
+            cancelBtn.setOnClickListener(v -> {
+                if (done.compareAndSet(false, true)) {
+                    result.set(null);
+                    closeRef[0].run();
+                }
+            });
+
+            Button okBtn = new Button(this);
+            okBtn.setText("Confirmar");
+            okBtn.setTextColor(Color.rgb(255, 232, 190));
+            GradientDrawable okBg = new GradientDrawable();
+            okBg.setColor(Color.rgb(142, 62, 22));
+            okBg.setCornerRadius(6 * d);
+            okBtn.setBackground(okBg);
+            okBtn.setPadding((int) (16 * d), (int) (6 * d), (int) (16 * d), (int) (6 * d));
+            okBtn.setOnClickListener(v -> {
+                if (done.compareAndSet(false, true)) {
+                    result.set(input.getText().toString());
+                    closeRef[0].run();
+                }
+            });
+
+            actions.addView(cancelBtn);
+            actions.addView(okBtn);
+            card.addView(actions);
+
+            FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                    (int) (360 * d),
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.CENTER_HORIZONTAL
+            );
+            cardLp.topMargin = (int) (26 * d);
+            backdrop.addView(card, cardLp);
+
+            input.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_DONE ||
+                        (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_UP)) {
+                    if (done.compareAndSet(false, true)) {
+                        result.set(input.getText().toString());
+                        closeRef[0].run();
+                    }
+                    return true;
+                }
+                return false;
+            });
+
+            mLayout.addView(backdrop, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+            input.requestFocus();
+            input.postDelayed(() -> {
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+                }
+            }, 80L);
+        });
+        try {
+            latch.await();
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return result.get();
+    }
+}

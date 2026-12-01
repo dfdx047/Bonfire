@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DarkSouls" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#050505</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:navigationBarColor">#00000000</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <style name="Theme.DarkSouls.Editor" parent="Theme.DarkSouls">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

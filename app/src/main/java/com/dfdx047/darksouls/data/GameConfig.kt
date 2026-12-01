@@ -1,0 +1,310 @@
+package com.dfdx047.darksouls.data
+
+import androidx.appcompat.app.AppCompatDelegate
+import com.dfdx047.darksouls.drivers.DriverRepository
+import com.dfdx047.darksouls.drivers.TurnipSupport
+import java.io.File
+import java.util.Locale
+
+enum class InternalResolution(val label: String, val scale: Int, val percent: Int) {
+    P360("360p", 1, 50),
+    P540("540p", 1, 75),
+    P720("720p", 1, 100),
+    P1080("1080p", 2, 75),
+    P1440("1440p", 2, 100),
+    P2160("4K", 3, 100);
+
+    val pixelFactor: Double get() = (scale * percent / 100.0).let { it * it }
+
+    companion object {
+        fun from(scale: Int, percent: Int): InternalResolution = when {
+            scale >= 3 -> P2160
+            scale == 2 && percent <= 80 -> P1080
+            scale == 2 -> P1440
+            percent <= 60 -> P360
+            percent <= 85 -> P540
+            else -> P720
+        }
+    }
+}
+
+enum class FrameMode { FPS30, FPS60, FPS120_INTERP }
+
+enum class GraphicsPreset { MINIMUM, LIGHT, BALANCED, HIGH, ULTRA }
+
+/**
+ * Opcoes de runtime de Dark Souls 1 ou Dark Souls II gravadas em ds1.toml / ds2.toml
+ * (lidas por rex::cvar::LoadConfig). Mantem paridade com os ports de Xbox 360 (Zandatsu / Dragon Fury).
+ */
+data class GameConfig(
+    val resolution: InternalResolution = InternalResolution.P720,
+    val presentEffect: String = "cas",          // bilinear | cas | fsr
+    val fsrQuality: String = "auto",
+    val fsrSharpness: Double = 0.2,             // 0..2 (menor = mais nitido)
+    val casSharpness: Double = 0.2,             // 0..1
+    val fxaa: String = "none",                  // none | fxaa | fxaa_extreme
+    val anisotropic: Int = -1,                  // -1 (jogo), 1..5 (1x..16x)
+    val frameRate: Int = 30,                    // 30 | 60
+    val frameInterpolation: Boolean = false,    // 120 interpolado (patch 0092)
+    val showFps: Boolean = false,
+    val fpsDetail: String = "full",             // simple | full
+    val aspect: String = "original",            // original | stretch | widescreen
+    val volume: Int = 100,                      // 0..100
+    val vibration: Boolean = true,
+    val deadzone: Double = 0.05,                // 0..0.5
+    // Depuracao e otimizacoes GPU Xenos
+    val verboseLog: Boolean = false,
+    val perfLogging: Boolean = false,
+    val safeGpu: Boolean = false,
+    val directResolve: Int = 1,
+    val directResolveFast: Boolean = true,
+    val rtDirect: Boolean = true,
+    val specShaders: Boolean = true,
+    val clearTo1x: Boolean = true,
+    val intoTexture: Boolean = false,
+    val postLite: Boolean = false,
+) {
+    val frameMode: FrameMode
+        get() = when {
+            frameInterpolation -> FrameMode.FPS120_INTERP
+            frameRate >= 60 -> FrameMode.FPS60
+            else -> FrameMode.FPS30
+        }
+
+    fun withFrameMode(mode: FrameMode): GameConfig = when (mode) {
+        FrameMode.FPS30 -> copy(frameRate = 30, frameInterpolation = false)
+        FrameMode.FPS60 -> copy(frameRate = 60, frameInterpolation = false)
+        FrameMode.FPS120_INTERP -> copy(frameRate = 60, frameInterpolation = true)
+    }
+
+    val fpsLevel: Int get() = if (!showFps) 0 else if (fpsDetail == "simple") 1 else 2
+
+    fun withFpsLevel(level: Int): GameConfig =
+        copy(showFps = level > 0, fpsDetail = if (level == 1) "simple" else "full")
+
+    fun matchingPreset(): GraphicsPreset? = GraphicsPreset.entries.firstOrNull { p ->
+        val ref = withPreset(p)
+        resolution == ref.resolution &&
+            frameMode == ref.frameMode &&
+            presentEffect == ref.presentEffect &&
+            fxaa == ref.fxaa &&
+            anisotropic == ref.anisotropic
+    }
+
+    fun withPreset(p: GraphicsPreset): GameConfig = when (p) {
+        GraphicsPreset.MINIMUM -> copy(
+            resolution = InternalResolution.P360,
+            frameRate = 30,
+            frameInterpolation = false,
+            presentEffect = "bilinear",
+            casSharpness = 0.25,
+            fxaa = "none",
+            anisotropic = 0,
+        )
+        GraphicsPreset.LIGHT -> copy(
+            resolution = InternalResolution.P540,
+            frameRate = 30,
+            frameInterpolation = false,
+            presentEffect = "cas",
+            casSharpness = 0.25,
+            fxaa = "none",
+            anisotropic = -1,
+        )
+        GraphicsPreset.BALANCED -> copy(
+            resolution = InternalResolution.P720,
+            frameRate = 30,
+            frameInterpolation = false,
+            presentEffect = "cas",
+            casSharpness = 0.2,
+            fxaa = "none",
+            anisotropic = 2,
+        )
+        GraphicsPreset.HIGH -> copy(
+            resolution = InternalResolution.P720,
+            frameRate = 60,
+            frameInterpolation = false,
+            presentEffect = "fsr",
+            fsrSharpness = 0.2,
+            fxaa = "none",
+            anisotropic = 3,
+        )
+        GraphicsPreset.ULTRA -> copy(
+            resolution = InternalResolution.P1080,
+            frameRate = 60,
+            frameInterpolation = false,
+            presentEffect = "fsr",
+            fsrSharpness = 0.15,
+            fxaa = "fxaa",
+            anisotropic = 4,
+        )
+    }
+
+    private fun overlayLanguage(): String {
+        val lang = AppCompatDelegate.getApplicationLocales()[0]?.language ?: Locale.getDefault().language
+        return if (lang == "pt" || lang == "es") lang else "en"
+    }
+
+    fun toToml(game: SoulsGame): Map<String, Any> {
+        val opt = !safeGpu
+        val adreno = DriverRepository.isAdreno()
+        val gpu = TurnipSupport.detect()
+        val adrenoNum = if (gpu.adreno > 0) gpu.adreno else 0
+        val lowAdreno = adreno && adrenoNum in 1..639
+        return linkedMapOf(
+            "gpu_plugin" to "xenos",
+            "game_data_root" to AppPaths.gameDir(game).absolutePath,
+            "user_data_root" to AppPaths.userDataDir(game).absolutePath,
+            "gpu_allow_invalid_fetch_constants" to true,
+            "log_file" to AppPaths.lastRunLog(game).absolutePath,
+            "draw_resolution_scale_x" to resolution.scale.coerceIn(1, 3),
+            "draw_resolution_scale_y" to resolution.scale.coerceIn(1, 3),
+            "draw_resolution_percent" to resolution.percent,
+            "present_effect" to presentEffect,
+            "present_fsr_quality_mode" to fsrQuality,
+            "present_fsr_sharpness_reduction" to fsrSharpness.coerceIn(0.0, 2.0),
+            "present_cas_additional_sharpness" to casSharpness.coerceIn(0.0, 1.0),
+            "swap_post_effect" to fxaa,
+            "anisotropic_override" to anisotropic.coerceIn(-1, 5),
+            "frame_rate" to frameRate.toString(),
+            "dbz3_frame_interpolation" to (frameMode == FrameMode.FPS120_INTERP),
+            "dbz3_frameskip" to 0,
+            "debug_overlay" to showFps,
+            "debug_overlay_detail" to fpsDetail,
+            "debug_overlay_language" to overlayLanguage(),
+            "present_letterbox" to (aspect != "stretch"),
+            "souls_aspect" to aspect,
+            "souls_volume" to volume.coerceIn(0, 100),
+            "vibration" to vibration,
+            "left_stick_deadzone_percentage" to deadzone.coerceIn(0.0, 0.5),
+            "right_stick_deadzone_percentage" to deadzone.coerceIn(0.0, 0.5),
+            "log_level" to if (verboseLog) "debug" else "info",
+            "dbz3_perf_logging" to perfLogging,
+            "souls_safe_gpu" to safeGpu,
+            "souls_tight_render_area" to opt,
+            "souls_unify_predicated_tiles" to opt,
+            "souls_fast_memexport_copy" to opt,
+            "souls_direct_resolve_8888_only" to false,
+            "swordman_skip_movies" to if (game == SoulsGame.DS1) "frpg_title.wmv" else "",
+            "readback_memexport" to false,
+            "adrenotools_turbo" to adreno,
+            "adrenotools_turbo_reassert_seconds" to 5,
+            "dbz3_direct_resolve_texture" to if (opt) directResolve.coerceIn(0, 1) else 0,
+            "dbz3_direct_resolve_skip_memory" to (opt && directResolveFast),
+            "swordman_skip_memory_turnip" to (opt && directResolveFast),
+            "dbz3_rt_direct" to (opt && rtDirect),
+            "dbz3_rt_direct_drop_transfers" to (opt && rtDirect),
+            "dbz3_rt_keep_dc" to true,
+            "dbz3_rt_dc_base0_to_pitch13" to false,
+            "dbz3_rt_dc_base0_to_pitch16" to false,
+            "dbz3_rt_dc_other" to true,
+            "dbz3_rt_keep_cc" to false,
+            "dbz3_rt_keep_cd" to false,
+            "dbz3_rt_keep_dd" to false,
+            "dbz3_rt_elide_restores" to false,
+            "dbz3_skip_depth_restore" to false,
+            "skip_overwritten_transfers" to opt,
+            "skip_overwritten_transfers_cutout" to opt,
+            "dbz3_hoist_uploads" to opt,
+            "dbz3_resolve_early_transition" to opt,
+            "dbz3_direct_resolve_draw" to opt,
+            "swordman_rtt_storage" to true,
+            "dbz3_ignore_fetch_lod_bias" to false,
+            "dbz3_spec_texture_signs" to (opt && specShaders),
+            "dbz3_tex_implicit_lod" to (opt && specShaders),
+            "swordman_ps_fp16" to false,
+            "spirv_ps_relaxed_math" to if (opt && specShaders) 9 else 0,
+            "spirv_vs_relaxed_math" to if (opt && specShaders) 9 else 0,
+            "render_target_7e3_as_r11g11b10" to false,
+            "vulkan_texture_load_to_image" to false,
+            "vulkan_bounded_fence_collection" to true,
+            "vulkan_submit_on_primary_buffer_end" to false,
+            "wait_reg_mem_backoff" to true,
+            "vulkan_allow_present_mode_mailbox" to false,
+            "vulkan_allow_present_mode_immediate" to false,
+            "vulkan_depth_4x_as_1x" to opt,
+            "vulkan_samples_as_pixels_simple_ps" to opt,
+            "msaa_4x_as_2x" to opt,
+            "native_2x_msaa" to true,
+            "souls_host_2x_as_1x" to (opt && lowAdreno),
+            "dbz3_clear_to_1x" to (opt && clearTo1x),
+            "dbz3_render_into_texture" to (opt && intoTexture),
+            "dbz3_resolve_dedupe" to (opt && postLite),
+            "dbz3_skip_null_draws" to opt,
+            "dbz3_discard_full_overwrite" to opt,
+            "dbz3_bl_native_present" to false,
+            "dbz3_bl_native_linear_depth" to false,
+            "dbz3_bl_native_post_lite" to false,
+            "dbz3_bl_native_contour" to false,
+            "dbz3_bl_native_downsample" to false,
+            "dbz3_bl_native_blur" to false,
+            "dbz3_bl_native_glow_composite" to false,
+            "occlusion_query_enable" to false,
+        )
+    }
+
+    companion object {
+        fun recommendedPreset(): GraphicsPreset {
+            val gpu = TurnipSupport.detect()
+            val adreno = if (gpu.adreno > 0) gpu.adreno else {
+                Regex("Adreno.*?(\\d{3})", RegexOption.IGNORE_CASE)
+                    .find(DriverRepository.gpuName(probe = false))
+                    ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            }
+            return when {
+                adreno >= 800 || adreno >= 750 -> GraphicsPreset.ULTRA
+                adreno >= 730 -> GraphicsPreset.HIGH
+                adreno >= 640 -> GraphicsPreset.BALANCED
+                adreno >= 619 -> GraphicsPreset.LIGHT
+                DriverRepository.isXclipse(probe = false) -> GraphicsPreset.BALANCED
+                DriverRepository.isMaliValhall(probe = false) -> GraphicsPreset.LIGHT
+                else -> GraphicsPreset.MINIMUM
+            }
+        }
+
+        fun load(game: SoulsGame): GameConfig {
+            val file: File = AppPaths.userToml(game)
+            if (!file.isFile) {
+                return GameConfig().withPreset(recommendedPreset())
+            }
+            val m = TomlLite.read(file)
+            fun b(k: String, d: Boolean) = m[k]?.toBooleanStrictOrNull() ?: d
+            fun i(k: String, d: Int) = m[k]?.toIntOrNull() ?: d
+            fun d(k: String, def: Double) = m[k]?.toDoubleOrNull() ?: def
+            fun s(k: String, def: String) = m[k]?.ifBlank { def } ?: def
+
+            val scale = i("draw_resolution_scale_x", 1)
+            val pct = i("draw_resolution_percent", 100)
+            return GameConfig(
+                resolution = InternalResolution.from(scale, pct),
+                presentEffect = s("present_effect", "cas"),
+                fsrQuality = s("present_fsr_quality_mode", "auto"),
+                fsrSharpness = d("present_fsr_sharpness_reduction", 0.2),
+                casSharpness = d("present_cas_additional_sharpness", 0.2),
+                fxaa = s("swap_post_effect", "none"),
+                anisotropic = i("anisotropic_override", -1),
+                frameRate = i("frame_rate", 30),
+                frameInterpolation = b("dbz3_frame_interpolation", false),
+                showFps = b("debug_overlay", false),
+                fpsDetail = s("debug_overlay_detail", "full"),
+                aspect = s("souls_aspect", "original"),
+                volume = i("souls_volume", 100).coerceIn(0, 100),
+                vibration = b("vibration", true),
+                deadzone = d("left_stick_deadzone_percentage", 0.05).coerceIn(0.0, 0.5),
+                verboseLog = s("log_level", "info") == "debug",
+                perfLogging = b("dbz3_perf_logging", false),
+                safeGpu = b("souls_safe_gpu", false),
+                directResolve = i("dbz3_direct_resolve_texture", 1),
+                directResolveFast = b("dbz3_direct_resolve_skip_memory", true),
+                rtDirect = b("dbz3_rt_direct", true),
+                specShaders = b("dbz3_spec_texture_signs", true),
+                clearTo1x = b("dbz3_clear_to_1x", true),
+                intoTexture = b("dbz3_render_into_texture", false),
+                postLite = b("dbz3_resolve_dedupe", false),
+            )
+        }
+
+        fun save(game: SoulsGame, config: GameConfig) {
+            TomlLite.mergeWrite(AppPaths.userToml(game), config.toToml(game))
+        }
+    }
+}

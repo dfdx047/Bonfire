@@ -1,0 +1,97 @@
+--- a/src/kernel/xam/xam_ui.cpp
++++ b/src/kernel/xam/xam_ui.cpp
+@@ -30,6 +30,11 @@
+ #include <rex/ui/window.h>
+ #include <rex/ui/windowed_app_context.h>
+ 
++#if defined(__ANDROID__)
++#include <SDL3/SDL_system.h>
++#include <jni.h>
++#endif
++
+ namespace rex {
+ namespace kernel {
+ namespace xam {
+@@ -510,6 +515,74 @@
+                            REX_KERNEL_MEMORY()->TranslateVirtual(default_text.guest_address())))
+                      : "";
+ 
++#if defined(__ANDROID__)
++    {
++      REXLOG_INFO("XamShowKeyboardUI(Android): title='{}' desc='{}' max_len={}", title_str,
++                  desc_str, uint32_t(buffer_length));
++      auto pre = []() { REX_KERNEL_STATE()->BroadcastNotification(0x9, true); };
++      auto post = []() {
++        rex::thread::Sleep(std::chrono::milliseconds(100));
++        REX_KERNEL_STATE()->BroadcastNotification(0x9, false);
++      };
++      auto run = [title_str, desc_str, def_text_str, buffer, buffer_length](
++                     uint32_t& extended_error, uint32_t& length) -> X_RESULT {
++        ScopedGuestInputBlock input_block;
++        extended_error = X_ERROR_CANCELLED;
++        length = 0;
++
++        auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
++        auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
++        if (!env || !activity) {
++          REXLOG_WARN("XamShowKeyboardUI(Android): JNIEnv/Activity unavailable");
++          return X_ERROR_SUCCESS;
++        }
++        jclass cls = env->GetObjectClass(activity);
++        jmethodID mid = env->GetMethodID(
++            cls, "showKeyboardDialog",
++            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/String;");
++        if (mid) {
++          jstring jtitle = env->NewStringUTF(title_str.c_str());
++          jstring jdesc = env->NewStringUTF(desc_str.c_str());
++          jstring jdef = env->NewStringUTF(def_text_str.c_str());
++          auto jres = static_cast<jstring>(env->CallObjectMethod(
++              activity, mid, jtitle, jdesc, jdef, static_cast<jint>(buffer_length)));
++          if (env->ExceptionCheck()) {
++            env->ExceptionClear();
++            jres = nullptr;
++          }
++          if (jres) {
++            const char* utf8 = env->GetStringUTFChars(jres, nullptr);
++            std::string entered = utf8 ? utf8 : "";
++            if (utf8) env->ReleaseStringUTFChars(jres, utf8);
++            env->DeleteLocalRef(jres);
++            REXLOG_INFO("XamShowKeyboardUI(Android): entered '{}' (len={})", entered,
++                        entered.size());
++            auto text = rex::string::to_utf16(entered);
++            rex::string::copy_and_swap_truncating(buffer, text, buffer_length);
++            extended_error = X_ERROR_SUCCESS;
++            length = 0;
++          }
++          env->DeleteLocalRef(jtitle);
++          env->DeleteLocalRef(jdesc);
++          env->DeleteLocalRef(jdef);
++        } else if (env->ExceptionCheck()) {
++          env->ExceptionClear();
++        }
++        env->DeleteLocalRef(cls);
++        env->DeleteLocalRef(activity);
++        return X_ERROR_SUCCESS;
++      };
++      if (!overlapped.guest_address()) {
++        pre();
++        uint32_t ext = 0, len = 0;
++        result = run(ext, len);
++        post();
++      } else {
++        REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped.guest_address(), pre, post);
++        result = X_ERROR_IO_PENDING;
++      }
++    }
++#else
+     if (imgui_drawer) {
+       uint32_t buffer_length_safe = buffer_length + 1;  // +1 for null terminator, just in case
+       result = xeXamDispatchDialogEx<KeyboardInputDialog>(
+@@ -528,6 +601,7 @@
+       };
+       result = xeXamDispatchHeadless(run, overlapped.guest_address());
+     }
++#endif
+   }
+   return result;
+ }

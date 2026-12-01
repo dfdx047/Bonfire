@@ -1,0 +1,209 @@
+--- a/include/rex/system/xsocket.h
++++ b/include/rex/system/xsocket.h
+@@ -100,6 +100,7 @@
+   X_STATUS Close();
+ 
+   X_STATUS SetOption(uint32_t level, uint32_t optname, void* optval_ptr, uint32_t optlen);
++  X_STATUS GetOption(uint32_t level, uint32_t optname, void* optval_ptr, uint32_t* optlen_ptr);
+   X_STATUS IOControl(uint32_t cmd, uint8_t* arg_ptr);
+ 
+   X_STATUS Connect(N_XSOCKADDR* name, int name_len);
+--- a/src/system/xsocket.cpp
++++ b/src/system/xsocket.cpp
+@@ -30,6 +30,7 @@
+ #include <arpa/inet.h>
+ #include <netinet/in.h>
+ #include <netinet/ip.h>
++#include <netinet/tcp.h>
+ #include <sys/socket.h>
+ 
+ #include <cerrno>
+@@ -81,6 +82,41 @@
+   return X_STATUS_SUCCESS;
+ }
+ 
++namespace {
++bool TranslateSocketOption(uint32_t level, uint32_t optname, int& out_level, int& out_opt) {
++#if REX_PLATFORM_WIN32
++  out_level = static_cast<int>(level);
++  out_opt = static_cast<int>(optname);
++  return true;
++#else
++  if (level == 0xFFFF) {
++    out_level = SOL_SOCKET;
++    switch (optname) {
++      case 0x0004: out_opt = SO_REUSEADDR; return true;
++      case 0x0008: out_opt = SO_KEEPALIVE; return true;
++      case 0x0020: out_opt = SO_BROADCAST; return true;
++      case 0x0080: out_opt = SO_LINGER; return true;
++      case 0x1001: out_opt = SO_SNDBUF; return true;
++      case 0x1002: out_opt = SO_RCVBUF; return true;
++      case 0x1005: out_opt = SO_SNDTIMEO; return true;
++      case 0x1006: out_opt = SO_RCVTIMEO; return true;
++      case 0x1007: out_opt = SO_ERROR; return true;
++      case 0x1008: out_opt = SO_TYPE; return true;
++      default: return false;
++    }
++  }
++  if (level == 6) {
++    out_level = IPPROTO_TCP;
++    if (optname == 0x0001) {
++      out_opt = TCP_NODELAY;
++      return true;
++    }
++  }
++  return false;
++#endif
++}
++}  // namespace
++
+ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr, uint32_t optlen) {
+   if (level == 0xFFFF && (optname == 0x5801 || optname == 0x5802)) {
+     // Disable socket encryption
+@@ -88,9 +124,27 @@
+     return X_STATUS_SUCCESS;
+   }
+ 
+-  int ret = setsockopt(native_handle_, level, optname, (char*)optval_ptr, optlen);
++  int native_level = static_cast<int>(level);
++  int native_opt = static_cast<int>(optname);
++  if (!TranslateSocketOption(level, optname, native_level, native_opt)) {
++    return X_STATUS_SUCCESS;
++  }
++
++  // Xbox 360 envia inteiros de 4 bytes em big-endian; converte para host-endian.
++  int host_val = 0;
++  const void* send_ptr = optval_ptr;
++  socklen_t send_len = static_cast<socklen_t>(optlen);
++  if (optval_ptr && optlen == 4) {
++    uint32_t raw_be = 0;
++    std::memcpy(&raw_be, optval_ptr, 4);
++    host_val = static_cast<int>(ntohl(raw_be));
++    send_ptr = &host_val;
++    send_len = sizeof(host_val);
++  }
++
++  int ret = setsockopt(native_handle_, native_level, native_opt,
++                       static_cast<const char*>(send_ptr), send_len);
+   if (ret < 0) {
+-    // TODO: WSAGetLastError()
+     return X_STATUS_UNSUCCESSFUL;
+   }
+ 
+@@ -102,6 +156,61 @@
+   return X_STATUS_SUCCESS;
+ }
+ 
++X_STATUS XSocket::GetOption(uint32_t level, uint32_t optname, void* optval_ptr,
++                            uint32_t* optlen_ptr) {
++  if (!optval_ptr || !optlen_ptr) {
++    return X_STATUS_INVALID_PARAMETER;
++  }
++  if (level == 0xFFFF && (optname == 0x5801 || optname == 0x5802)) {
++    if (*optlen_ptr >= 4) {
++      uint32_t be_val = htonl(secure_ ? 0u : 1u);
++      std::memcpy(optval_ptr, &be_val, 4);
++      *optlen_ptr = 4;
++    }
++    return X_STATUS_SUCCESS;
++  }
++
++  int native_level = static_cast<int>(level);
++  int native_opt = static_cast<int>(optname);
++  if (!TranslateSocketOption(level, optname, native_level, native_opt)) {
++    if (*optlen_ptr >= 4) {
++      uint32_t zero = 0;
++      std::memcpy(optval_ptr, &zero, 4);
++      *optlen_ptr = 4;
++    }
++    return X_STATUS_SUCCESS;
++  }
++
++  if (*optlen_ptr == 4) {
++    int host_val = 0;
++    socklen_t host_len = sizeof(host_val);
++    int ret = getsockopt(native_handle_, native_level, native_opt,
++                         reinterpret_cast<char*>(&host_val), &host_len);
++    if (ret < 0) {
++      if (level == 0xFFFF && (optname == 0x1001 || optname == 0x1002)) {
++        host_val = 65536;
++      } else {
++        return X_STATUS_UNSUCCESSFUL;
++      }
++    } else if (level == 0xFFFF && (optname == 0x1001 || optname == 0x1002) && host_val <= 0) {
++      host_val = 65536;
++    }
++    uint32_t be_val = htonl(static_cast<uint32_t>(host_val));
++    std::memcpy(optval_ptr, &be_val, 4);
++    *optlen_ptr = 4;
++    return X_STATUS_SUCCESS;
++  }
++
++  socklen_t host_len = static_cast<socklen_t>(*optlen_ptr);
++  int ret = getsockopt(native_handle_, native_level, native_opt,
++                       static_cast<char*>(optval_ptr), &host_len);
++  if (ret < 0) {
++    return X_STATUS_UNSUCCESSFUL;
++  }
++  *optlen_ptr = static_cast<uint32_t>(host_len);
++  return X_STATUS_SUCCESS;
++}
++
+ X_STATUS XSocket::IOControl(uint32_t cmd, uint8_t* arg_ptr) {
+   int ret = rex::net::socket_ioctl(native_handle_, cmd, arg_ptr);
+   if (ret < 0) {
+--- a/src/kernel/xam/xam_net.cpp
++++ b/src/kernel/xam/xam_net.cpp
+@@ -1062,6 +1062,28 @@
+   return XSUCCEEDED(status) ? 0 : -1;
+ }
+ 
++u32 NetDll_getsockopt_entry(u32 caller, u32 socket_handle, u32 level, u32 optname,
++                            mapped_void optval_ptr, mapped_u32 optlen_ptr) {
++  auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
++  if (!socket) {
++    // WSAENOTSOCK
++    XThread::SetLastError(0x2736);
++    return -1;
++  }
++  if (!optval_ptr || !optlen_ptr) {
++    XThread::SetLastError(0x2726);  // WSAEINVAL
++    return -1;
++  }
++
++  uint32_t len = *optlen_ptr;
++  X_STATUS status = socket->GetOption(level, optname, optval_ptr, &len);
++  if (XSUCCEEDED(status)) {
++    *optlen_ptr = len;
++    return 0;
++  }
++  return -1;
++}
++
+ u32 NetDll_ioctlsocket_entry(u32 caller, u32 socket_handle, u32 cmd, mapped_void arg_ptr) {
+   auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
+   if (!socket) {
+@@ -1648,6 +1670,7 @@
+ REX_EXPORT(__imp__NetDll_closesocket, rex::kernel::xam::NetDll_closesocket_entry)
+ REX_EXPORT(__imp__NetDll_shutdown, rex::kernel::xam::NetDll_shutdown_entry)
+ REX_EXPORT(__imp__NetDll_setsockopt, rex::kernel::xam::NetDll_setsockopt_entry)
++REX_EXPORT(__imp__NetDll_getsockopt, rex::kernel::xam::NetDll_getsockopt_entry)
+ REX_EXPORT(__imp__NetDll_ioctlsocket, rex::kernel::xam::NetDll_ioctlsocket_entry)
+ REX_EXPORT(__imp__NetDll_bind, rex::kernel::xam::NetDll_bind_entry)
+ REX_EXPORT(__imp__NetDll_connect, rex::kernel::xam::NetDll_connect_entry)
+@@ -1775,4 +1798,3 @@
+ REX_EXPORT_STUB(__imp__NetDll_XnpUpdateConfigParams);
+ REX_EXPORT_STUB(__imp__NetDll_getpeername);
+ REX_EXPORT_STUB(__imp__NetDll_getsockname);
+-REX_EXPORT_STUB(__imp__NetDll_getsockopt);
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -633,7 +633,7 @@
+     // handler (with SIGSEGV blocked), not a place to run JNI or Java.
+     try {
+       std::thread([] {
+-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dragon Burst", message.c_str(), nullptr);
++        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dark Souls", message.c_str(), nullptr);
+         rex::FlushLogging();
+         std::abort();
+       }).detach();

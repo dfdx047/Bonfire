@@ -1,0 +1,43 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 720,
+      "title": "1 · Corte diagonal",
+      "is_interactive": true
+    },
+    {
+      "file": "Fogueira.dc.html",
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 720,
+      "title": "2 · Fogueira",
+      "is_interactive": true
+    },
+    {
+      "file": "Nevoa.dc.html",
+      "x": 0,
+      "y": 840,
+      "w": 1280,
+      "h": 720,
+      "title": "3 · Muralha de névoa",
+      "is_interactive": true
+    },
+    {
+      "file": "Estandartes.dc.html",
+      "x": 1360,
+      "y": 840,
+      "w": 1280,
+      "h": 720,
+      "title": "4 · Estandartes",
+      "is_interactive": true
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

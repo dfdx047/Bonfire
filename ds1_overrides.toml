@@ -1,0 +1,29 @@
+# Overrides de recompilacao para Dark Souls (USA) (En,Fr,Es) (Rev 1)
+# SHA-1: 50a6d16f479a75edc28fbd01c0324f7876d50c70 | Title ID: 4E4D083A
+
+[functions]
+# Enderecos coletados na analise inicial (UnresolvedCall) e em runtime:
+0x82227558 = {}
+0x8243C1B8 = {}
+0x82604E28 = {}
+0x82718E18 = {}
+0x82718E48 = {}
+0x82718E90 = {}
+0x82718F30 = {}
+0x8280A970 = {}
+0x82225AE0 = {}
+0x82225D48 = {}
+0x82225F98 = {}
+0x82226210 = {}
+0x82226488 = {}
+0x82226708 = {}
+0x82226980 = {}
+0x82226E30 = {}
+0x82227088 = {}
+0x822272E8 = {}
+0x824B57C0 = {}
+0x8270EAE8 = {}
+0x82710360 = {}
+0x82921918 = {}
+0x82A50AE8 = {}
+0x82BB6EB0 = {}
