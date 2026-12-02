@@ -339,17 +339,24 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     fun activateDriver(d: InstalledDriver) {
         viewModelScope.launch(Dispatchers.IO) {
-            DriverRepository.activate(d)
-            withContext(Dispatchers.Main) {
-                activeDriver = d.dir.name
-                message = UiMessage(R.string.drivers_activated_msg, listOf(d.name))
+            try {
+                DriverRepository.activate(d, getApplication())
+                withContext(Dispatchers.Main) {
+                    activeDriver = d.dir.name
+                    message = UiMessage(R.string.drivers_activated_msg, listOf(d.name))
+                }
+            } catch (e: Exception) {
+                AppLog.w("drivers", "Driver incompatível: ${d.name}", e)
+                withContext(Dispatchers.Main) {
+                    message = UiMessage(R.string.drivers_error_msg, listOf(e.message ?: "incompatível"))
+                }
             }
         }
     }
 
     fun useSystemDriver() {
         viewModelScope.launch(Dispatchers.IO) {
-            DriverRepository.useSystem()
+            DriverRepository.useSystem(getApplication())
             withContext(Dispatchers.Main) {
                 activeDriver = null
                 message = UiMessage(R.string.drivers_system_msg)
@@ -359,12 +366,23 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteDriver(d: InstalledDriver) {
         viewModelScope.launch(Dispatchers.IO) {
-            DriverRepository.delete(d)
+            DriverRepository.delete(d, getApplication())
             val list = DriverRepository.listInstalled()
             val active = DriverRepository.activeDriverName()
             withContext(Dispatchers.Main) {
                 installedDrivers = list
                 activeDriver = active
+            }
+        }
+    }
+
+    fun checkDriverFallback() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val failedReason = DriverRepository.consumeFailedMarker() ?: return@launch
+            val active = DriverRepository.activeDriverName()
+            withContext(Dispatchers.Main) {
+                activeDriver = active
+                message = UiMessage(R.string.drivers_error_msg, listOf(failedReason))
             }
         }
     }

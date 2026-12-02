@@ -192,6 +192,9 @@ public class GameActivity extends SDLActivity {
         if (mOverlay != null) mOverlay.onDestroy();
         if (mAutoPilot != null) mAutoPilot.unregister();
         super.onDestroy();
+        // Processo :game dedicado nao pode ser reutilizado entre sessoes/trocas de driver
+        // (SDL3, ReXGlue e libadrenotools mantem estado global nativo por processo).
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     @Override
@@ -218,9 +221,13 @@ public class GameActivity extends SDLActivity {
     }
 
     private void applyTurnipAutoEnv(File appDir) {
+        if (Os.getenv("REX_VULKAN_DRIVER_NAME") == null) return;
         File activeDir = new File(appDir, "driver");
-        File[] sos = activeDir.listFiles((d, n) -> n.endsWith(".so"));
+        File[] sos = activeDir.listFiles((d, n) -> !n.startsWith(".") && n.endsWith(".so"));
         if (sos == null || sos.length == 0) return;
+        if (DriverRepository.INSTANCE.activeDriverKind() != com.dfdx047.darksouls.drivers.DriverKind.TURNIP) {
+            return;
+        }
         TurnipSupport.Gpu gpu = TurnipSupport.detect();
         HashMap<String, String> env = new HashMap<>();
         TurnipSupport.applyAutoEnv(gpu, env);
@@ -231,26 +238,53 @@ public class GameActivity extends SDLActivity {
     }
 
     private void installCustomVulkanDriver(File appDir) {
+        unsetEnv("REX_VULKAN_DRIVER_DIR");
+        unsetEnv("REX_VULKAN_DRIVER_NAME");
+        unsetEnv("TU_DEBUG");
+        unsetEnv("FD_DEV_FEATURES");
+
         File internalDir = new File(getFilesDir(), "driver");
         File activeDir = new File(appDir, "driver");
-        File[] candidates = activeDir.listFiles((dir, name) -> name.endsWith(".so"));
-        File mainLib = DriverRepository.INSTANCE.libraryIn(activeDir);
-        if (candidates == null || candidates.length == 0 || mainLib == null) {
+        File failMarker = new File(activeDir, ".failed");
+        if (failMarker.isFile()) {
+            //noinspection ResultOfMethodCallIgnored
+            failMarker.delete();
+        }
+        com.dfdx047.darksouls.drivers.InstalledDriver active = DriverRepository.INSTANCE.activeDriverInfo();
+        File[] candidates = activeDir.listFiles((dir, name) -> !name.startsWith(".") && name.endsWith(".so"));
+        if (candidates == null || candidates.length == 0 || active == null) {
             deleteRecursively(internalDir);
             return;
         }
+        String incompat = DriverRepository.INSTANCE.validateCompatibility(active);
+        if (incompat != null) {
+            Log.e(TAG, "Driver alternativo incompativel: " + incompat + " -> usando driver do sistema");
+            try {
+                Files.write(failMarker.toPath(), incompat.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+            }
+            deleteRecursively(internalDir);
+            return;
+        }
+        File mainLib = active.getLibrary();
         try {
             deleteRecursively(internalDir);
             //noinspection ResultOfMethodCallIgnored
             internalDir.mkdirs();
             for (File so : candidates) {
-                Files.copy(so.toPath(), new File(internalDir, so.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                File dst = new File(internalDir, so.getName());
+                Files.copy(so.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                //noinspection ResultOfMethodCallIgnored
+                dst.setReadable(true, false);
+                //noinspection ResultOfMethodCallIgnored
+                dst.setExecutable(true, false);
             }
             setEnv("REX_VULKAN_DRIVER_DIR", internalDir.getAbsolutePath() + "/");
             setEnv("REX_VULKAN_DRIVER_NAME", mainLib.getName());
-            Log.i(TAG, "Driver Vulkan alternativo: " + mainLib.getName());
+            Log.i(TAG, "Driver Vulkan alternativo: " + mainLib.getName() + " (" + active.getKind() + ")");
         } catch (IOException e) {
             Log.e(TAG, "Erro ao preparar driver alternativo", e);
+            deleteRecursively(internalDir);
         }
     }
 
@@ -305,6 +339,13 @@ public class GameActivity extends SDLActivity {
             Os.setenv(name, value, true);
         } catch (ErrnoException e) {
             Log.e(TAG, "Falha setenv " + name, e);
+        }
+    }
+
+    private static void unsetEnv(String name) {
+        try {
+            Os.unsetenv(name);
+        } catch (ErrnoException ignored) {
         }
     }
 

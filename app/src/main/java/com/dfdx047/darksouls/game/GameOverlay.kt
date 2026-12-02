@@ -320,7 +320,7 @@ class GameOverlay(
             },
             "Voltar à Fogueira (Launcher)" to {
                 closeQuickMenu()
-                activity.finish()
+                activity.finishAndRemoveTask()
             },
         )
 

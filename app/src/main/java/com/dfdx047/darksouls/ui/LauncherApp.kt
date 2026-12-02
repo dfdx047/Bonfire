@@ -100,6 +100,18 @@ fun LauncherApp(
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                vm.checkDriverFallback()
+                vm.refreshDrivers()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(vm.message) {
         val m = vm.message ?: return@LaunchedEffect
         snackbar.showSnackbar(context.getString(m.res, *m.args.toTypedArray()))
@@ -107,34 +119,41 @@ fun LauncherApp(
     }
 
     if (!inSettings) {
-        BonfireScreen(
-            selected = vm.selectedGame,
-            installs = vm.installs,
-            onSelect = vm::selectGame,
-            onStart = {
-                val info = vm.installs[vm.selectedGame]
-                val gameBuilt = when (vm.selectedGame) {
-                    SoulsGame.DS1 -> BuildConfig.HAS_DS1
-                    SoulsGame.DS2 -> BuildConfig.HAS_DS2
-                }
-                when {
-                    info == null || !info.ready -> showNotImported = true
-                    !gameBuilt -> showNativeWip = true
-                    else -> {
-                        val intent = android.content.Intent(
-                            context,
-                            com.dfdx047.darksouls.game.GameActivity::class.java,
-                        ).putExtra(SoulsGame.EXTRA, vm.selectedGame.id)
-                        context.startActivity(intent)
+        Box(Modifier.fillMaxSize()) {
+            BonfireScreen(
+                selected = vm.selectedGame,
+                installs = vm.installs,
+                onSelect = vm::selectGame,
+                onStart = {
+                    val info = vm.installs[vm.selectedGame]
+                    val gameBuilt = when (vm.selectedGame) {
+                        SoulsGame.DS1 -> BuildConfig.HAS_DS1
+                        SoulsGame.DS2 -> BuildConfig.HAS_DS2
                     }
-                }
-            },
-            onSettings = {
-                tab = SettingsTab.GRAPHICS
-                inSettings = true
-            },
-            onExit = { showExitConfirm = true },
-        )
+                    when {
+                        info == null || !info.ready -> showNotImported = true
+                        !gameBuilt -> showNativeWip = true
+                        else -> {
+                            com.dfdx047.darksouls.drivers.DriverRepository.killGameProcess(context)
+                            val intent = android.content.Intent(
+                                context,
+                                com.dfdx047.darksouls.game.GameActivity::class.java,
+                            ).putExtra(SoulsGame.EXTRA, vm.selectedGame.id)
+                            context.startActivity(intent)
+                        }
+                    }
+                },
+                onSettings = {
+                    tab = SettingsTab.GRAPHICS
+                    inSettings = true
+                },
+                onExit = { showExitConfirm = true },
+            )
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 56.dp),
+            )
+        }
     } else {
         BackHandler {
             if (!tab.main) tab = SettingsTab.MORE else inSettings = false

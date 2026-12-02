@@ -42,7 +42,7 @@ data class InstalledDriver(
     val minApi: Int = 0,
 )
 
-enum class DriverKind { TURNIP, RADV, PANVK, OTHER }
+enum class DriverKind { TURNIP, QUALCOMM, RADV, PANVK, OTHER }
 
 object DriverRepository {
     val TURNIP_SOURCES = listOf(
@@ -100,14 +100,75 @@ object DriverRepository {
         return n >= 100 || n == 57 || n == 68 || n == 77 || n == 78
     }
 
-    fun kindOf(libraryName: String): DriverKind {
-        val n = libraryName.lowercase(Locale.ROOT)
+    fun kindOf(libraryName: String, metaText: String = ""): DriverKind {
+        val n = (libraryName + " " + metaText).lowercase(Locale.ROOT)
         return when {
             "radeon" in n || "radv" in n -> DriverKind.RADV
             "panfrost" in n || "panvk" in n -> DriverKind.PANVK
-            "freedreno" in n || "turnip" in n || "adreno" in n -> DriverKind.TURNIP
+            "freedreno" in n || "turnip" in n || "purple" in n || "mesa" in n -> DriverKind.TURNIP
+            "qualcomm" in n || "adreno" in n -> DriverKind.QUALCOMM
             else -> DriverKind.OTHER
         }
+    }
+
+    fun killGameProcess(context: Context?) {
+        val ctx = context ?: return
+        runCatching {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
+            val target = "${ctx.packageName}:game"
+            val procs = am.runningAppProcesses ?: return
+            for (p in procs) {
+                if (p.processName == target) {
+                    AppLog.i("drivers", "Encerrando processo :game (pid=${p.pid}) antes da troca")
+                    android.os.Process.killProcess(p.pid)
+                }
+            }
+        }
+    }
+
+    fun validateCompatibility(driver: InstalledDriver): String? {
+        if (!driver.library.isFile || !isValidArm64Elf(driver.library)) {
+            return "Arquivo de driver inválido ou arquitetura incompatível (esperado ELF ARM64)."
+        }
+        if (driver.minApi > 0 && Build.VERSION.SDK_INT < driver.minApi) {
+            return "Este driver requer Android API ${driver.minApi} (aparelho usa API ${Build.VERSION.SDK_INT})."
+        }
+        val adreno = isAdreno()
+        val mali = isMali(probe = false)
+        val xclipse = isXclipse(probe = false)
+        return when {
+            mali && (driver.kind == DriverKind.TURNIP || driver.kind == DriverKind.QUALCOMM || driver.kind == DriverKind.RADV) ->
+                "Driver para Adreno/Xclipse não é compatível com GPU Mali."
+            xclipse && (driver.kind == DriverKind.TURNIP || driver.kind == DriverKind.QUALCOMM || driver.kind == DriverKind.PANVK) ->
+                "Driver incompatível com GPU Xclipse (use RADV)."
+            adreno && (driver.kind == DriverKind.RADV || driver.kind == DriverKind.PANVK) ->
+                "Driver para Mali/Xclipse não é compatível com GPU Adreno."
+            else -> null
+        }
+    }
+
+    fun isValidArm64Elf(file: File): Boolean = runCatching {
+        if (!file.isFile || file.length() < 20) return@runCatching false
+        val hdr = ByteArray(20)
+        FileInputStream(file).use { if (it.read(hdr) < 20) return@runCatching false }
+        // 0x7F 'E' 'L' 'F', class=2 (64-bit), e_machine=183 (0xB7, AArch64 LE)
+        hdr[0] == 0x7F.toByte() && hdr[1] == 'E'.code.toByte() &&
+            hdr[2] == 'L'.code.toByte() && hdr[3] == 'F'.code.toByte() &&
+            hdr[4] == 2.toByte() &&
+            (hdr[18].toInt() and 0xFF) == 0xB7 && hdr[19] == 0.toByte()
+    }.getOrDefault(false)
+
+    fun activeDriverKind(): DriverKind {
+        return parseDir(AppPaths.activeDriverDir)?.kind ?: DriverKind.OTHER
+    }
+
+    fun consumeFailedMarker(): String? {
+        val marker = File(AppPaths.activeDriverDir, ".failed")
+        if (!marker.isFile) return null
+        val reason = runCatching { marker.readText().trim() }.getOrNull().orEmpty()
+        useSystem(null)
+        AppLog.w("drivers", "Driver alternativo falhou e foi revertido para o sistema: $reason")
+        return reason.ifBlank { "Driver Vulkan alternativo incompatível; revertido para o driver do sistema." }
     }
 
     fun socName(): String =
@@ -166,7 +227,11 @@ object DriverRepository {
             val r = json.getJSONObject(i)
             val assets = r.optJSONArray("assets") ?: JSONArray()
             val list = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .filter { a -> a.optString("name").let { it.endsWith(".zip", true) || it.endsWith(".so") } }
+                .filter { a ->
+                    a.optString("name").let {
+                        it.endsWith(".zip", true) || it.endsWith(".adpkg", true) || it.endsWith(".so", true)
+                    }
+                }
                 .filter { a -> source.assetFilter?.containsMatchIn(a.optString("name")) ?: true }
                 .map { DriverAsset(it.optString("name"), it.optString("browser_download_url"), it.optLong("size")) }
             if (list.isEmpty()) continue
@@ -195,22 +260,35 @@ object DriverRepository {
 
     fun libraryIn(dir: File): File? = parseDir(dir)?.library
 
-    fun activate(driver: InstalledDriver) {
+    fun activeDriverInfo(): InstalledDriver? = parseDir(AppPaths.activeDriverDir)
+
+    fun activate(driver: InstalledDriver, context: Context? = null) {
+        validateCompatibility(driver)?.let { error(it) }
+        killGameProcess(context)
         val dst = AppPaths.activeDriverDir
+        val tmp = File(dst.parentFile, "driver.staging")
+        tmp.deleteRecursively()
+        tmp.mkdirs()
+        driver.dir.copyRecursively(tmp, overwrite = true)
+        File(tmp, ".active_name").writeText(driver.dir.name)
+        File(tmp, ".failed").delete()
         dst.deleteRecursively()
-        dst.mkdirs()
-        driver.dir.copyRecursively(dst, overwrite = true)
-        File(dst, ".active_name").writeText(driver.dir.name)
-        AppLog.i("drivers", "Driver ativado: ${driver.name} (${driver.library.name})")
+        if (!tmp.renameTo(dst)) {
+            dst.mkdirs()
+            tmp.copyRecursively(dst, overwrite = true)
+            tmp.deleteRecursively()
+        }
+        AppLog.i("drivers", "Driver ativado: ${driver.name} (${driver.library.name}, kind=${driver.kind})")
     }
 
-    fun useSystem() {
+    fun useSystem(context: Context? = null) {
+        killGameProcess(context)
         AppPaths.activeDriverDir.deleteRecursively()
         AppLog.i("drivers", "Voltou para o driver Vulkan do sistema")
     }
 
-    fun delete(driver: InstalledDriver) {
-        if (activeDriverName() == driver.dir.name) useSystem()
+    fun delete(driver: InstalledDriver, context: Context? = null) {
+        if (activeDriverName() == driver.dir.name) useSystem(context)
         driver.dir.deleteRecursively()
     }
 
@@ -251,23 +329,35 @@ object DriverRepository {
                 while (true) {
                     val e = z.nextEntry ?: break
                     if (e.isDirectory) continue
-                    val out = File(dstDir, File(e.name).name)
+                    val entryPath = e.name
+                    val fileName = File(entryPath).name
+                    if (entryPath.contains("__MACOSX/") || fileName.startsWith("._") || fileName.isBlank()) {
+                        continue
+                    }
+                    val out = File(dstDir, fileName)
                     out.outputStream().use { z.copyTo(it) }
                 }
             }
         }
-        return parseDir(dstDir) ?: run {
+        val parsed = parseDir(dstDir) ?: run {
             dstDir.deleteRecursively()
-            error("Nenhuma biblioteca .so encontrada no pacote.")
+            error("Nenhuma biblioteca .so válida encontrada no pacote.")
         }
+        if (!isValidArm64Elf(parsed.library)) {
+            dstDir.deleteRecursively()
+            error("Biblioteca ${parsed.library.name} não é um binário ELF ARM64 válido.")
+        }
+        return parsed
     }
 
     private fun parseDir(dir: File): InstalledDriver? {
+        if (!dir.isDirectory) return null
         val metaFile = File(dir, "meta.json")
         var name = dir.name
         var desc = ""
         var ver = ""
         var author = ""
+        var vendor = ""
         var libName = ""
         var minApi = 0
         if (metaFile.isFile) {
@@ -277,13 +367,15 @@ object DriverRepository {
                 desc = j.optString("description", "")
                 ver = j.optString("driverVersion", "")
                 author = j.optString("author", "")
+                vendor = j.optString("vendor", "")
                 libName = j.optString("libraryName", "")
                 minApi = j.optInt("minApi", 0)
             }
         }
         val lib = if (libName.isNotEmpty() && File(dir, libName).isFile) File(dir, libName)
-        else dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".so") }
+        else dir.listFiles()?.firstOrNull { it.isFile && !it.name.startsWith(".") && it.name.endsWith(".so") }
         lib ?: return null
-        return InstalledDriver(dir, name, desc, ver, author, lib, kindOf(lib.name), minApi)
+        val kind = kindOf(lib.name, "$name $desc $vendor $author")
+        return InstalledDriver(dir, name, desc, ver, author, lib, kind, minApi)
     }
 }

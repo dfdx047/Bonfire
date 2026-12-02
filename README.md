@@ -352,6 +352,7 @@ Evolução das versões empacotadas:
 - [`docs/ROADMAP_PORT.md`](docs/ROADMAP_PORT.md): especificação dos XEX fixados, base reaproveitada e etapas do port nativo.
 - [`docs/launcher-proposal/`](docs/launcher-proposal/): protótipo web original do launcher (`Fogueira.dc.html`, `canvas.json`, `_runtime/` com React, `assets/` com as artes originais e [`README.md`](docs/launcher-proposal/README.md)).
 - [`docs/preview_art_alignment.jpg`](docs/preview_art_alignment.jpg): referência de enquadramento das artes DS1/DS2.
+- [Biblioteca de Patches Xbox 360 (`../Xbox360-Patches/`)](../Xbox360-Patches/README.md): índice unificado e deduplicado de 466 patches ReXGlue/Android organizados por categoria, sintoma e aparelho/GPU.
 
 ---
 
