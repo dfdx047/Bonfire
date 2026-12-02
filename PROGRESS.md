@@ -2,6 +2,31 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização `0.4.1-test-ds1-ds2` (2026-12-02 20:28 UTC) — Otimização Mali (RG Cube) + Dark Souls II (RG Cube e Mi A3)
+
+> **APK atualizado:** `APK/teste/DarkSoulsAndroid-0.4.1-test-ds1-ds2.apk` (125 MB, `versionCode=7`, instalado nos 3 aparelhos).
+> **Commits:** SDK `31b19bb` (`perf(mali): avoid geometry shaders and disable separate present queue by default`) + raiz `9bedbad` (`perf(mali,ds2): enable Mali Valhall GPU optimizations, DS2 selective rt_direct, and bump to 0.4.1`).
+
+### Causas raiz descobertas e corrigidas
+1. **Por que o Anbernic RG Cube (Mali-G57 MC4) rodava pior que o Mi A3 na `0.4.0`:**
+   - **Drop de 50% dos frames na tela (`souls_separate_present_queue = true`)**: a Mali-G57 expõe `queueCount = 2`; apresentar na fila 1 separada deixava o Command Processor (fila 0) atropelar o present, cortando o `presented_fps` pela metade (`19,1 → 9,5 FPS` na tela no DS1, `10,5 → 5,4 FPS` na tela no DS2!). **Corrigido** definindo `souls_separate_present_queue = false` por padrão em `vulkan_presenter.cpp`.
+   - **4× MSAA forçado na Mali**: a Mali-G57 só suporta `{ 1x, 4x, 8x }` (não tem 2x MSAA). Como `souls_host_2x_as_1x` estava ativo apenas para `lowAdreno`, todo alvo 2x MSAA subia para **4× MSAA** na Mali (4× pixels e 4× passes de sample-mask em cada transfer!). **Corrigido** ativando `souls_host_2x_as_1x`, `render_target_7e3_as_r11g11b10`, `dbz3_render_into_texture`, `dbz3_resolve_dedupe`, `vsync = false`, `mailbox = true` e `swordman_ps_fp16 = true` (FP16 2× nativo em Mali Valhall) para `isMali`.
+   - **Geometry shaders ativos na Mali**: `primitive_processor.cpp` evitava geometry shaders só em Qualcomm/Turnip; estendido para ARM Mali (`0x13B5`), incluindo `rectangle_lists`.
+   - **Supersampling desperdiçado no RG Cube**: a tela `720×720` exibe `720×405` em 16:9, mas o preset padrão `LIGHT` renderizava `960×540`. Ajustado `recommendedPreset()` para `MINIMUM` (`640×360`) em Mali-G57/G68/G77/G78 e `LIGHT` (`540p`) em Mali-G610+/Immortalis.
+2. **Dark Souls II muito mais rápido no Mi A3 e RG Cube sem iluminação arco-íris:**
+   - Bissecção de `dbz3_rt_direct` provou que o arco-íris vinha de `dbz3_rt_dc_base0_to_pitch16 = false` (que descartava a leitura `D0@0 pitch16 → C0/C3@0 pitch16` do G-buffer). Reativando `dbz3_rt_direct = true`, `dbz3_rt_direct_drop_transfers = true`, `dbz3_rt_dc_base0_to_pitch16 = true`, `dbz3_rt_dc_other = true` (mantendo `keep_cc/cd/dd = false`) e `spirv_ps_relaxed_math = 9` / `spirv_vs_relaxed_math = 9` para DS2, a imagem permanece **100% fiel e sem arco-íris** enquanto derruba `transfer` de `36p → 5–7p` e `desenho` em >40%.
+
+### Antes (`0.4.0`) vs Depois (`0.4.1`, out-of-the-box sem `cvars.txt`)
+
+| Aparelho / Jogo | `0.4.0` (antes) | `0.4.1` (depois) | Ganho |
+|---|---|---|---|
+| **RG Cube — DS1 P1** (`360p` padrão; modo Equilíbrio) | `19,1 FPS` jogo / **`9,5 FPS` na tela** (`540p` default) · `24,2 / 12,1` (`360p`) | **`30,0 FPS` jogo / `30,0 FPS` na tela** (`27,8 FPS` em `540p`!) | **+216% na tela** (30 cravados!) |
+| **RG Cube — DS2 Things Betwixt** (`360p` padrão; modo Equilíbrio) | `10,5 FPS` jogo / **`5,4 FPS` na tela** (`gpu_ms=93,2`, `transfer=40,2ms/36p`) | **`19,7–21,0 FPS` jogo / `19,7–21,0 FPS` na tela** (`gpu_ms=48,3`, `transfer=1,6–5,4ms/5–7p`) | **+289% na tela** (~4× mais fluido, 0 arco-íris!) |
+| **Mi A3 — DS2 Things Betwixt** (`360p`, Turnip T19) | `10,0 FPS` (`gpu_ms=62,6`, `desenho=43,7ms`, `transfer=6,1ms/36p`) | **`15,6–19,3 FPS`** (`gpu_ms=31,8–39,8`, `desenho=16,8–25,3ms`, `transfer=1,7ms/6–7p`) | **+56% a +93%** (0 arco-íris!) |
+| **Mi A3 — DS1 P1** (`360p`, Turnip T19) | `26,9 FPS` (inalterado, 20 min estável) | `26,9 FPS` | Mantido |
+
+---
+
 ## Relatório final — Sessão autônoma 2026-12-02
 
 > **APK final de teste:** `APK/teste/DarkSoulsAndroid-0.4.0-test-ds1-ds2.apk` (125 MB, `versionCode=6`, `versionName="0.4.0-test-ds1-ds2"`, compilado com `-Pds.buildDs2=true` + ZeroFG v1.1.0, instalado nos 3 aparelhos).
