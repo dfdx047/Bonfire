@@ -19,7 +19,10 @@ object SaveManager {
     fun saveFiles(game: SoulsGame): List<File> {
         val dir = AppPaths.userDataDir(game)
         if (!dir.isDirectory) return emptyList()
-        return dir.walkTopDown().filter { it.isFile }.toList()
+        return dir.walkTopDown()
+            .onEnter { it == dir || (it.name != "cache" && it.name != "dlc") }
+            .filter { it.isFile }
+            .toList()
     }
 
     fun suggestedName(game: SoulsGame): String = "DarkSouls-${game.id.uppercase(Locale.US)}-saves-${stamp()}.zip"

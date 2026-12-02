@@ -134,8 +134,8 @@ object DriverRepository {
             return "Este driver requer Android API ${driver.minApi} (aparelho usa API ${Build.VERSION.SDK_INT})."
         }
         val adreno = isAdreno()
-        val mali = isMali(probe = false)
-        val xclipse = isXclipse(probe = false)
+        val mali = isMali(probe = true)
+        val xclipse = isXclipse(probe = true)
         return when {
             mali && (driver.kind == DriverKind.TURNIP || driver.kind == DriverKind.QUALCOMM || driver.kind == DriverKind.RADV) ->
                 "Driver para Adreno/Xclipse não é compatível com GPU Mali."

@@ -95,7 +95,7 @@ fun GamesScreen(vm: LauncherViewModel) {
                 val meta = listOfNotNull(
                     info.xexTitleId?.let { "Title ID: $it" },
                     info.xexSha1Short?.let { "XEX SHA-1: $it…" },
-                    if (info.fileCount > 0) "${info.fileCount} arquivos (${formatBytes(info.totalBytes)})" else null,
+                    if (info.fileCount > 0) stringResource(R.string.games_files_count, info.fileCount, formatBytes(info.totalBytes)) else null,
                 ).joinToString(" · ")
                 if (meta.isNotEmpty()) {
                     Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

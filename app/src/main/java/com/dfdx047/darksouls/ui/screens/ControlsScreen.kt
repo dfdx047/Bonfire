@@ -181,13 +181,13 @@ fun ControlsScreen(vm: LauncherViewModel) {
             subtitle = stringResource(R.string.controls_scheme_sub),
         ) {
             val rows = listOf(
-                "RB / RT" to "Ataque leve / Ataque forte (Mão Direita)",
-                "LB / LT" to "Defender / Aparar (Parry) ou Mão Esquerda",
-                "B" to "Rolar / Esquivar / Segurar para correr",
-                "A / X / Y" to "Ação / Usar Estus (Item) / Empunhar com 2 mãos",
-                "R3" to "Travar alvo (Lock-On) / Centralizar câmera",
-                "D-Pad" to "↑ Magia · ↓ Item · ← Arma Esq. · → Arma Dir.",
-                "Start / Back" to "Menu de equipamentos / Gestos",
+                "RB / RT" to stringResource(R.string.ctl_legend_rb_rt),
+                "LB / LT" to stringResource(R.string.ctl_legend_lb_lt),
+                "B" to stringResource(R.string.ctl_legend_b),
+                "A / X / Y" to stringResource(R.string.ctl_legend_axy),
+                "R3" to stringResource(R.string.ctl_legend_r3),
+                "D-Pad" to stringResource(R.string.ctl_legend_dpad),
+                "Start / Back" to stringResource(R.string.ctl_legend_start_back),
             )
             rows.forEachIndexed { idx, (btn, desc) ->
                 Row(Modifier.fillMaxWidth()) {
