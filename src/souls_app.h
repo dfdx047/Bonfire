@@ -8,6 +8,9 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
+#include <rex/runtime.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xam/content_manager.h>
 
 #if defined(__ANDROID__)
 #include <rex/main_android.h>
@@ -60,6 +63,35 @@ class SoulsApp : public rex::ReXApp {
 
   void OnPostSetup() override {
     rex::cvar::SetFlagByName("gpu_allow_invalid_fetch_constants", "true");
+    // Auto-install any Xbox 360 STFS DLC / Compatibility Pack packages placed in <game>/dlc or <user_data>/dlc.
+    if (auto* rt = runtime()) {
+      if (auto* ks = rt->kernel_state()) {
+        if (auto* cm = ks->content_manager()) {
+          const uint32_t tid = ks->title_id();
+          const auto check_dir = [&](const std::filesystem::path& dir) {
+            std::error_code ec;
+            if (!std::filesystem::is_directory(dir, ec)) return;
+            for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+              if (!entry.is_regular_file(ec)) continue;
+              const auto fname = entry.path().filename().string();
+              if (fname.empty() || fname[0] == '.') continue;
+              char tid_buf[16];
+              std::snprintf(tid_buf, sizeof(tid_buf), "%08X", tid);
+              const auto installed_dir =
+                  user_data_root() / "0000000000000000" / tid_buf / "00000002" / fname;
+              if (std::filesystem::is_directory(installed_dir, ec)) {
+                continue;
+              }
+              REXLOG_INFO("souls({}): installing STFS content package {} ...", app_id_, fname);
+              const auto res = cm->InstallContent(entry.path());
+              REXLOG_INFO("souls({}): InstallContent({}) -> 0x{:08X}", app_id_, fname, res);
+            }
+          };
+          check_dir(game_data_root() / "dlc");
+          check_dir(user_data_root() / "dlc");
+        }
+      }
+    }
     REXLOG_INFO("souls({}): boot pronto | data={} | user_data={}",
                 app_id_, game_data_root().string(), user_data_root().string());
   }

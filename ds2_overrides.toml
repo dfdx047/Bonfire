@@ -2,4 +2,50 @@
 # SHA-1: a3e7f5f4970e13d5b5d25f947e393a04afe49449 | Title ID: 465307E4
 
 [functions]
-# Enderecos coletados em runtime (unregistered.txt) entram aqui.
+# Enderecos coletados na analise inicial (UnresolvedCall) e em runtime:
+0x822844D0 = {}
+0x823A4748 = {}
+0x823A4750 = {}
+0x823A4758 = {}
+0x823A4760 = {}
+0x823A4790 = {}
+0x823A4798 = {}
+0x823A47A0 = {}
+0x823A47A8 = {}
+0x823A4850 = {}
+0x823A4BB8 = {}
+0x823A4BC0 = {}
+0x823A4BC8 = {}
+0x823A4BD0 = {}
+0x823A4BD8 = {}
+0x823A4BE0 = {}
+0x823A4BF0 = {}
+0x823A4D38 = {}
+0x823A4D90 = {}
+0x823A9978 = {}
+0x823DEDD8 = {}
+0x823DEDE0 = {}
+0x82406940 = {}
+0x824813E0 = {}
+0x82481408 = {}
+0x826EBEE8 = {}
+0x826EBF18 = {}
+0x826EBF60 = {}
+0x826EC020 = {}
+0x82717150 = {}
+0x828C7B10 = {}
+0x828C7B88 = {}
+0x828C7C38 = {}
+0x828C7C48 = {}
+0x828C7C58 = {}
+0x828C7C68 = {}
+0x828D3080 = {}
+0x82CFF064 = {}
+0x82F66FF0 = {}
+0x82FBBA00 = {}
+0x8332E2C8 = {}
+0x823A4BF8 = {}
+0x83221CE0 = {}
+0x8249EFF0 = {}
+0x82F03A08 = {}
+0x82F03A00 = {}
