@@ -73,6 +73,21 @@ class AutoPilot(private val activity: Activity) {
                     val n = NativeGameState.benchStop(out.absolutePath)
                     AppLog.i("autopilot", "bench $name: $n frames em ${out.name}")
                 }
+                // "memdump HEX_ADDR HEX_SIZE NOME": despeja trecho da memoria virtual do Xbox 360 em logs/mem_NOME.bin
+                "memdump" -> {
+                    val addr = parts.getOrNull(1)?.removePrefix("0x")?.toLongOrNull(16) ?: return
+                    val size = parts.getOrNull(2)?.removePrefix("0x")?.toIntOrNull(16) ?: return
+                    val name = parts.getOrNull(3) ?: "dump"
+                    val out = File(AppPaths.logsDir, "mem_$name.bin")
+                    val n = NativeGameState.dumpGuestMem(addr, size, out.absolutePath)
+                    AppLog.i("autopilot", "memdump 0x${addr.toString(16)}+$size -> ${out.name}: $n bytes")
+                }
+                // "gstate [1|2]": grava o estado nativo detectado (COMB/MENU + ponteiros) no log
+                "gstate" -> {
+                    val gid = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                    val info = NativeGameState.debugGameState(gid)
+                    AppLog.i("autopilot", "gstate: $info")
+                }
             }
         }
     }

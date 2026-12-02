@@ -94,6 +94,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var hideOverlayButtons by mutableStateOf(prefs.hideOverlayButtons)
         private set
+    var touchAutoSwitch by mutableStateOf(prefs.touchAutoSwitch)
+        private set
 
     // Drivers
     var socName by mutableStateOf(DriverRepository.socName())
@@ -457,6 +459,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     @JvmName("applyTouchHaptics") fun setTouchHaptics(v: Boolean) { touchHaptics = v; prefs.touchHaptics = v }
     @JvmName("applyPauseOnMenus") fun setPauseOnMenus(v: Boolean) { pauseOnMenus = v; prefs.pauseOnMenus = v }
     @JvmName("applyHideOverlayButtons") fun setHideOverlayButtons(v: Boolean) { hideOverlayButtons = v; prefs.hideOverlayButtons = v }
+    @JvmName("applyTouchAutoSwitch") fun setTouchAutoSwitch(v: Boolean) { touchAutoSwitch = v; prefs.touchAutoSwitch = v }
 
     fun setLanguage(lang: AppLanguage) {
         appLanguage = lang

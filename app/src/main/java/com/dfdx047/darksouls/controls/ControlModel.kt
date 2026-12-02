@@ -27,6 +27,16 @@ enum class ActionIcon {
     JUMP_L3,       // L3: salto (DS2) / clique esquerdo
     GESTURE_BACK,  // BACK: gestos
     MENU_START,    // START: menu do jogo
+    // Icones semanticos minimalistas para o layout de menus
+    MENU_CONFIRM,  // A: confirmar / selecionar (check)
+    MENU_BACK,     // B: voltar / cancelar (seta retorno)
+    MENU_OPTION,   // X: opcoes / remover / detalhes
+    MENU_SWITCH,   // Y: alternar tela / ordenar
+    MENU_TAB_PREV, // LB: aba anterior
+    MENU_TAB_NEXT, // RB: proxima aba
+    MENU_PAGE_PREV,// LT: pagina / rotacao esquerda
+    MENU_PAGE_NEXT,// RT: pagina / rotacao direita
+    MENU_HELP,     // BACK: ajuda / explicacao
 }
 
 data class ControlElement(
@@ -48,7 +58,7 @@ data class ControlLayout(
     val version: Int = LAYOUT_VERSION,
 ) {
     companion object {
-        const val LAYOUT_VERSION = 2
+        const val LAYOUT_VERSION = 3
     }
 }
 
@@ -91,17 +101,29 @@ object SoulsControls {
         )
     }
 
+    /**
+     * Layout de menus ultra-minimalista e compacto (estilo jogos nativos de Android):
+     * - Canto inferior esquerdo: D-Pad compacto sem borda pesada.
+     * - Canto inferior direito: cluster compacto A (Confirmar ✓), B (Voltar ↩), X (Opcoes ◈), Y (Alternar ⇄).
+     * - Faixa superior lateral: pilulas finas de abas/paginas (LT, LB | RB, RT) + BACK (?) e START (☰).
+     * Deixa >90% da tela livre para inventario, equipamentos, fogueira, lojas e criacao de personagem.
+     */
     fun defaultMenu(): ControlLayout = ControlLayout(
         elements = listOf(
-            ControlElement("m_dpad", ElementKind.DPAD, emptySet(), "DPAD", 0.135f, 0.68f, 158f),
-            ControlElement("m_lb", ElementKind.BUTTON, setOf(PadInput.LB), "LB", 0.075f, 0.28f, 50f, icon = ActionIcon.SHIELD_GUARD),
-            ControlElement("m_rb", ElementKind.BUTTON, setOf(PadInput.RB), "RB", 0.925f, 0.28f, 50f, icon = ActionIcon.LIGHT_ATTACK),
-            ControlElement("m_a", ElementKind.BUTTON, setOf(PadInput.A), "A", 0.855f, 0.78f, 68f, icon = ActionIcon.INTERACT),
-            ControlElement("m_b", ElementKind.BUTTON, setOf(PadInput.B), "B", 0.93f, 0.58f, 58f, icon = ActionIcon.ROLL_DODGE),
-            ControlElement("m_x", ElementKind.BUTTON, setOf(PadInput.X), "X", 0.78f, 0.58f, 52f, icon = ActionIcon.ESTUS),
-            ControlElement("m_y", ElementKind.BUTTON, setOf(PadInput.Y), "Y", 0.855f, 0.42f, 52f, icon = ActionIcon.TWO_HAND),
-            ControlElement("m_back", ElementKind.BUTTON, setOf(PadInput.BACK), "BACK", 0.39f, 0.085f, 40f, icon = ActionIcon.GESTURE_BACK),
-            ControlElement("m_start", ElementKind.BUTTON, setOf(PadInput.START), "START", 0.61f, 0.085f, 40f, icon = ActionIcon.MENU_START),
+            ControlElement("m_dpad", ElementKind.DPAD, emptySet(), "DPAD", 0.095f, 0.79f, 116f, opacity = 0.88f),
+            // Pilulas compactas de navegacao de abas e paginas nas bordas laterais (livres dos menus do DS1 e DS2)
+            ControlElement("m_lt", ElementKind.BUTTON, setOf(PadInput.LT), "LT", 0.062f, 0.33f, 34f, opacity = 0.80f, icon = ActionIcon.MENU_PAGE_PREV),
+            ControlElement("m_lb", ElementKind.BUTTON, setOf(PadInput.LB), "LB", 0.062f, 0.44f, 34f, opacity = 0.86f, icon = ActionIcon.MENU_TAB_PREV),
+            ControlElement("m_rb", ElementKind.BUTTON, setOf(PadInput.RB), "RB", 0.938f, 0.33f, 34f, opacity = 0.86f, icon = ActionIcon.MENU_TAB_NEXT),
+            ControlElement("m_rt", ElementKind.BUTTON, setOf(PadInput.RT), "RT", 0.938f, 0.44f, 34f, opacity = 0.80f, icon = ActionIcon.MENU_PAGE_NEXT),
+            // Ajuda (BACK) e Fechar/Pular (START) discretos no topo central
+            ControlElement("m_back", ElementKind.BUTTON, setOf(PadInput.BACK), "BACK", 0.455f, 0.068f, 32f, opacity = 0.78f, icon = ActionIcon.MENU_HELP),
+            ControlElement("m_start", ElementKind.BUTTON, setOf(PadInput.START), "START", 0.545f, 0.068f, 32f, opacity = 0.82f, icon = ActionIcon.MENU_START),
+            // Cluster compacto de acoes de menu no canto inferior direito (estilo RPG mobile nativo)
+            ControlElement("m_a", ElementKind.BUTTON, setOf(PadInput.A), "A", 0.922f, 0.835f, 54f, opacity = 0.95f, icon = ActionIcon.MENU_CONFIRM),
+            ControlElement("m_b", ElementKind.BUTTON, setOf(PadInput.B), "B", 0.840f, 0.848f, 46f, opacity = 0.90f, icon = ActionIcon.MENU_BACK),
+            ControlElement("m_x", ElementKind.BUTTON, setOf(PadInput.X), "X", 0.846f, 0.692f, 40f, opacity = 0.85f, icon = ActionIcon.MENU_OPTION),
+            ControlElement("m_y", ElementKind.BUTTON, setOf(PadInput.Y), "Y", 0.924f, 0.672f, 40f, opacity = 0.85f, icon = ActionIcon.MENU_SWITCH),
         ),
         kind = LayoutKind.MENU,
     )

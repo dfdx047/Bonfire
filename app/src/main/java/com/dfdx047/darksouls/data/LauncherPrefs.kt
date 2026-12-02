@@ -87,6 +87,10 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_OVERLAY_BUTTONS, false)
         set(v) = prefs.edit().putBoolean(KEY_HIDE_OVERLAY_BUTTONS, v).apply()
 
+    var touchAutoSwitch: Boolean
+        get() = prefs.getBoolean(KEY_TOUCH_AUTO_SWITCH, true)
+        set(v) = prefs.edit().putBoolean(KEY_TOUCH_AUTO_SWITCH, v).apply()
+
     companion object {
         const val PREFS_NAME = "darksouls_launcher"
         const val KEY_SELECTED_GAME = "selected_game"
@@ -104,5 +108,6 @@ class LauncherPrefs(context: Context) {
         const val KEY_TOUCH_HAPTICS = "touch_haptics"
         const val KEY_PAUSE_MENUS = "pause_on_menus"
         const val KEY_HIDE_OVERLAY_BUTTONS = "hide_overlay_buttons"
+        const val KEY_TOUCH_AUTO_SWITCH = "touch_auto_switch"
     }
 }

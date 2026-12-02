@@ -20,6 +20,7 @@ import com.dfdx047.darksouls.controls.ActionIcon
 import com.dfdx047.darksouls.controls.ControlElement
 import com.dfdx047.darksouls.controls.ControlLayout
 import com.dfdx047.darksouls.controls.ElementKind
+import com.dfdx047.darksouls.controls.LayoutKind
 import com.dfdx047.darksouls.controls.PadInput
 import com.dfdx047.darksouls.controls.SoulsControls
 import com.dfdx047.darksouls.data.ButtonBadge
@@ -149,8 +150,19 @@ class TouchControlsView(context: Context) : View(context) {
         }
 
     var cameraDeltaMode: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            markStaticDirty()
+        }
     var cameraSensitivity: Float = 1.0f
     var hapticsEnabled: Boolean = true
+
+    private fun isElementActiveVisible(el: ControlElement): Boolean {
+        if (!el.visible) return false
+        if (cameraDeltaMode && el.kind == ElementKind.STICK && el.id == "rstick") return false
+        return true
+    }
 
     private val palette: SoulsPalette get() = if (game == SoulsGame.DS2) paletteDs2 else paletteDs1
     private val density = resources.displayMetrics.density
@@ -271,7 +283,7 @@ class TouchControlsView(context: Context) : View(context) {
             val c = staticCacheCanvas ?: Canvas(bmp).also { staticCacheCanvas = it }
             c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
             for (el in layout.elements) {
-                if (!el.visible || el.kind == ElementKind.LOOK) continue
+                if (!isElementActiveVisible(el) || el.kind == ElementKind.LOOK) continue
                 val (cx, cy) = centerOf(el)
                 val r = radiusOf(el)
                 val alpha = (el.opacity * globalOpacity * 255f).toInt().coerceIn(22, 255)
@@ -297,7 +309,7 @@ class TouchControlsView(context: Context) : View(context) {
         val pressedIds = if (active.isEmpty()) emptySet() else active.values.mapTo(HashSet()) { it.element.id }
 
         for (el in layout.elements) {
-            if (!el.visible || el.kind == ElementKind.LOOK) continue
+            if (!isElementActiveVisible(el) || el.kind == ElementKind.LOOK) continue
             val isPressed = el.id in pressedIds
             val (cx, cy) = centerOf(el)
             val r = radiusOf(el)
@@ -382,6 +394,129 @@ class TouchControlsView(context: Context) : View(context) {
         }
     }
 
+    private fun isMenuLayout(): Boolean = layout.kind == LayoutKind.MENU
+
+    private fun isMenuPill(el: ControlElement): Boolean {
+        if (!isMenuLayout() || el.kind != ElementKind.BUTTON) return false
+        val first = el.inputs.firstOrNull() ?: return false
+        return first == PadInput.LB || first == PadInput.RB ||
+            first == PadInput.LT || first == PadInput.RT ||
+            first == PadInput.BACK || first == PadInput.START
+    }
+
+    private fun menuPillHalfSize(r: Float): Pair<Float, Float> = (r * 1.52f) to (r * 0.78f)
+
+    private fun drawMenuPillButton(
+        canvas: Canvas,
+        el: ControlElement,
+        cx: Float,
+        cy: Float,
+        r: Float,
+        alpha: Int,
+        pressed: Boolean,
+    ) {
+        val p = palette
+        val (hw, hh) = menuPillHalfSize(r)
+        val corner = hh
+        rectF.set(cx - hw, cy - hh, cx + hw, cy + hh)
+
+        fillPaint.shader = null
+        fillPaint.color = withAlpha(
+            if (pressed) p.pressedInner else p.fillOuter,
+            (alpha * (if (pressed) 0.88f else 0.64f)).toInt(),
+        )
+        canvas.drawRoundRect(rectF, corner, corner, fillPaint)
+
+        strokePaint.strokeWidth = dp(if (pressed) 1.6f else 1.0f)
+        strokePaint.color = withAlpha(
+            if (pressed) p.pressedRim else p.rimOuter,
+            (alpha * (if (pressed) 0.96f else 0.74f)).toInt(),
+        )
+        canvas.drawRoundRect(rectF, corner, corner, strokePaint)
+
+        val first = el.inputs.firstOrNull()
+        val sym = first?.let { symbolFor(it, if (style.iconic) badgeAsStyle() else style) } ?: el.label
+        val label = when (first) {
+            PadInput.LT -> "« $sym"
+            PadInput.LB -> "◀ $sym"
+            PadInput.RB -> "$sym ▶"
+            PadInput.RT -> "$sym »"
+            PadInput.BACK -> "? $sym"
+            PadInput.START -> "☰ $sym"
+            else -> sym
+        }
+        badgePaint.color = withAlpha(if (pressed) p.pressedIcon else p.iconColor, if (pressed) 255 else (alpha * 0.92f).toInt())
+        badgePaint.textSize = (hh * 0.82f).coerceIn(dp(9.5f), dp(13.5f))
+        val fm = badgePaint.fontMetrics
+        val baseline = cy - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(label, cx, baseline, badgePaint)
+    }
+
+    private fun badgeAsStyle(): ControlStyle = when (badge) {
+        ButtonBadge.PLAYSTATION -> ControlStyle.PLAYSTATION
+        ButtonBadge.NINTENDO -> ControlStyle.NINTENDO
+        else -> ControlStyle.XBOX
+    }
+
+    private fun drawMenuCircleButton(
+        canvas: Canvas,
+        el: ControlElement,
+        cx: Float,
+        cy: Float,
+        r: Float,
+        alpha: Int,
+        pressed: Boolean,
+    ) {
+        val p = palette
+        val isConfirm = el.inputs.contains(PadInput.A)
+        val fillColor = when {
+            pressed -> p.pressedInner
+            isConfirm -> p.fillInner
+            else -> p.fillOuter
+        }
+        val rimColor = when {
+            pressed -> p.pressedRim
+            isConfirm -> p.ornament
+            else -> p.rimOuter
+        }
+
+        // Fundo glass minimalista sem ornamentos pesados (estilo jogo real de Android)
+        fillPaint.shader = null
+        fillPaint.color = Color.argb((alpha * 0.30f).toInt(), 0, 0, 0)
+        canvas.drawCircle(cx, cy + dp(1.2f), r + dp(0.8f), fillPaint)
+
+        fillPaint.color = withAlpha(fillColor, (alpha * (if (pressed) 0.90f else if (isConfirm) 0.74f else 0.62f)).toInt())
+        canvas.drawCircle(cx, cy, r, fillPaint)
+
+        strokePaint.strokeWidth = dp(if (pressed) 1.8f else if (isConfirm) 1.4f else 1.05f)
+        strokePaint.color = withAlpha(rimColor, (alpha * (if (pressed || isConfirm) 0.94f else 0.74f)).toInt())
+        canvas.drawCircle(cx, cy, r - strokePaint.strokeWidth * 0.5f, strokePaint)
+
+        val resolvedIcon = if (el.icon != ActionIcon.NONE) el.icon else SoulsControls.inferIcon(el.inputs)
+        val useIcon = style.iconic && resolvedIcon != ActionIcon.NONE
+        val badgeText = badgeFor(el)
+        val hasBadge = badgeText != null
+
+        if (useIcon) {
+            val iconCy = if (hasBadge && r >= dp(18f)) cy - r * 0.14f else cy
+            val iconR = r * if (hasBadge && r >= dp(18f)) 0.44f else 0.50f
+            val fgColor = withAlpha(if (pressed) p.pressedIcon else p.iconColor, if (pressed) 255 else alpha)
+            drawActionIcon(canvas, resolvedIcon, cx, iconCy, iconR, fgColor, shadowOnly = false, alpha = if (pressed) 255 else alpha)
+            if (hasBadge) {
+                badgePaint.color = withAlpha(if (pressed) p.pressedIcon else p.badgeColor, (alpha * 0.88f).toInt())
+                badgePaint.textSize = (r * 0.31f).coerceIn(dp(7.5f), dp(11f))
+                canvas.drawText(badgeText!!, cx, cy + r * 0.68f, badgePaint)
+            }
+        } else {
+            val primaryText = labelFor(el)
+            textPaint.color = withAlpha(if (pressed) p.pressedIcon else p.iconColor, if (pressed) 255 else alpha)
+            textPaint.textSize = (r * if (primaryText.length <= 2) 0.72f else 0.44f).coerceIn(dp(10f), dp(20f))
+            val fm = textPaint.fontMetrics
+            val baseline = cy - (fm.ascent + fm.descent) * 0.5f
+            canvas.drawText(primaryText, cx, baseline, textPaint)
+        }
+    }
+
     private fun drawButton(
         canvas: Canvas,
         el: ControlElement,
@@ -391,6 +526,14 @@ class TouchControlsView(context: Context) : View(context) {
         alpha: Int,
         pressed: Boolean,
     ) {
+        if (isMenuPill(el)) {
+            drawMenuPillButton(canvas, el, cx, cy, r, alpha, pressed)
+            return
+        }
+        if (isMenuLayout()) {
+            drawMenuCircleButton(canvas, el, cx, cy, r, alpha, pressed)
+            return
+        }
         val p = palette
         val resolvedIcon = if (el.icon != ActionIcon.NONE) el.icon else SoulsControls.inferIcon(el.inputs)
         val useIcon = style.iconic && resolvedIcon != ActionIcon.NONE
@@ -629,6 +772,76 @@ class TouchControlsView(context: Context) : View(context) {
                 canvas.drawLine(cx - s * 0.52f, cy + s * 0.36f, cx + s * 0.52f, cy + s * 0.36f, iconStrokePaint)
             }
 
+            ActionIcon.MENU_CONFIRM -> {
+                // Check minimalista (A — confirmar)
+                path.reset()
+                path.moveTo(cx - s * 0.56f, cy + s * 0.04f)
+                path.lineTo(cx - s * 0.14f, cy + s * 0.48f)
+                path.lineTo(cx + s * 0.62f, cy - s * 0.42f)
+                canvas.drawPath(path, iconStrokePaint)
+            }
+
+            ActionIcon.MENU_BACK -> {
+                // Seta curva de retorno (B — voltar / fechar)
+                path.reset()
+                path.moveTo(cx - s * 0.16f, cy - s * 0.52f)
+                path.lineTo(cx - s * 0.58f, cy - s * 0.14f)
+                path.lineTo(cx - s * 0.16f, cy + s * 0.24f)
+                canvas.drawPath(path, iconStrokePaint)
+                path.reset()
+                path.moveTo(cx - s * 0.52f, cy - s * 0.14f)
+                path.lineTo(cx + s * 0.24f, cy - s * 0.14f)
+                path.quadTo(cx + s * 0.60f, cy - s * 0.14f, cx + s * 0.60f, cy + s * 0.20f)
+                path.quadTo(cx + s * 0.60f, cy + s * 0.50f, cx + s * 0.20f, cy + s * 0.50f)
+                path.lineTo(cx - s * 0.08f, cy + s * 0.50f)
+                canvas.drawPath(path, iconStrokePaint)
+            }
+
+            ActionIcon.MENU_OPTION -> {
+                // Losango com ponto central (X — opcoes / remover)
+                path.reset()
+                path.moveTo(cx, cy - s * 0.60f)
+                path.lineTo(cx + s * 0.60f, cy)
+                path.lineTo(cx, cy + s * 0.60f)
+                path.lineTo(cx - s * 0.60f, cy)
+                path.close()
+                canvas.drawPath(path, iconStrokePaint)
+                canvas.drawCircle(cx, cy, s * 0.15f, iconFillPaint)
+            }
+
+            ActionIcon.MENU_SWITCH -> {
+                // Setas opostas horizontais (Y — alternar visualizacao)
+                canvas.drawLine(cx - s * 0.56f, cy - s * 0.22f, cx + s * 0.52f, cy - s * 0.22f, iconStrokePaint)
+                canvas.drawLine(cx + s * 0.24f, cy - s * 0.48f, cx + s * 0.54f, cy - s * 0.22f, iconStrokePaint)
+                canvas.drawLine(cx + s * 0.24f, cy + s * 0.04f, cx + s * 0.54f, cy - s * 0.22f, iconStrokePaint)
+                canvas.drawLine(cx + s * 0.56f, cy + s * 0.26f, cx - s * 0.52f, cy + s * 0.26f, iconStrokePaint)
+                canvas.drawLine(cx - s * 0.24f, cy, cx - s * 0.54f, cy + s * 0.26f, iconStrokePaint)
+                canvas.drawLine(cx - s * 0.24f, cy + s * 0.52f, cx - s * 0.54f, cy + s * 0.26f, iconStrokePaint)
+            }
+
+            ActionIcon.MENU_TAB_PREV, ActionIcon.MENU_PAGE_PREV -> {
+                path.reset()
+                path.moveTo(cx + s * 0.24f, cy - s * 0.46f)
+                path.lineTo(cx - s * 0.28f, cy)
+                path.lineTo(cx + s * 0.24f, cy + s * 0.46f)
+                canvas.drawPath(path, iconStrokePaint)
+            }
+
+            ActionIcon.MENU_TAB_NEXT, ActionIcon.MENU_PAGE_NEXT -> {
+                path.reset()
+                path.moveTo(cx - s * 0.24f, cy - s * 0.46f)
+                path.lineTo(cx + s * 0.28f, cy)
+                path.lineTo(cx - s * 0.24f, cy + s * 0.46f)
+                canvas.drawPath(path, iconStrokePaint)
+            }
+
+            ActionIcon.MENU_HELP -> {
+                badgePaint.color = color
+                badgePaint.textSize = (s * 1.45f).coerceIn(dp(11f), dp(20f))
+                val fm = badgePaint.fontMetrics
+                canvas.drawText("?", cx, cy - (fm.ascent + fm.descent) * 0.5f, badgePaint)
+            }
+
             ActionIcon.NONE -> Unit
         }
     }
@@ -710,21 +923,29 @@ class TouchControlsView(context: Context) : View(context) {
         activeInputsOverride: Set<PadInput>? = null,
     ) {
         val p = palette
-        // Base sombria da cruz de equipamentos (Magia / Item / Mao E / Mao D)
-        fillPaint.shader = RadialGradient(
-            cx,
-            cy,
-            r,
-            withAlpha(p.fillInner, (alpha * 0.48f).toInt()),
-            withAlpha(p.fillOuter, (alpha * 0.68f).toInt()),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(cx, cy, r, fillPaint)
-        fillPaint.shader = null
+        val minimalMenu = isMenuLayout()
+        if (!minimalMenu) {
+            // Base sombria da cruz de equipamentos (Magia / Item / Mao E / Mao D)
+            fillPaint.shader = RadialGradient(
+                cx,
+                cy,
+                r,
+                withAlpha(p.fillInner, (alpha * 0.48f).toInt()),
+                withAlpha(p.fillOuter, (alpha * 0.68f).toInt()),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawCircle(cx, cy, r, fillPaint)
+            fillPaint.shader = null
 
-        strokePaint.strokeWidth = dp(1.3f)
-        strokePaint.color = withAlpha(if (pressed) p.pressedRim else p.rimOuter, (alpha * 0.72f).toInt())
-        canvas.drawCircle(cx, cy, r - dp(1f), strokePaint)
+            strokePaint.strokeWidth = dp(1.3f)
+            strokePaint.color = withAlpha(if (pressed) p.pressedRim else p.rimOuter, (alpha * 0.72f).toInt())
+            canvas.drawCircle(cx, cy, r - dp(1f), strokePaint)
+        } else {
+            // No modo MENU: base ultra-sutil sem aro pesado (estilo jogos Android nativos)
+            fillPaint.shader = null
+            fillPaint.color = withAlpha(p.fillOuter, (alpha * 0.24f).toInt())
+            canvas.drawCircle(cx, cy, r * 0.94f, fillPaint)
+        }
 
         val armW = r * 0.30f
         val armL = r * 0.84f
@@ -820,12 +1041,25 @@ class TouchControlsView(context: Context) : View(context) {
         var bestEl: ControlElement? = null
 
         for (el in layout.elements) {
-            if (!el.visible) continue
+            if (!isElementActiveVisible(el)) continue
             val (cx, cy) = centerOf(el)
             val r = radiusOf(el)
             if (el.kind == ElementKind.LOOK) {
                 if (abs(x - cx) <= r && abs(y - cy) <= r) {
                     lookFallback = el
+                }
+                continue
+            }
+            if (isMenuPill(el)) {
+                val (hw, hh) = menuPillHalfSize(r)
+                val padX = dp(8f)
+                val padY = dp(8f)
+                if (abs(x - cx) <= hw + padX && abs(y - cy) <= hh + padY) {
+                    val dist = hypot(x - cx, y - cy)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestEl = el
+                    }
                 }
                 continue
             }
@@ -836,7 +1070,15 @@ class TouchControlsView(context: Context) : View(context) {
                 bestEl = el
             }
         }
-        return bestEl ?: lookFallback
+        if (bestEl != null) return bestEl
+        if (lookFallback != null) return lookFallback
+        // Em modo Arrasto Direto (camera no dedo), qualquer area vazia na metade direita gira a camera
+        // (inclusive no layout FULL onde o rstick foi ocultado).
+        if (cameraDeltaMode && layout.kind != LayoutKind.MENU && x >= width * 0.42f) {
+            return layout.elements.firstOrNull { it.kind == ElementKind.LOOK }
+                ?: ControlElement("look_auto", ElementKind.LOOK, emptySet(), "", 0.70f, 0.50f, 260f)
+        }
+        return null
     }
 
     @SuppressLint("ClickableViewAccessibility")

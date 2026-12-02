@@ -146,6 +146,12 @@ fun ControlsScreen(vm: LauncherViewModel) {
                 label = { v -> "${(v * 100).roundToInt()}%" },
             ) { vm.setTouchCameraSensitivity(it) }
 
+            SettingSwitch(
+                stringResource(R.string.settings_auto_switch),
+                stringResource(R.string.settings_auto_switch_sub),
+                checked = vm.touchAutoSwitch,
+                onChange = vm::setTouchAutoSwitch,
+            )
             SettingSwitch(stringResource(R.string.settings_touch_haptics), checked = vm.touchHaptics, onChange = vm::setTouchHaptics)
             SettingSwitch(
                 stringResource(R.string.settings_pause_menus),

@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.dfdx047.darksouls.controls.ControlElement
+import com.dfdx047.darksouls.controls.ControlLayout
 import com.dfdx047.darksouls.controls.ControlLayoutStore
 import com.dfdx047.darksouls.controls.ControlsEditorActivity
 import com.dfdx047.darksouls.controls.LayoutKind
@@ -43,7 +44,11 @@ class GameOverlay(
     private var menuBtn: TextView? = null
     private var layoutBtn: TextView? = null
     private var quickMenuOverlay: View? = null
-    private var currentKind: LayoutKind = LayoutKind.GAMEPLAY
+    private var currentKind: LayoutKind = LayoutKind.MENU
+    private var manualOverride: Boolean = false
+    private val cachedLayouts = HashMap<LayoutKind, ControlLayout>(3)
+    private val gameIdInt: Int = if (game == SoulsGame.DS2) 2 else 1
+    private var playConfirmTicks: Int = 0
     private var autoShown: Boolean = true
     private var menuOpen: Boolean = false
     private val refCounts = HashMap<PadInput, Int>()
@@ -54,6 +59,34 @@ class GameOverlay(
             if (!SoulsPad.attach()) {
                 main.postDelayed(this, 250L)
             }
+        }
+    }
+
+    // Troca automatica rapida (~20 Hz / 50 ms) entre MENU e COMB baseada no estado real do jogo:
+    // - COMB -> MENU e instantanea (0 ms) ao abrir START, fogueira, NPC, cutscene ou morrer.
+    // - MENU -> COMB exige 2 leituras seguidas (~100 ms) para evitar piscada em transicoes de loading.
+    private val autoSwitchRunnable = object : Runnable {
+        override fun run() {
+            if (!menuOpen && !manualOverride && prefs.touchAutoSwitch) {
+                when (NativeGameState.playControlState(gameIdInt)) {
+                    0 -> {
+                        playConfirmTicks = 0
+                        if (currentKind != LayoutKind.MENU) {
+                            switchLayoutFast(LayoutKind.MENU)
+                        }
+                    }
+                    1 -> {
+                        playConfirmTicks++
+                        if (currentKind != LayoutKind.GAMEPLAY && playConfirmTicks >= 2) {
+                            switchLayoutFast(LayoutKind.GAMEPLAY)
+                        }
+                    }
+                    else -> {
+                        playConfirmTicks = 0
+                    }
+                }
+            }
+            main.postDelayed(this, 50L)
         }
     }
 
@@ -158,13 +191,33 @@ class GameOverlay(
             },
         )
 
+        currentKind = if (prefs.touchAutoSwitch) LayoutKind.MENU else LayoutKind.GAMEPLAY
         reloadAppearance()
         main.postDelayed(attachRunnable, 300L)
+        main.postDelayed(autoSwitchRunnable, 120L)
+    }
+
+    private fun switchLayoutFast(kind: LayoutKind) {
+        currentKind = kind
+        val v = touchView ?: return
+        v.layout = cachedLayouts.getOrPut(kind) { ControlLayoutStore.load(kind) }
+        updateLayoutBadge()
+    }
+
+    private fun updateLayoutBadge() {
+        val tag = when (currentKind) {
+            LayoutKind.GAMEPLAY -> "COMB"
+            LayoutKind.MENU -> "MENU"
+            LayoutKind.FULL -> "FULL"
+        }
+        layoutBtn?.text = if (!manualOverride && prefs.touchAutoSwitch) "A·$tag" else tag
     }
 
     fun reloadAppearance() {
         val v = touchView ?: return
-        v.layout = ControlLayoutStore.load(currentKind)
+        cachedLayouts.clear()
+        LayoutKind.entries.forEach { k -> cachedLayouts[k] = ControlLayoutStore.load(k) }
+        v.layout = cachedLayouts.getValue(currentKind)
         v.style = prefs.controlStyle
         v.badge = prefs.buttonBadge
         v.globalOpacity = prefs.touchOpacity
@@ -172,11 +225,7 @@ class GameOverlay(
         v.cameraDeltaMode = prefs.touchCameraDelta
         v.cameraSensitivity = prefs.touchCameraSensitivity
         v.hapticsEnabled = prefs.touchHaptics
-        layoutBtn?.text = when (currentKind) {
-            LayoutKind.GAMEPLAY -> "COMB"
-            LayoutKind.MENU -> "MENU"
-            LayoutKind.FULL -> "FULL"
-        }
+        updateLayoutBadge()
         updateVisibility()
     }
 
@@ -185,15 +234,19 @@ class GameOverlay(
         if (!SoulsPad.isAttached()) {
             main.postDelayed(attachRunnable, 200L)
         }
+        main.removeCallbacks(autoSwitchRunnable)
+        main.postDelayed(autoSwitchRunnable, 80L)
     }
 
     fun onPause() {
+        main.removeCallbacks(autoSwitchRunnable)
         touchView?.releaseAll()
         releaseAllInputs()
     }
 
     fun onDestroy() {
         main.removeCallbacks(attachRunnable)
+        main.removeCallbacks(autoSwitchRunnable)
         releaseAllInputs()
         SoulsPad.detach()
     }
@@ -226,12 +279,31 @@ class GameOverlay(
     }
 
     private fun cycleLayout() {
-        currentKind = when (currentKind) {
+        if (!manualOverride && prefs.touchAutoSwitch) {
+            // 1o toque: entra em modo manual ciclando para o proximo layout
+            manualOverride = true
+            val next = when (currentKind) {
+                LayoutKind.GAMEPLAY -> LayoutKind.MENU
+                LayoutKind.MENU -> LayoutKind.FULL
+                LayoutKind.FULL -> LayoutKind.GAMEPLAY
+            }
+            switchLayoutFast(next)
+            return
+        }
+        val next = when (currentKind) {
             LayoutKind.GAMEPLAY -> LayoutKind.MENU
             LayoutKind.MENU -> LayoutKind.FULL
-            LayoutKind.FULL -> LayoutKind.GAMEPLAY
+            LayoutKind.FULL -> {
+                if (prefs.touchAutoSwitch) {
+                    manualOverride = false
+                    val st = NativeGameState.playControlState(gameIdInt)
+                    if (st == 1) LayoutKind.GAMEPLAY else LayoutKind.MENU
+                } else {
+                    LayoutKind.GAMEPLAY
+                }
+            }
         }
-        reloadAppearance()
+        switchLayoutFast(next)
     }
 
     private fun updateVisibility() {

@@ -28,6 +28,28 @@ object NativeGameState {
     @JvmStatic
     private external fun nativePinThreads(mask: Long, prefixes: String): Int
 
+    @JvmStatic
+    private external fun nativePlayControlState(gameId: Int): Int
+
+    @JvmStatic
+    private external fun nativeDebugGameState(gameId: Int): String
+
+    @JvmStatic
+    private external fun nativeDumpGuestMem(addr: Long, size: Int, path: String): Int
+
+    /**
+     * Estado de controle do personagem em tempo real (0 = menu/sem controle, 1 = controlando player,
+     * -1 = desconhecido/boot).
+     */
+    fun playControlState(gameId: Int): Int =
+        runCatching { nativePlayControlState(gameId) }.getOrDefault(-1)
+
+    fun debugGameState(gameId: Int): String =
+        runCatching { nativeDebugGameState(gameId) }.getOrDefault("err")
+
+    fun dumpGuestMem(addr: Long, size: Int, path: String): Int =
+        runCatching { nativeDumpGuestMem(addr, size, path) }.getOrDefault(-1)
+
     /** Fixa as threads cujo nome comeca por um dos [prefixes] (virgulas; "*" = todas) nos CPUs de [mask]. */
     fun pinThreads(mask: Long, prefixes: String): Int =
         runCatching { nativePinThreads(mask, prefixes) }.getOrDefault(-1)
