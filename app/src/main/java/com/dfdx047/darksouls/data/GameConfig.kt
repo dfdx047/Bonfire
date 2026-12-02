@@ -147,9 +147,11 @@ data class GameConfig(
     fun toToml(game: SoulsGame): Map<String, Any> {
         val opt = !safeGpu
         val adreno = DriverRepository.isAdreno()
+        val isMali = DriverRepository.isMali(probe = true)
         val gpu = TurnipSupport.detect()
         val adrenoNum = if (gpu.adreno > 0) gpu.adreno else 0
         val lowAdreno = adreno && adrenoNum in 1..639
+        val mobileLowOrMali = lowAdreno || isMali
         return linkedMapOf(
             "gpu_plugin" to "xenos",
             "game_data_root" to AppPaths.gameDir(game).absolutePath,
@@ -192,11 +194,11 @@ data class GameConfig(
             "dbz3_direct_resolve_texture" to if (opt) directResolve.coerceIn(0, 1) else 0,
             "dbz3_direct_resolve_skip_memory" to (opt && directResolveFast),
             "swordman_skip_memory_turnip" to (opt && directResolveFast),
-            "dbz3_rt_direct" to (opt && rtDirect && game == SoulsGame.DS1),
-            "dbz3_rt_direct_drop_transfers" to (opt && rtDirect && game == SoulsGame.DS1),
+            "dbz3_rt_direct" to (opt && rtDirect),
+            "dbz3_rt_direct_drop_transfers" to (opt && rtDirect),
             "dbz3_rt_keep_dc" to true,
             "dbz3_rt_dc_base0_to_pitch13" to false,
-            "dbz3_rt_dc_base0_to_pitch16" to false,
+            "dbz3_rt_dc_base0_to_pitch16" to (game == SoulsGame.DS2),
             "dbz3_rt_dc_other" to true,
             "dbz3_rt_keep_cc" to false,
             "dbz3_rt_keep_cd" to false,
@@ -212,25 +214,25 @@ data class GameConfig(
             "dbz3_ignore_fetch_lod_bias" to false,
             "dbz3_spec_texture_signs" to (opt && specShaders),
             "dbz3_tex_implicit_lod" to (opt && specShaders),
-            "swordman_ps_fp16" to false,
-            "spirv_ps_relaxed_math" to if (opt && specShaders && game == SoulsGame.DS1) 9 else 0,
-            "spirv_vs_relaxed_math" to if (opt && specShaders && game == SoulsGame.DS1) 9 else 0,
-            "render_target_7e3_as_r11g11b10" to (opt && lowAdreno && game == SoulsGame.DS1),
+            "swordman_ps_fp16" to (opt && isMali),
+            "spirv_ps_relaxed_math" to if (opt && specShaders) 9 else 0,
+            "spirv_vs_relaxed_math" to if (opt && specShaders) 9 else 0,
+            "render_target_7e3_as_r11g11b10" to (opt && mobileLowOrMali),
             "vulkan_texture_load_to_image" to false,
             "vulkan_bounded_fence_collection" to true,
             "vulkan_submit_on_primary_buffer_end" to false,
             "wait_reg_mem_backoff" to true,
-            "vsync" to !lowAdreno,
-            "vulkan_allow_present_mode_mailbox" to lowAdreno,
+            "vsync" to !mobileLowOrMali,
+            "vulkan_allow_present_mode_mailbox" to mobileLowOrMali,
             "vulkan_allow_present_mode_immediate" to false,
             "vulkan_depth_4x_as_1x" to opt,
             "vulkan_samples_as_pixels_simple_ps" to opt,
             "msaa_4x_as_2x" to opt,
             "native_2x_msaa" to true,
-            "souls_host_2x_as_1x" to (opt && lowAdreno),
+            "souls_host_2x_as_1x" to (opt && mobileLowOrMali),
             "dbz3_clear_to_1x" to (opt && clearTo1x),
-            "dbz3_render_into_texture" to (opt && (intoTexture || (lowAdreno && game == SoulsGame.DS1))),
-            "dbz3_resolve_dedupe" to (opt && (postLite || (lowAdreno && game == SoulsGame.DS1))),
+            "dbz3_render_into_texture" to (opt && (intoTexture || mobileLowOrMali)),
+            "dbz3_resolve_dedupe" to (opt && (postLite || mobileLowOrMali)),
             "dbz3_skip_null_draws" to opt,
             "dbz3_discard_full_overwrite" to opt,
             "dbz3_bl_native_present" to false,
@@ -252,13 +254,17 @@ data class GameConfig(
                     .find(DriverRepository.gpuName(probe = false))
                     ?.groupValues?.get(1)?.toIntOrNull() ?: 0
             }
+            val maliName = if (!DriverRepository.isAdreno()) DriverRepository.gpuName(probe = true) else ""
+            val maliNum = Regex("Mali-G(\\d+)", RegexOption.IGNORE_CASE)
+                .find(maliName)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val maliHighEnd = maliName.contains("Immortalis", true) || maliNum >= 610
             return when {
                 adreno >= 800 || adreno >= 750 -> GraphicsPreset.ULTRA
                 adreno >= 730 -> GraphicsPreset.HIGH
                 adreno >= 640 -> GraphicsPreset.BALANCED
                 adreno >= 619 -> GraphicsPreset.LIGHT
-                DriverRepository.isXclipse(probe = false) -> GraphicsPreset.BALANCED
-                DriverRepository.isMaliValhall(probe = false) -> GraphicsPreset.LIGHT
+                DriverRepository.isXclipse(probe = true) -> GraphicsPreset.BALANCED
+                maliHighEnd -> GraphicsPreset.LIGHT
                 else -> GraphicsPreset.MINIMUM
             }
         }
