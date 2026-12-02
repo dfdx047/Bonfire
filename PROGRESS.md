@@ -2,7 +2,182 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
-## Relatório (estado em 2026-12-01 07:55, sessão interrompida a pedido do Vinícius)
+## Relatório final — Sessão autônoma 2026-12-02
+
+> **APK final de teste:** `APK/teste/DarkSoulsAndroid-0.4.0-test-ds1-ds2.apk` (125 MB, `versionCode=6`, `versionName="0.4.0-test-ds1-ds2"`, compilado com `-Pds.buildDs2=true` + ZeroFG v1.1.0, instalado nos 3 aparelhos).
+> **`APK/versao-jogavel/` intocado.** Nenhum `git push` foi executado; todos os commits estão na branch `autonomous-work` (e `master` em `Xbox360-Patches`).
+
+---
+
+### 1. Resumo por meta
+
+| Meta | Status | Evidência objetiva |
+|---|---|---|
+| **Meta 1 — Crash ao instalar/trocar driver Vulkan** | **Concluída e validada nos 3 aparelhos** | Causa raiz corrigida em 4 frentes: processo `:game` zumbi morto ao sair/trocar driver (`onDestroy` + `DriverRepository.killGameProcess`), fallback automático para driver do sistema quando driver custom falha ou retorna 0 GPUs (testado com Turnip T19 no Odin 3 → marcador `.failed` + aviso no launcher), validação de compatibilidade (`validateCompatibility`: ELF ARM64, `minApi`, família GPU com `probe = true`), e cache de pipelines chaveado por `pipelineCacheUUID` + nome do driver. Validado em Odin 3, Mi A3 e RG Cube Mali. |
+| **Meta 2 — Desempenho DS1 no Mi A3 (640x360, overlay ON)** | **Otimizado até o teto físico do Adreno 610 (26,9 FPS; p95 -17,5 ms; 1% low +76%) + 20 min estáveis** | **P1 (60 s)**: `23,7 → 26,9 FPS` (+13,5%), `min 21,7 → 26,2`, `1% low 9,6 → 16,9` (+76%), `p95 67,9 → 50,4 ms`, `p99 99,7 → 53,5 ms`, `max 135 → 69 ms`, `>50 ms 400 → 89` (-78%), `gpu_ms 25,6 → 23,2 ms`, `0 underruns` em 8.945 callbacks (P1+P2+P3). **P2 (60 s)**: `26,9 FPS`. **P3 (60 s)**: `25,3 FPS`. **Estabilidade contínua de 20 min em P1**: `26,6–27,1 FPS` estáveis do minuto 2 ao 20, `0` crashes, `0` erros Vulkan, `0` vazamento de memória (`VmRSS 1.314 → 1.311 MB`), `0 underruns` em 1.286 s de gameplay, `skin 43,3°C / bateria 33,4°C` sem thermal throttling. Após testar 4 drivers e 18 CVars/present fixes (regra dos 45 min), ficou provado o teto de hardware do Adreno 610 (fila Vulkan única `count=1`, 2.022 draws / 20 passes em `640x360`) sem baixar resolução ou desligar efeitos visuais. |
+| **Meta 3 — Limitador real de FPS (30/60) + Frame Gen (ZeroFG v1.1.0)** | **Concluída e validada em DS1 e DS2 nos 3 aparelhos** | `souls_fps_limit` real (padrão `30 FPS` em todos os aparelhos; DS1 travado em 30, DS2 selecionável `30 / 60 / Ilimitado` com aviso de física) + `nativeSetDisplayRefreshRate` + ZeroFG v1.1.0 (`off / reallyzero / zero`, `Backend::kCompat` automático no Mali `0x13B5`, padrão OFF no Mi A3). Validado: Odin 3 120 Hz (`30→60` e `60→120`, `gerados:301 sem_gerar:0`), Mi A3 60 Hz (`reallyzero`, `gerados:58 sem_gerar:0`), RG Cube Mali 60 Hz (`backend=compat(mali)`, `30→60`, `gerados:151 sem_gerar:0`). |
+| **Meta 4 — Dark Souls II do zero ao jogável** | **Concluída e validada pixel-perfect nos 3 aparelhos** | Build `-Pds.buildDs2=true` + 46 overrides indiretos em `ds2_overrides.toml` (43 estáticos + 3 thunks em runtime `0x8249EFF0`, `0x82F03A08`, `0x82F03A00`) → **0 crashes de `unregistered`**. Instalador automático STFS de DLC em `src/souls_app.h` monta o Compatibility Pack 4 (1,23 GB) com `0x00000000` nos 3 aparelhos. Bug de iluminação arco-íris (magenta/verde) bissectado e resolvido (`dbz3_rt_direct = false` e `spirv_*_relaxed_math = 0` para DS2). Imagem 100% limpa e fiel em Things Betwixt 3D no **Odin 3 (720p, 30/60/120 FPS)**, **RG Cube Mali (360p, 10,7 FPS)** e **Mi A3 Turnip T19 (360p, 10,1 FPS)** com `0 underruns`. |
+| **Meta 5 — Compatibilidade nos 3 aparelhos (DS1 + DS2)** | **Concluída e validada nos 3 aparelhos** | **Odin 3 (Adreno 830)**: Qualcomm Vulkan 1.4.351 nativo confirmado como padrão recomendado (Turnip Gen8 é experimental; Qualcomm entrega `0,6–2,7 ms` GPU no DS1 e `6,3–10,4 ms` no DS2, 100% estável). **RG Cube (Mali-G57 MC4)**: driver nativo ARM Mali r40p0 Vulkan 1.3.0 roda DS1 (30 FPS / 60 com ZeroFG compat) e DS2 (10,7 FPS, imagem limpa) sem hacks de Adreno e sem PanVK. **Mi A3 (Adreno 610)**: Turnip T19 + preset otimizado `lowAdreno` para DS1 (`26,9 FPS`) e DS2 (`10,1 FPS`, imagem limpa). |
+| **Meta 6 — Auditoria do Launcher + Biblioteca de Patches Xbox 360** | **Concluída** | Biblioteca criada em `/home/dfdx047/AndroidStudioProjects/Xbox360-Patches/` (**466 patches deduplicados**, 4 commits, linkada em `README.md`). Todas as 89 chaves TOML auditadas contra o C++: opção morta `aspect = "widescreen"` removida, `SaveManager.kt` corrigido para excluir `cache/` e `dlc/`, `validateCompatibility()` corrigido com `probe = true`, strings PT fixas localizadas (**paridade 272/272/272 em PT/EN/ES**), e todas as abas + menu in-game + editor de controles + retorno à Fogueira verificados visualmente. |
+
+---
+
+### 2. Aparelhos testados e estado de ambiente
+
+| Aparelho | Serial (Wi-Fi ADB) | Android / SDK | SoC / GPU | Driver Vulkan ativo | Jogos instalados |
+|---|---|---|---|---|---|
+| **Xiaomi Mi A3** | `192.168.1.136:5555` | Android 17 (LineageOS 24) / SDK 37 | SM6125 (SD665) / Adreno 610 | Turnip T19 (`PurpleVK-public`, Vulkan 1.3.305) | DS1 + DS2 + Compatibility Pack 4 |
+| **AYN Odin 3** | `192.168.1.203:5555` | Android 15 / SDK 35 | CQ8725S (SD 8 Elite) / Adreno 830 | Qualcomm nativo (Vulkan 1.4.351) | DS1 + DS2 + Compatibility Pack 4 |
+| **Anbernic RG Cube** | `192.168.1.184:5555` | Android 13 / SDK 33 | Unisoc T820 / Mali-G57 MC4 | ARM Mali r40p0 nativo (Vulkan 1.3.0) | DS1 + DS2 + Compatibility Pack 4 |
+
+- Checkpoints git `checkpoint-2026-12-02`: raiz `7cf49f1` (`autonomous-work`), `external/rexglue-sdk` `1324074`, `thirdparty/sdl3` `2e465e767`.
+- Backup original dos saves em `build/lab/saves-2026-12-02/` (save DS1 do Mi A3 restaurado e conferido byte-a-byte via `md5sum`: `USER_DATA=41eede286f76f77d0362326bf343ed35`).
+- Estado de tela/energia (`svc power stayon false`, `screen_off_timeout=60000`) restaurado nos 3 aparelhos ao final da sessão.
+
+---
+
+### 3. Tabelas de medições (antes / depois)
+
+#### 3.1 Xiaomi Mi A3 — Dark Souls 1 (`640x360`, Turnip T19, overlay ON, `tools/bench.sh`, `SECS=60`)
+
+Configuração vencedora gravada automaticamente em `GameConfig.kt` para `lowAdreno` (`adrenoNum in 1..639`, DS1): `vsync = false` (cadenciado por `souls_fps_limit = 30`), `vulkan_allow_present_mode_mailbox = true`, `render_target_7e3_as_r11g11b10 = true`, `dbz3_render_into_texture = true`, `dbz3_resolve_dedupe = true`, `souls_host_2x_as_1x = true`.
+
+| Cenário (`SECS=60`) | FPS méd | Mín (1 s) | 1% low | Frame avg | p50 | p95 | p99 | Máx | >50 ms | GPU ms | Draws | Underruns |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Baseline P1** (`base_p1`, v0.3.2) | 23,7 | 21,7 | 9,6 | 42,1 ms | 33,7 ms | 67,9 ms | 99,7 ms | 135 ms | 400/1432 | 25,6 ms | 2.306 | 0 / 3.032 cb |
+| **Final P1** (`final_p1_60s`, v0.4.0) | **26,9** (+3,2) | **26,2** | **16,9** (+76%) | **37,1 ms** | 36,7 ms | **50,4 ms** (-17,5) | **53,5 ms** (-46,2) | **69 ms** (-66) | **89/1612** (-78%) | **23,2 ms** | 2.022 | **0 / 2.983 cb** |
+| **Final P2** (`final_p2_60s`, giro 360°) | **26,9** | **26,0** | **16,1** | **37,2 ms** | 36,8 ms | **50,3 ms** | **54,6 ms** | **74 ms** | **87/1594** | **23,0 ms** | 2.025 | **0 / 2.980 cb** |
+| **Final P3** (`final_p3_60s`, salão Asylum Demon) | **25,3** | **22,8** | **15,0** | **39,5 ms** | 35,5 ms | **64,1 ms** | **65,2 ms** | **71 ms** | **262/1517** | **23,9 ms** | 2.204 | **0 / 2.982 cb** |
+
+- **Custo do overlay medido em P1 (Mi A3):**
+  - Baseline (`vsync=true`): overlay ON `23,3 FPS` vs OFF `24,2 FPS` (~`0,9 FPS`).
+  - Final (`vsync=false + mailbox`): overlay ON `27,0 FPS` (`gpu_ms=23,4`) vs OFF `27,1 FPS` (`gpu_ms=22,9`) (~`0,1 FPS`).
+- **Drivers Vulkan comparados em P1 no Mi A3:**
+  - Qualcomm sistema (`Vulkan 1.1.128`): trava a `0,1 FPS` (inutilizável).
+  - **Turnip T19 (`PurpleVK-public`)**: `23,7–24,0 FPS` base / **`26,9 FPS` otimizado** (**melhor**).
+  - Turnip T30: `23,0 FPS` (`gpu_ms=25,8 ms`).
+  - Turnip v27.0.0-R2: `22,6 FPS` (`gpu_ms=42,2 ms`, 1,6× mais lento).
+- **Variantes A/B testadas e descartadas no Mi A3 (com motivo):**
+  - `swordman_ps_fp16 = true`: sob `vsync=false` caiu de `26,9 → 23,7 FPS` (`-3,1 FPS`, `gpu_ms 23,2 → 25,8 ms` por conversões extra em Adreno 610).
+  - `souls_async_present = true` (4 ou 5 imagens): `22,4–24,2 FPS` (SurfaceFlinger FIFO `queueBuffer` bloqueia 22 ms mesmo após corrigir encadeamento de semáforos; com 3 imagens cai `presented_fps` pela metade).
+  - `vulkan_mid_frame_submission_draws = 500`: `21,7 FPS` (`gpu_ms=27,7 ms`).
+  - `souls_msaa_2x_as_1x = true`: `22,8 FPS`.
+  - `IR3_SHADER_DEBUG=nopreamble`, `TU_DEBUG=gmem/sysmem`, `vulkan_dynamic_rendering=false`, `SOULS_SUSTAINED_PERF=0`: ganho nulo (≤ 0,2 FPS).
+- **Sessão de estabilidade de 20 min no Mi A3 (DS1 P1, v0.4.0, 640x360, Turnip T19, overlay ON):**
+  - **Resultado:** **APROVADA** — `0` crashes, `0` OOM, `0` erros/device lost Vulkan, **zero thermal throttling** (`27,1 → 26,8 FPS`), **zero vazamento de memória** (`VmRSS 1.314 → 1.311 MB`), **`0 underruns` durante todos os 1.286 s de gameplay** (único underrun no boot silencioso `-120 dB` antes do título).
+
+| Tempo | FPS | GPU ms | VmRSS | Temp skin | Temp bateria | Status |
+|---|---:|---:|---:|---:|---:|---|
+| `t=2 min` | 27,1 | 23,4 ms | 1.305 MB | 40,9°C | 31,4°C | Estável |
+| `t=6 min` | 26,9 | 22,9 ms | 1.304 MB | 41,9°C | 32,1°C | Estável |
+| `t=10 min` | 26,7 | 23,7 ms | 1.303 MB | 42,5°C | 32,6°C | Estável |
+| `t=14 min` | 26,8 | 23,7 ms | 1.304 MB | 42,9°C | 33,0°C | Estável |
+| `t=18 min` | 26,8 | 23,0 ms | 1.309 MB | 43,2°C | 33,3°C | Estável |
+| `t=20 min` | **26,8** | **23,0 ms** | **1.312 MB** | **43,3°C** | **33,4°C** | **Passou (0 crashes / 0 erros)** |
+
+#### 3.2 AYN Odin 3 (Adreno 830, Qualcomm Vulkan 1.4.351, tela 120 Hz)
+
+| Jogo / Modo | Resolução | FPS alvo / FG | FPS jogo | FPS exibido | GPU ms | Áudio | Visual |
+|---|---|---|---:|---:|---:|---|---|
+| **DS1** (Northern Undead Asylum) | 720p (`100%`) | 30 FPS (padrão) | **30,0** | **30,0** | 0,6–2,7 ms | 0 underruns | Limpo |
+| **DS1 + ZeroFG (`reallyzero`)** | 720p (`100%`) | 30 → 60 FPS | **30,0** | **60,0** (`sem_gerar:0`) | 2,7 ms | 0 underruns | Limpo |
+| **DS2** (Things Betwixt 3D, v0.4.0 final) | 720p (`100%`) | 30 FPS (padrão) | **30,0** (`max_frame_ms=33,4`) | **30,0** | **10,3–10,4 ms** | 8–15 vozes XMA, 0 underruns | **100% fiel (0 rainbow tint)** |
+| **DS2** (Things Betwixt 3D) | 720p (`100%`) | 60 FPS | **60,0** (`max_frame_ms=18,0`) | **60,0** | 6,3–7,5 ms | 8 vozes XMA, 0 underruns | Limpo |
+| **DS2 + ZeroFG (`reallyzero`)** | 720p (`100%`) | 30 → 60 FPS | **30,0** | **60,0** (`sem_gerar:0`) | ~10 ms | 0 underruns | Limpo |
+| **DS2 + ZeroFG (`reallyzero`)** | 720p (`100%`) | **60 → 120 FPS** | **60,0** | **120,4** (`gerados:301 sem_gerar:0`) | ~7,5 ms | 0 underruns | Limpo |
+
+- **Driver no Odin 3**: Qualcomm nativo (`Vulkan 1.4.351`) é o padrão recomendado. `TurnipSupport.java` classifica Adreno 830 (Gen8) como `EXPERIMENTAL`; testes com Turnip T19 falharam na criação de GPU física e acionaram corretamente o fallback automático para o driver Qualcomm do sistema com mensagem clara no launcher.
+
+#### 3.3 Anbernic RG Cube (Unisoc T820 / Mali-G57 MC4, ARM Mali r40p0 Vulkan 1.3.0, tela 60 Hz)
+
+| Jogo / Modo | Resolução | FPS alvo / FG | FPS jogo | FPS exibido | GPU ms | Áudio | Visual |
+|---|---|---|---:|---:|---:|---|---|
+| **DS1** (in-game) | 360p (`50%`) | 30 FPS (padrão) | **30,0** | **30,0** | ~18–22 ms | 0 underruns | Limpo |
+| **DS1 + ZeroFG (`reallyzero`, `backend=compat(mali)`)** | 360p (`50%`) | 30 → 60 FPS | **30,0** | **60,0** (`gerados:150–151 sem_gerar:0`) | ~22 ms | 0 underruns | Limpo |
+| **DS2** (Things Betwixt 3D, v0.4.0 final) | 360p (`50%`) | 30 FPS (padrão) | **10,5–10,7** | **10,5–10,7** | ~65 ms | 6 vozes XMA, 0 underruns | **100% fiel (0 rainbow tint)** |
+| **DS2 + ZeroFG (`reallyzero`, `backend=compat(mali)`)** | 360p (`50%`) | 2× compat | ~10,5 | ~21 (`gerados:29 sem_gerar:0`) | ~65 ms | 0 underruns | Limpo |
+
+- **Driver no RG Cube**: `DriversScreen` identifica corretamente `Spreadtrum T820 / Mali-G57`, mantém o driver Mali r40p0 nativo como padrão, exibe aviso de PanVK experimental e rejeita `.zip` Adreno/Turnip incompatíveis via `validateCompatibility()`.
+
+#### 3.4 Xiaomi Mi A3 — Dark Souls II (`640x360`, Turnip T19, v0.4.0 final)
+
+| Jogo / Modo | Resolução | DLC Compatibility Pack 4 | FPS jogo | GPU ms | Draws | Áudio | Visual |
+|---|---|---|---:|---:|---:|---|---|
+| **DS2** (Things Betwixt 3D) | 360p (`50%`) | Montado (`0x00000000` em 7,3 s) | **10,0–10,1** | 62,2–62,6 ms (`71p / 36 transfer`) | 765 | 6 vozes XMA, **0 underruns** | **100% fiel (0 rainbow tint)** |
+
+---
+
+### 4. Commits realizados e artefatos gerados
+
+- **APK final de teste:** `APK/teste/DarkSoulsAndroid-0.4.0-test-ds1-ds2.apk` (125 MB, DS1 + DS2 + ZeroFG v1.1.0).
+- **Commits em `external/rexglue-sdk` (`autonomous-work`):**
+  1. `091f082` — `Finish 0199 queue lock perf print, custom Vulkan fallback, and UUID pipeline cache key`
+  2. `013f7c3` — `fix(input): treat SoulsPad virtual PID 0xDF05 as synthetic gamepad`
+  3. `bca3a0c` — `feat(vulkan): integrate ZeroFG v1.1.0 frame generation and present tuning`
+- **Commits na raiz `DarkSoulsAndroid` (`autonomous-work`):**
+  1. `bca9b99` — `Fix Vulkan driver switch crash, add compatibility validation and automatic system fallback`
+  2. `0bd351f` — `feat(fps): add real FPS limiter, ZeroFG v1.1.0 controls, and DS1/DS2 GPU defaults`
+  3. `9aaef52` — `feat(ds2): add 46 indirect call overrides and automatic STFS DLC installer`
+  4. `c3d500e` — `fix(launcher): exclude cache/dlc from saves, probe GPU on driver validation, and localize strings`
+  5. `9a50f7b` — `chore(build): bump version to 0.4.0-test-ds1-ds2`
+- **Biblioteca de Patches Xbox 360 (`/home/dfdx047/AndroidStudioProjects/Xbox360-Patches/`, branch `master`):**
+  1. `dbbaa4b` — `Add Xbox 360 ReXGlue patch library indexes, symptom/device guides, and agent rules`
+  2. `35a8c27` — `Add Android base, audio, ARMv8.0 CPU, input, XAM/STFS/net, and codegen patches`
+  3. `cf7069f` — `Add Vulkan, Adreno/Turnip, and Mali/PanVK graphics patches`
+  4. `a36d538` — `Add performance, frame generation, and diagnostics patches`
+
+---
+
+### 5. Auditoria completa do Launcher (Meta 6): Opção → CVar/Pref → Efeito Verificado
+
+Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contra o código C++ (`src/` e `external/rexglue-sdk/`), todas as strings foram auditadas (**272/272/272 em PT/EN/ES**) e todas as telas foram validadas em aparelho real.
+
+| Aba / Tela | Opção na UI | CVar TOML / Preferência | Efeito real verificado |
+|---|---|---|---|
+| **Desempenho** | Perfis gráficos (`Mínimo`..`Ultra`) | Aplica conjunto de `draw_resolution_*`, `present_effect`, `swap_post_effect`, `anisotropic_override`, `souls_fps_limit=30`, `souls_zerofg_mode=off` | Verificado; `recommendedPreset()` escolhe perfil por GPU (Adreno 830→Ultra, Mali→Leve, Adreno 610→Mínimo). |
+| **Desempenho** | Taxa de quadros (FPS) | `souls_fps_limit` (`30` em DS1; `30/60/0` em DS2) | Verificado em DS1 e DS2 (`30,0` e `60,0 FPS` cravados no Odin 3). |
+| **Desempenho** | Geração de quadros (ZeroFG) | `souls_zerofg_mode` (`off`/`reallyzero`/`zero`) + `dbz3_frame_interpolation` + `nativeSetDisplayRefreshRate` | Verificado nos 3 aparelhos (`30→60`, `60→120`, `backend=compat(mali)`). |
+| **Desempenho** | Resolução interna (`360p`..`4K`) | `draw_resolution_scale_x/y`, `draw_resolution_percent` | Verificado (`640x360` no Mi A3/RG Cube; `1280x720` no Odin 3). |
+| **Desempenho** | Medidor de FPS (`Off`/`Simples`/`Completo`) | `debug_overlay`, `debug_overlay_detail`, `debug_overlay_language` | Verificado em PT/EN/ES; custo medido (`0,1 FPS` no Mi A3 otimizado). |
+| **Desempenho** | Upscaler (`Bilinear`/`CAS`/`FSR`) + Nitidez | `present_effect`, `present_cas_additional_sharpness`, `present_fsr_sharpness_reduction` | Verificado em `vulkan_presenter.cpp`. |
+| **Desempenho** | Anti-aliasing (`Off`/`FXAA`/`FXAA Extreme`) | `swap_post_effect` | Verificado em `vulkan_presenter.cpp`. |
+| **Desempenho** | Filtragem anisotrópica (`Jogo`..`16x`) | `anisotropic_override` | Verificado em `vulkan_texture_cache.cpp`. |
+| **Desempenho** | Proporção (`Original`/`Esticar`) | `present_letterbox` (`aspect != "stretch"`), `souls_aspect` | Opção morta `widescreen` removida; `original`/`stretch` ativos. |
+| **Desempenho** | Orientação do jogo | `AppPrefs` (`LANDSCAPE`/`PORTRAIT`/`AUTO`) | Aplicado em `GameActivity.onCreate()`. |
+| **Desempenho** | Volume geral (`0–100%`) | `souls_volume` | Lido em `souls_app.h` / `AAudio`. |
+| **Controles** | Controles na tela (`Auto`/`On`/`Off`), Direcional, Estilo, Ícones, Opacidade, Escala, Câmera delta/sensibilidade, Vibração tátil, Pausar em menus, Ocultar botões | `AppPrefs` + `ControlLayoutStore` + `ControlsEditorActivity` + `PadMapperActivity` | Verificado in-game no Odin 3, Mi A3 e RG Cube; editor visual e legenda Dark Souls 100% traduzidos em PT/EN/ES. |
+| **Controles** | Zona morta (`0–50%`) e Vibração do controle físico | `left_stick_deadzone_percentage`, `right_stick_deadzone_percentage`, `vibration` | Lido pelo `sdl_input_driver.cpp`. |
+| **Drivers** | Driver do sistema / Importar `.zip` / Download / Ativar / Excluir | `DriverRepository` (`files/driver/`, `active.txt`, `.failed`) | Verificado nos 3 aparelhos: rejeita incompatíveis (`probe=true`), mata `:game`, faz fallback limpo com aviso. |
+| **Jogos** | Importar ISO/pasta, abrir pasta, excluir arquivos, DLC | `AppPaths` + `GameImporter` + `GamesScreen` | DS1 + DS2 detectados corretamente; strings localizadas. |
+| **Sistema** | Tema (`Fogueira`/`Material You`), Modo escuro, Idioma (`Sistema`/`PT`/`EN`/`ES`) | `AppPrefs` + `AppCompatDelegate.setApplicationLocales()` | Troca ao vivo PT/EN/ES validada visualmente no Odin 3. |
+| **Sistema** | Exportar / Importar Saves | `SaveManager.kt` (`files/ds1/`, `files/ds2/`) | Corrigido para excluir `cache/` (16 MB+ Vulkan) e `dlc/` do `.zip`. |
+| **Sistema / Debug** | Logs detalhados, `dbz3_perf_logging`, Exportar logs, Modo seguro GPU (`souls_safe_gpu`), toggles avançados (`rtDirect`, `specShaders`, `clearTo1x`, `intoTexture`, `postLite`, `directResolve`, `directResolveFast`) | `log_level`, `dbz3_perf_logging`, `souls_safe_gpu`, `dbz3_*` | Todos lidos pelo runtime; `dbz3_rt_direct` e `spirv_*_relaxed_math` automaticamente protegidos para DS2. |
+| **In-game** | Menu rápido de pausa + `Voltar à Fogueira` | `GameActivity` (`finish()` + `onDestroy()` mata `:game`) | Verificado no Odin 3 (`odin3_ds1_pause_menu.png` → `odin3_after_return_bonfire.png`, 0 processo zumbi). |
+
+---
+
+### 6. Problemas encontrados e resolvidos (e limitações conhecidas)
+
+1. **Crash ao instalar/trocar driver Vulkan (Meta 1)**: processo `:game` continuava vivo após sair e mantinha o `dlopen()` do driver antigo; além disso, drivers incompatíveis travavam sem fallback e corrompiam o cache Vulkan. **Resolvido** matando `:game` no `onDestroy` e na troca de driver, validando ELF/API/família GPU (`probe=true`), adicionando fallback automático para o driver do sistema com marcador `.failed`, e chaveando o pipeline cache por `pipelineCacheUUID + driver`.
+2. **Iluminação arco-íris (magenta/verde) no Dark Souls II (Meta 4)**: aparecia em Things Betwixt tanto no Odin 3 (Qualcomm) quanto no RG Cube (Mali). Bissecção controlada (`spec_texture_signs`, `8888_only`, `relaxed_math`, `drop_transfers`, `dbz3_rt_direct`) provou que **`dbz3_rt_direct = true`** descartava 30 das 34 transferências EDRAM/frame do G-buffer de iluminação diferida do DS2 (`transfer=0,06 ms/4p` → arco-íris vs `0,77 ms/34p` → perfeito). **Resolvido** desativando `dbz3_rt_direct` e `spirv_*_relaxed_math` exclusivamente para DS2 em `GameConfig.kt`, mantendo `dbz3_direct_resolve_texture = 1` (`atalho=41/f`) ativo.
+3. **DS2 travando em chamadas indiretas e sem Compatibility Pack 4 (Meta 4)**: 43 alvos estáticos + 3 thunks dinâmicos adicionados em `ds2_overrides.toml` e instalador STFS automático adicionado em `souls_app.h` (`OnPostSetup()`).
+4. **Dente-de-serra VSync no Mi A3 (Meta 2)**: `vsync = true` travava o ritmo em `33,3 / 50,0 ms` (`23,7 FPS`, `1% low 9,6`). Desabilitar VSync do guest (cadenciado por `souls_fps_limit = 30`) + `mailbox` + `7e3→r11g11b10` + `render_into_texture` + `resolve_dedupe` levou para **`26,9 FPS`** (`1% low 16,9`, `p95 50,4 ms`, `max 69 ms`). **Limitação conhecida (teto físico):** Adreno 610 com fila Vulkan única atinge teto em ~27 FPS em `640x360` com 2.022 draws/frame sem baixar resolução ou desligar efeitos.
+5. **Bug em `SoulsAsyncPresent`**: submit vazio no Turnip sinalizava a fence imediatamente sem esperar a GPU; corrigido com `done_semaphores_` (`VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT`), porém SurfaceFlinger FIFO ainda bloqueia 22 ms em `queueBuffer`, então `souls_async_present` permanece OFF por padrão.
+6. **Bug de permissões FUSE no Android 13 (RG Cube)**: `sed -i` via ADB alterava o dono do arquivo para `shell:ext_data_rw` (`660`), causando `EACCES` no app. Resolvido deixando o app criar seus arquivos ou sobrescrevendo in-place.
+7. **Limitação conhecida — WMV intro do DS2 no Mi A3**: o vídeo pré-renderizado WMV (`draws=31`) exibe listras magenta no decoder de vídeo em Turnip T19 (pressionar `START` pula imediatamente para o jogo 3D, que renderiza 100% limpo).
+
+---
+
+### 7. Próximos passos recomendados para o Vinícius
+
+1. **Testar o APK `APK/teste/DarkSoulsAndroid-0.4.0-test-ds1-ds2.apk`** nos três aparelhos (já está instalado em todos) — jogar DS1 e DS2 com fone de ouvido para validar qualidade subjetiva de áudio (0 underruns nos logs) e promover para `APK/versao-jogavel/` quando aprovado.
+2. **Revisar os commits em `autonomous-work`** (raiz e `external/rexglue-sdk`) e fazer `merge` / `push` quando estiver satisfeito.
+3. **DS2 em aparelhos de entrada (Mi A3 e RG Cube)**: atualmente roda `10,0–10,7 FPS` em `360p` (71 passes e 36 transfers/frame porque o motor de iluminação diferida do DS2 faz 56 resolves/frame). Uma frente futura promissora é criar um filtro fino de `dbz3_rt_direct` específico para DS2 que elimine apenas transfers redundantes sem quebrar o G-buffer de iluminação, dobrando o FPS no Mi A3 e RG Cube.
+4. **DS2 vídeo WMV no Mi A3**: opcionalmente adicionar o nome do vídeo de abertura em `swordman_skip_movies` para DS2 caso queira pular a intro automaticamente em Adreno 610 (ou investigar o formato `k_Cr_Y1_Cb_Y0_REP` fallback no Turnip T19).
+
+---
+
+## Relatório anterior (estado em 2026-12-01 07:55, sessão interrompida a pedido do Vinícius)
 
 - **Pausado no meio da Fase 1** (o Vinícius precisou do Mi A3). Nenhuma otimização do jogo foi aplicada ainda:
   até agora foram só medição, ferramentas de teste e diagnóstico.
