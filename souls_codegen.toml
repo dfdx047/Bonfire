@@ -6,7 +6,11 @@ reserved_as_local = true
 skip_msr = true
 dform_disp_split = true
 fctiwz_inline = true
-non_volatile_as_local = true
+# MUST stay false: XDK XMedia2 WMV9 assembly helpers (sub_82F5F3C0/sub_82F5F9F8 in DS1/DS2)
+# pass constant transpose permute masks in v69/v72 across calls, and __savevmx/__restvmx helpers
+# read caller non-volatiles from ctx. Localizing non-volatiles zero-initializes them on entry,
+# corrupting all WMV cutscenes into 8-row chroma stripes and risking gameplay register faults.
+non_volatile_as_local = false
 elide_lr_stores = true
 fp_moves_modeless = true
 fp_compares_modeless = true

@@ -1,6 +1,10 @@
 # Overrides de recompilacao para Dark Souls II - Scholar of the First Sin (USA) (Disc 1)
 # SHA-1: a3e7f5f4970e13d5b5d25f947e393a04afe49449 | Title ID: 465307E4
 
+# XDK CRT setjmp/longjmp (used by Lua AI scripts and runtime error recovery).
+setjmp_address = 0x82FED7E0
+longjmp_address = 0x82FEC680
+
 [functions]
 # Enderecos coletados na analise inicial (UnresolvedCall) e em runtime:
 0x822844D0 = {}

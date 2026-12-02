@@ -1,6 +1,12 @@
 # Overrides de recompilacao para Dark Souls (USA) (En,Fr,Es) (Rev 1)
 # SHA-1: 50a6d16f479a75edc28fbd01c0324f7876d50c70 | Title ID: 4E4D083A
 
+# XDK CRT setjmp/longjmp (used heavily by Lua 5.1 AI scripts and C++ error recovery).
+# Without these, longjmp executes raw PPC register restoration without unwinding the host
+# C++ stack and returns with stale/zero lr, causing immediate guest memory faults (e.g. 0x11).
+setjmp_address = 0x82C37780
+longjmp_address = 0x82C35AC0
+
 [functions]
 # Enderecos coletados na analise inicial (UnresolvedCall) e em runtime:
 0x82227558 = {}
