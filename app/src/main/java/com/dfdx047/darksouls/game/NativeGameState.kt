@@ -14,6 +14,9 @@ object NativeGameState {
     private external fun nativeSetVolume(percent: Int)
 
     @JvmStatic
+    private external fun nativeSetDisplayRefreshRate(hz: Float)
+
+    @JvmStatic
     private external fun nativeInvokeCommand(name: String, args: String): Boolean
 
     @JvmStatic
@@ -48,6 +51,10 @@ object NativeGameState {
 
     fun setVolume(percent: Int) {
         runCatching { nativeSetVolume(percent) }
+    }
+
+    fun setDisplayRefreshRate(hz: Float) {
+        runCatching { nativeSetDisplayRefreshRate(hz) }
     }
 
     fun invokeCommand(name: String, args: String = ""): Boolean =

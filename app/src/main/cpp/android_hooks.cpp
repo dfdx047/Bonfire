@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -11,8 +12,16 @@
 #include <dirent.h>
 #include <sched.h>
 #include <sys/types.h>
+#include <time.h>
 
 #include <android/log.h>
+
+#include <rex/cvar.h>
+
+REXCVAR_DEFINE_INT32(souls_fps_limit, 30, "UI/Presenter",
+                     "Real FPS cap at VdSwap using absolute monotonic deadlines (0 = unlimited, 30, 60)")
+    .range(0, 240)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 std::atomic<bool> g_souls_pause{false};
 std::mutex g_souls_pause_mu;
@@ -74,24 +83,67 @@ int SoulsPinThreads(uint64_t mask, const std::string& prefixes) {
   return changed;
 }
 
+static int64_t MonotonicNowNs() {
+  struct timespec ts {};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return int64_t(ts.tv_sec) * 1000000000LL + int64_t(ts.tv_nsec);
+}
+
+static void PaceFrameToFpsLimit() {
+  static int64_t s_next_deadline_ns = 0;
+  static int32_t s_last_limit = -1;
+  const int32_t limit = REXCVAR_GET(souls_fps_limit);
+  if (limit <= 0) {
+    s_next_deadline_ns = 0;
+    s_last_limit = 0;
+    return;
+  }
+  const int64_t period_ns = 1000000000LL / int64_t(limit);
+  int64_t now = MonotonicNowNs();
+  if (limit != s_last_limit || s_next_deadline_ns == 0 || now >= s_next_deadline_ns + period_ns) {
+    s_last_limit = limit;
+    s_next_deadline_ns = now + period_ns;
+    return;
+  }
+  if (now < s_next_deadline_ns) {
+    // Sleep until 400 us before deadline using TIMER_ABSTIME, then short yield/spin tail.
+    constexpr int64_t kSpinTailNs = 400000LL;
+    const int64_t sleep_target = s_next_deadline_ns - kSpinTailNs;
+    if (now < sleep_target) {
+      struct timespec ts {};
+      ts.tv_sec = time_t(sleep_target / 1000000000LL);
+      ts.tv_nsec = long(sleep_target % 1000000000LL);
+      while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
+      }
+    }
+    while ((now = MonotonicNowNs()) < s_next_deadline_ns) {
+      if (s_next_deadline_ns - now > 100000LL) {
+        sched_yield();
+      }
+    }
+  }
+  s_next_deadline_ns += period_ns;
+  if (s_next_deadline_ns < now) {
+    s_next_deadline_ns = now + period_ns;
+  }
+}
+
 void SoulsPausePoint() {
+  if (g_souls_pause.load(std::memory_order_acquire)) {
+    std::unique_lock<std::mutex> lock(g_souls_pause_mu);
+    g_souls_pause_cv.wait(lock, [] { return !g_souls_pause.load(std::memory_order_acquire); });
+  }
+  PaceFrameToFpsLimit();
   const uint64_t n = g_souls_frames.fetch_add(1, std::memory_order_relaxed) + 1;
   if (n == 1 || n == 30 || (n % 300) == 0) {
     __android_log_print(ANDROID_LOG_INFO, "DarkSouls", "VdSwap frame #%llu",
                         static_cast<unsigned long long>(n));
   }
   if (g_souls_bench.load(std::memory_order_relaxed)) {
-    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch())
-                            .count();
+    const int64_t now = MonotonicNowNs();
     std::lock_guard<std::mutex> lock(g_souls_bench_mu);
     g_souls_bench_ns.push_back(now);
   }
-  if (!g_souls_pause.load(std::memory_order_acquire)) {
-    return;
-  }
-  std::unique_lock<std::mutex> lock(g_souls_pause_mu);
-  g_souls_pause_cv.wait(lock, [] { return !g_souls_pause.load(std::memory_order_acquire); });
 }
 
 namespace {

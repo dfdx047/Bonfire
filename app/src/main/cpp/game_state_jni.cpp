@@ -11,6 +11,7 @@
 #include <rex/audio/audio_system.h>
 #include <rex/audio/downmix.h>
 #include <rex/cvar.h>
+#include <rex/perf/frame_rate.h>
 #include <rex/runtime.h>
 
 extern std::atomic<bool> g_souls_pause;
@@ -64,6 +65,14 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetVolume(JNIEnv*, jclass,
   const int p = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
   const float linear = (p / 100.0f) * (p / 100.0f);
   rex::audio::SetOutputGain(linear);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetDisplayRefreshRate(JNIEnv*, jclass,
+                                                                            jfloat hz) {
+  if (hz > 1.0f && hz < 1000.0f) {
+    rex::perf::SetDisplayRefreshRate(hz);
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL

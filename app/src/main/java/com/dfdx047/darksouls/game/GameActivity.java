@@ -98,6 +98,7 @@ public class GameActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         enterImmersive();
         NativeGameState.INSTANCE.setVolume(GameConfig.Companion.load(mGame).getVolume());
+        reportDisplayRefreshRate();
 
         if (mLayout != null) {
             mOverlay = new GameOverlay(this, mGame);
@@ -108,9 +109,11 @@ public class GameActivity extends SDLActivity {
             mAutoPilot.register();
         }
 
-        try {
-            getWindow().setSustainedPerformanceMode(true);
-        } catch (RuntimeException ignored) {
+        if (!"0".equals(Os.getenv("SOULS_SUSTAINED_PERF"))) {
+            try {
+                getWindow().setSustainedPerformanceMode(true);
+            } catch (RuntimeException ignored) {
+            }
         }
     }
 
@@ -184,7 +187,22 @@ public class GameActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         if (mOverlay != null) mOverlay.onResume();
+        reportDisplayRefreshRate();
         NativeGameState.INSTANCE.setPaused(false);
+    }
+
+    private void reportDisplayRefreshRate() {
+        try {
+            android.view.Display display = getDisplay();
+            if (display != null) {
+                float hz = display.getRefreshRate();
+                if (hz > 1.0f && hz < 1000.0f) {
+                    NativeGameState.INSTANCE.setDisplayRefreshRate(hz);
+                    Log.i(TAG, "Display refresh rate: " + hz + " Hz");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override

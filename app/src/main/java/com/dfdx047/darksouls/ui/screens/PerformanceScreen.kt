@@ -30,11 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dfdx047.darksouls.R
-import com.dfdx047.darksouls.data.FrameMode
+import com.dfdx047.darksouls.data.FrameGenMode
 import com.dfdx047.darksouls.data.GameConfig
 import com.dfdx047.darksouls.data.GameOrientation
 import com.dfdx047.darksouls.data.GraphicsPreset
 import com.dfdx047.darksouls.data.InternalResolution
+import com.dfdx047.darksouls.data.SoulsGame
 import com.dfdx047.darksouls.ui.LauncherViewModel
 import com.dfdx047.darksouls.ui.components.Level
 import com.dfdx047.darksouls.ui.components.Pill
@@ -116,16 +117,41 @@ fun PerformanceScreen(vm: LauncherViewModel) {
             Text(stringResource(R.string.settings_api_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
 
+            if (vm.selectedGame == SoulsGame.DS1) {
+                SettingSegmented(
+                    title = stringResource(R.string.settings_framerate),
+                    subtitle = stringResource(R.string.settings_framerate_ds1_sub),
+                    options = listOf(30 to stringResource(R.string.fps_30)),
+                    selected = 30,
+                    onSelect = { vm.updateConfig { it.copy(frameRate = 30) } },
+                )
+            } else {
+                SettingSegmented(
+                    title = stringResource(R.string.settings_framerate),
+                    subtitle = stringResource(R.string.settings_framerate_ds2_sub),
+                    options = listOf(
+                        30 to stringResource(R.string.fps_30),
+                        60 to stringResource(R.string.fps_60),
+                        0 to stringResource(R.string.fps_unlimited),
+                    ),
+                    selected = c.frameRate,
+                    onSelect = { fps -> vm.updateConfig { it.copy(frameRate = fps) } },
+                )
+                if (c.frameRate == 60 || c.frameRate == 0) {
+                    StatusLine(stringResource(R.string.settings_framerate_ds2_warn), Level.WARN)
+                }
+            }
+
             SettingSegmented(
-                title = stringResource(R.string.settings_framerate),
-                subtitle = stringResource(R.string.settings_framerate_sub),
+                title = stringResource(R.string.settings_framegen),
+                subtitle = stringResource(R.string.settings_framegen_sub),
                 options = listOf(
-                    FrameMode.FPS30 to stringResource(R.string.fps_30),
-                    FrameMode.FPS60 to stringResource(R.string.fps_60),
-                    FrameMode.FPS120_INTERP to stringResource(R.string.fps_120_interp),
+                    FrameGenMode.OFF to stringResource(R.string.framegen_off),
+                    FrameGenMode.REALLY_ZERO to stringResource(R.string.framegen_reallyzero),
+                    FrameGenMode.ZERO to stringResource(R.string.framegen_zero),
                 ),
-                selected = c.frameMode,
-                onSelect = { m -> vm.updateConfig { it.withFrameMode(m) } },
+                selected = c.frameGen,
+                onSelect = { fg -> vm.updateConfig { it.copy(frameGen = fg) } },
             )
 
             SettingSegmented(
@@ -218,7 +244,6 @@ fun PerformanceScreen(vm: LauncherViewModel) {
                 options = listOf(
                     "original" to stringResource(R.string.aspect_original),
                     "stretch" to stringResource(R.string.aspect_stretch),
-                    "widescreen" to stringResource(R.string.aspect_widescreen),
                 ),
                 selected = c.aspect,
                 onSelect = { v -> vm.updateConfig { it.copy(aspect = v) } },

@@ -28,7 +28,19 @@ enum class InternalResolution(val label: String, val scale: Int, val percent: In
     }
 }
 
-enum class FrameMode { FPS30, FPS60, FPS120_INTERP }
+enum class FrameGenMode(val value: String) {
+    OFF("off"),
+    REALLY_ZERO("reallyzero"),
+    ZERO("zero");
+
+    companion object {
+        fun from(raw: String): FrameGenMode = when (raw.lowercase()) {
+            "reallyzero" -> REALLY_ZERO
+            "zero" -> ZERO
+            else -> OFF
+        }
+    }
+}
 
 enum class GraphicsPreset { MINIMUM, LIGHT, BALANCED, HIGH, ULTRA }
 
@@ -44,11 +56,11 @@ data class GameConfig(
     val casSharpness: Double = 0.2,             // 0..1
     val fxaa: String = "none",                  // none | fxaa | fxaa_extreme
     val anisotropic: Int = -1,                  // -1 (jogo), 1..5 (1x..16x)
-    val frameRate: Int = 30,                    // 30 | 60
-    val frameInterpolation: Boolean = false,    // 120 interpolado (patch 0092)
+    val frameRate: Int = 30,                    // 30 | 60 | 0 (DS1 sempre 30)
+    val frameGen: FrameGenMode = FrameGenMode.OFF, // ZeroFG v1.1.0: off | reallyzero | zero
     val showFps: Boolean = false,
     val fpsDetail: String = "full",             // simple | full
-    val aspect: String = "original",            // original | stretch | widescreen
+    val aspect: String = "original",            // original | stretch
     val volume: Int = 100,                      // 0..100
     val vibration: Boolean = true,
     val deadzone: Double = 0.05,                // 0..0.5
@@ -64,19 +76,6 @@ data class GameConfig(
     val intoTexture: Boolean = false,
     val postLite: Boolean = false,
 ) {
-    val frameMode: FrameMode
-        get() = when {
-            frameInterpolation -> FrameMode.FPS120_INTERP
-            frameRate >= 60 -> FrameMode.FPS60
-            else -> FrameMode.FPS30
-        }
-
-    fun withFrameMode(mode: FrameMode): GameConfig = when (mode) {
-        FrameMode.FPS30 -> copy(frameRate = 30, frameInterpolation = false)
-        FrameMode.FPS60 -> copy(frameRate = 60, frameInterpolation = false)
-        FrameMode.FPS120_INTERP -> copy(frameRate = 60, frameInterpolation = true)
-    }
-
     val fpsLevel: Int get() = if (!showFps) 0 else if (fpsDetail == "simple") 1 else 2
 
     fun withFpsLevel(level: Int): GameConfig =
@@ -85,7 +84,8 @@ data class GameConfig(
     fun matchingPreset(): GraphicsPreset? = GraphicsPreset.entries.firstOrNull { p ->
         val ref = withPreset(p)
         resolution == ref.resolution &&
-            frameMode == ref.frameMode &&
+            frameRate == ref.frameRate &&
+            frameGen == ref.frameGen &&
             presentEffect == ref.presentEffect &&
             fxaa == ref.fxaa &&
             anisotropic == ref.anisotropic
@@ -95,7 +95,7 @@ data class GameConfig(
         GraphicsPreset.MINIMUM -> copy(
             resolution = InternalResolution.P360,
             frameRate = 30,
-            frameInterpolation = false,
+            frameGen = FrameGenMode.OFF,
             presentEffect = "bilinear",
             casSharpness = 0.25,
             fxaa = "none",
@@ -104,7 +104,7 @@ data class GameConfig(
         GraphicsPreset.LIGHT -> copy(
             resolution = InternalResolution.P540,
             frameRate = 30,
-            frameInterpolation = false,
+            frameGen = FrameGenMode.OFF,
             presentEffect = "cas",
             casSharpness = 0.25,
             fxaa = "none",
@@ -113,7 +113,7 @@ data class GameConfig(
         GraphicsPreset.BALANCED -> copy(
             resolution = InternalResolution.P720,
             frameRate = 30,
-            frameInterpolation = false,
+            frameGen = FrameGenMode.OFF,
             presentEffect = "cas",
             casSharpness = 0.2,
             fxaa = "none",
@@ -121,8 +121,8 @@ data class GameConfig(
         )
         GraphicsPreset.HIGH -> copy(
             resolution = InternalResolution.P720,
-            frameRate = 60,
-            frameInterpolation = false,
+            frameRate = 30,
+            frameGen = FrameGenMode.OFF,
             presentEffect = "fsr",
             fsrSharpness = 0.2,
             fxaa = "none",
@@ -130,8 +130,8 @@ data class GameConfig(
         )
         GraphicsPreset.ULTRA -> copy(
             resolution = InternalResolution.P1080,
-            frameRate = 60,
-            frameInterpolation = false,
+            frameRate = 30,
+            frameGen = FrameGenMode.OFF,
             presentEffect = "fsr",
             fsrSharpness = 0.15,
             fxaa = "fxaa",
@@ -165,8 +165,9 @@ data class GameConfig(
             "present_cas_additional_sharpness" to casSharpness.coerceIn(0.0, 1.0),
             "swap_post_effect" to fxaa,
             "anisotropic_override" to anisotropic.coerceIn(-1, 5),
-            "frame_rate" to frameRate.toString(),
-            "dbz3_frame_interpolation" to (frameMode == FrameMode.FPS120_INTERP),
+            "souls_fps_limit" to if (game == SoulsGame.DS1) 30 else frameRate.coerceIn(0, 60),
+            "souls_zerofg_mode" to frameGen.value,
+            "dbz3_frame_interpolation" to (frameGen != FrameGenMode.OFF),
             "dbz3_frameskip" to 0,
             "debug_overlay" to showFps,
             "debug_overlay_detail" to fpsDetail,
@@ -191,8 +192,8 @@ data class GameConfig(
             "dbz3_direct_resolve_texture" to if (opt) directResolve.coerceIn(0, 1) else 0,
             "dbz3_direct_resolve_skip_memory" to (opt && directResolveFast),
             "swordman_skip_memory_turnip" to (opt && directResolveFast),
-            "dbz3_rt_direct" to (opt && rtDirect),
-            "dbz3_rt_direct_drop_transfers" to (opt && rtDirect),
+            "dbz3_rt_direct" to (opt && rtDirect && game == SoulsGame.DS1),
+            "dbz3_rt_direct_drop_transfers" to (opt && rtDirect && game == SoulsGame.DS1),
             "dbz3_rt_keep_dc" to true,
             "dbz3_rt_dc_base0_to_pitch13" to false,
             "dbz3_rt_dc_base0_to_pitch16" to false,
@@ -212,14 +213,15 @@ data class GameConfig(
             "dbz3_spec_texture_signs" to (opt && specShaders),
             "dbz3_tex_implicit_lod" to (opt && specShaders),
             "swordman_ps_fp16" to false,
-            "spirv_ps_relaxed_math" to if (opt && specShaders) 9 else 0,
-            "spirv_vs_relaxed_math" to if (opt && specShaders) 9 else 0,
-            "render_target_7e3_as_r11g11b10" to false,
+            "spirv_ps_relaxed_math" to if (opt && specShaders && game == SoulsGame.DS1) 9 else 0,
+            "spirv_vs_relaxed_math" to if (opt && specShaders && game == SoulsGame.DS1) 9 else 0,
+            "render_target_7e3_as_r11g11b10" to (opt && lowAdreno && game == SoulsGame.DS1),
             "vulkan_texture_load_to_image" to false,
             "vulkan_bounded_fence_collection" to true,
             "vulkan_submit_on_primary_buffer_end" to false,
             "wait_reg_mem_backoff" to true,
-            "vulkan_allow_present_mode_mailbox" to false,
+            "vsync" to !lowAdreno,
+            "vulkan_allow_present_mode_mailbox" to lowAdreno,
             "vulkan_allow_present_mode_immediate" to false,
             "vulkan_depth_4x_as_1x" to opt,
             "vulkan_samples_as_pixels_simple_ps" to opt,
@@ -227,8 +229,8 @@ data class GameConfig(
             "native_2x_msaa" to true,
             "souls_host_2x_as_1x" to (opt && lowAdreno),
             "dbz3_clear_to_1x" to (opt && clearTo1x),
-            "dbz3_render_into_texture" to (opt && intoTexture),
-            "dbz3_resolve_dedupe" to (opt && postLite),
+            "dbz3_render_into_texture" to (opt && (intoTexture || (lowAdreno && game == SoulsGame.DS1))),
+            "dbz3_resolve_dedupe" to (opt && (postLite || (lowAdreno && game == SoulsGame.DS1))),
             "dbz3_skip_null_draws" to opt,
             "dbz3_discard_full_overwrite" to opt,
             "dbz3_bl_native_present" to false,
@@ -274,6 +276,11 @@ data class GameConfig(
 
             val scale = i("draw_resolution_scale_x", 1)
             val pct = i("draw_resolution_percent", 100)
+            val loadedFps = m["souls_fps_limit"]?.toIntOrNull()
+                ?: m["frame_rate"]?.toIntOrNull()
+                ?: 30
+            val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it) }
+                ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.REALLY_ZERO else FrameGenMode.OFF
             return GameConfig(
                 resolution = InternalResolution.from(scale, pct),
                 presentEffect = s("present_effect", "cas"),
@@ -282,11 +289,11 @@ data class GameConfig(
                 casSharpness = d("present_cas_additional_sharpness", 0.2),
                 fxaa = s("swap_post_effect", "none"),
                 anisotropic = i("anisotropic_override", -1),
-                frameRate = i("frame_rate", 30),
-                frameInterpolation = b("dbz3_frame_interpolation", false),
+                frameRate = if (game == SoulsGame.DS1) 30 else loadedFps,
+                frameGen = loadedFg,
                 showFps = b("debug_overlay", false),
                 fpsDetail = s("debug_overlay_detail", "full"),
-                aspect = s("souls_aspect", "original"),
+                aspect = if (s("souls_aspect", "original") == "stretch") "stretch" else "original",
                 volume = i("souls_volume", 100).coerceIn(0, 100),
                 vibration = b("vibration", true),
                 deadzone = d("left_stick_deadzone_percentage", 0.05).coerceIn(0.0, 0.5),
