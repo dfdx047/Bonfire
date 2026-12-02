@@ -46,8 +46,8 @@ android {
         applicationId = "com.dfdx047.darksouls"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.1-test-ds1-ds2"
+        versionCode = 8
+        versionName = "0.4.2-test-ds1-ds2"
 
         buildConfigField("boolean", "NATIVE_READY", (!uiOnly).toString())
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())

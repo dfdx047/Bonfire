@@ -108,13 +108,7 @@ public class GameActivity extends SDLActivity {
             mAutoPilot = new AutoPilot(this);
             mAutoPilot.register();
         }
-
-        if (!"0".equals(Os.getenv("SOULS_SUSTAINED_PERF"))) {
-            try {
-                getWindow().setSustainedPerformanceMode(true);
-            } catch (RuntimeException ignored) {
-            }
-        }
+        applyPreferredRefreshRate(GameConfig.Companion.load(mGame));
     }
 
     @Override
@@ -188,7 +182,44 @@ public class GameActivity extends SDLActivity {
         super.onResume();
         if (mOverlay != null) mOverlay.onResume();
         reportDisplayRefreshRate();
+        // Also retry after SDLMain loads libgame_ds*.so so native never stays at 0 Hz!
+        getWindow().getDecorView().postDelayed(this::reportDisplayRefreshRate, 1500);
+        getWindow().getDecorView().postDelayed(this::reportDisplayRefreshRate, 4000);
         NativeGameState.INSTANCE.setPaused(false);
+    }
+
+    private void applyPreferredRefreshRate(GameConfig cfg) {
+        try {
+            if (cfg.getFrameGen() == com.dfdx047.darksouls.data.FrameGenMode.OFF) return;
+            android.view.Display display = getDisplay();
+            if (display == null) return;
+            int wantHz = (mGame == SoulsGame.DS2 && cfg.getFrameRate() == 60) ? 120 : 60;
+            android.view.Display.Mode cur = display.getMode();
+            android.view.Display.Mode best = null;
+            float bestDiff = Float.MAX_VALUE;
+            for (android.view.Display.Mode m : display.getSupportedModes()) {
+                if (m.getPhysicalWidth() != cur.getPhysicalWidth() ||
+                    m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                float hz = m.getRefreshRate();
+                if (hz + 1.0f < wantHz) continue;
+                // Prefer exact target (60 Hz for 30->60, 120 Hz for 60->120) so FIFO aligns 1:1.
+                float diff = Math.abs(hz - wantHz);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    best = m;
+                }
+            }
+            if (best != null) {
+                if (best.getModeId() != cur.getModeId()) {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.preferredDisplayModeId = best.getModeId();
+                    getWindow().setAttributes(lp);
+                    Log.i(TAG, "ZeroFG: locked display mode to " + best.getRefreshRate() + " Hz (want " + wantHz + " Hz)");
+                }
+                NativeGameState.INSTANCE.setDisplayRefreshRate(best.getRefreshRate());
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void reportDisplayRefreshRate() {

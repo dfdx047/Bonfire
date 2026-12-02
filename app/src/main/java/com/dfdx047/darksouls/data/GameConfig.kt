@@ -6,11 +6,13 @@ import com.dfdx047.darksouls.drivers.TurnipSupport
 import java.io.File
 import java.util.Locale
 
+// O renderizador Xenos so multiplica 720p por inteiros (2x = 1440p, 3x = 4K); abaixo de 720p usa
+// draw_resolution_percent (360p = 50%, 540p = 75%). 1080p (1,5x) nao existe no Xenos — em telas
+// 1080p usa-se 720p + FSR 1 (ou 1440p em GPUs topo de linha).
 enum class InternalResolution(val label: String, val scale: Int, val percent: Int) {
     P360("360p", 1, 50),
     P540("540p", 1, 75),
     P720("720p", 1, 100),
-    P1080("1080p", 2, 75),
     P1440("1440p", 2, 100),
     P2160("4K", 3, 100);
 
@@ -19,7 +21,6 @@ enum class InternalResolution(val label: String, val scale: Int, val percent: In
     companion object {
         fun from(scale: Int, percent: Int): InternalResolution = when {
             scale >= 3 -> P2160
-            scale == 2 && percent <= 80 -> P1080
             scale == 2 -> P1440
             percent <= 60 -> P360
             percent <= 85 -> P540
@@ -129,7 +130,7 @@ data class GameConfig(
             anisotropic = 3,
         )
         GraphicsPreset.ULTRA -> copy(
-            resolution = InternalResolution.P1080,
+            resolution = InternalResolution.P1440,
             frameRate = 30,
             frameGen = FrameGenMode.OFF,
             presentEffect = "fsr",
@@ -187,7 +188,7 @@ data class GameConfig(
             "souls_unify_predicated_tiles" to opt,
             "souls_fast_memexport_copy" to opt,
             "souls_direct_resolve_8888_only" to false,
-            "swordman_skip_movies" to if (game == SoulsGame.DS1) "frpg_title.wmv" else "",
+            "swordman_skip_movies" to "",
             "readback_memexport" to false,
             "adrenotools_turbo" to adreno,
             "adrenotools_turbo_reassert_seconds" to 5,
@@ -221,9 +222,11 @@ data class GameConfig(
             "vulkan_texture_load_to_image" to false,
             "vulkan_bounded_fence_collection" to true,
             "vulkan_submit_on_primary_buffer_end" to false,
+            "vulkan_async_skip_incomplete_frames" to false,
+            "souls_async_no_placeholder" to true,
             "wait_reg_mem_backoff" to true,
-            "vsync" to !mobileLowOrMali,
-            "vulkan_allow_present_mode_mailbox" to mobileLowOrMali,
+            "vsync" to (!mobileLowOrMali || frameGen != FrameGenMode.OFF),
+            "vulkan_allow_present_mode_mailbox" to (mobileLowOrMali && frameGen == FrameGenMode.OFF),
             "vulkan_allow_present_mode_immediate" to false,
             "vulkan_depth_4x_as_1x" to opt,
             "vulkan_samples_as_pixels_simple_ps" to opt,

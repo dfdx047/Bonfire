@@ -80,7 +80,7 @@
     <string name="preset_high_desc">720p · 30 FPS · FSR + 4x anisotropic</string>
     <string name="preset_high_socs">Snapdragon 8 Gen 1 / 8 Gen 2</string>
     <string name="preset_ultra">Ultra</string>
-    <string name="preset_ultra_desc">1080p · 30 FPS · FSR + FXAA + 8x anisotropic</string>
+    <string name="preset_ultra_desc">1440p · 30 FPS · FSR + FXAA + 8x anisotropic</string>
     <string name="preset_ultra_socs">Snapdragon 8 Gen 3 / 8 Elite</string>
     <string name="preset_for">Best for: %1$s</string>
     <string name="preset_recommended">Recommended profile for this device: %1$s</string>
@@ -161,6 +161,8 @@
     <string name="camera_mode_delta">Direct drag</string>
     <string name="settings_camera_sens">Camera sensitivity</string>
     <string name="settings_touch_haptics">Touch vibration</string>
+    <string name="settings_auto_switch">Auto-switch touch layout</string>
+    <string name="settings_auto_switch_sub">Automatically switches between menu and combat layouts for menus, bonfires, dialogs, cutscenes, or death.</string>
     <string name="settings_pause_menus">Pause on port menu</string>
     <string name="settings_pause_menus_sub">Freezes gameplay while adjusting the quick overlay menu.</string>
     <string name="settings_hide_overlay_buttons">Hide overlay menu buttons</string>

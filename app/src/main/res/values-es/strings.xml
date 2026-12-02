@@ -80,7 +80,7 @@
     <string name="preset_high_desc">720p · 30 FPS · FSR + anisotrópico 4x</string>
     <string name="preset_high_socs">Snapdragon 8 Gen 1 / 8 Gen 2</string>
     <string name="preset_ultra">Ultra</string>
-    <string name="preset_ultra_desc">1080p · 30 FPS · FSR + FXAA + anisotrópico 8x</string>
+    <string name="preset_ultra_desc">1440p · 30 FPS · FSR + FXAA + anisotrópico 8x</string>
     <string name="preset_ultra_socs">Snapdragon 8 Gen 3 / 8 Elite</string>
     <string name="preset_for">Ideal para: %1$s</string>
     <string name="preset_recommended">Perfil recomendado para este dispositivo: %1$s</string>
@@ -161,6 +161,8 @@
     <string name="camera_mode_delta">Arrastre directo</string>
     <string name="settings_camera_sens">Sensibilidad de cámara</string>
     <string name="settings_touch_haptics">Vibración táctil</string>
+    <string name="settings_auto_switch">Cambio automático (Menús ↔ Combate)</string>
+    <string name="settings_auto_switch_sub">Alterna al instante entre controles compactos de menú y combate según el control del personaje.</string>
     <string name="settings_pause_menus">Pausar al abrir menú del port</string>
     <string name="settings_pause_menus_sub">Detiene el juego al ajustar el menú rápido.</string>
     <string name="settings_hide_overlay_buttons">Ocultar botones de menú en pantalla</string>
