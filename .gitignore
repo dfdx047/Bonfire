@@ -13,3 +13,5 @@ keystore.properties
 *.iso
 *.zar
 *.xex
+logs/
+*.log

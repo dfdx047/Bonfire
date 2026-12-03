@@ -1,0 +1,439 @@
+Bonfire 0.4.3: fixes the vertical black stripe / right-edge bar at draw_resolution_percent < 100
+(40-sample half-tile swap in color<->depth transfers and depth dumps, skip_overwritten_transfers in
+unscaled coordinates, keep matching C->D in dbz3_rt_direct when downscaled) and lets the 1280x720
+buffers use the resolve->texture shortcut when guest memory is also resolved (DS2 720p: 41.5 -> 34 ms GPU
+on Mali-G615). Also carries the 0.4.3 function scanner / cvar / command processor changes.
+
+diff --git a/include/rex/graphics/pipeline/render_target/cache.h b/include/rex/graphics/pipeline/render_target/cache.h
+index a34bf9a..7dd6d27 100644
+--- a/include/rex/graphics/pipeline/render_target/cache.h
++++ b/include/rex/graphics/pipeline/render_target/cache.h
+@@ -352,7 +352,8 @@ class RenderTargetCache {
+ 
+   // DBZ3-Android (dbz3_rt_direct): render targets com a mesma base que o ultimo
+   // PrepareHostRenderTargetsResolveClear tambem deve limpar (true = profundidade).
+-  static bool Dbz3DirectAllowsTransfer(RenderTargetKey source, RenderTargetKey dest);
++  static bool Dbz3DirectAllowsTransfer(RenderTargetKey source, RenderTargetKey dest,
++                                       bool downscaled = false);
+ 
+  public:
+   // DBZ3-Android (dbz3_rt_direct): eliminacao de resolves + restauros redundantes.
+diff --git a/include/rex/graphics/vulkan/render_target_cache.h b/include/rex/graphics/vulkan/render_target_cache.h
+index b7612de..083d9c8 100644
+--- a/include/rex/graphics/vulkan/render_target_cache.h
++++ b/include/rex/graphics/vulkan/render_target_cache.h
+@@ -832,6 +832,11 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+     struct {
+       xenos::MsaaSamples msaa_samples : 2;
+       uint32_t resource_format : 4;
++      // Disable the Xenos 40-sample half-tile swap when dumping a depth RT for
++      // a color resolve while downscaled (< 100% draw resolution), because
++      // downscaled depth draws terminate mid-tile (e.g. 480 * 0.75 = 360) and
++      // the color resolve shader does not un-swap 40-sample halves.
++      uint32_t no_depth_half_swap : 1;
+       // Last bit because this affects the pipeline - after sorting, only change
+       // it at most once. Depth buffers have an additional stencil SRV.
+       uint32_t is_depth : 1;
+@@ -1049,7 +1054,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+   // Writes contents of host render targets within rectangles from
+   // ResolveInfo::GetCopyEdramTileSpan to edram_buffer_.
+   bool DumpRenderTargets(uint32_t dump_base, uint32_t dump_row_length_used, uint32_t dump_rows,
+-                         uint32_t dump_pitch);
++                         uint32_t dump_pitch, bool resolve_is_depth = false);
+ 
+   bool gamma_render_target_as_unorm16_ = false;
+   // render_target_7e3_as_r11g11b10, if the format is usable.
+diff --git a/src/codegen/function_scanner.cpp b/src/codegen/function_scanner.cpp
+index d1843f5..7d70bc9 100644
+--- a/src/codegen/function_scanner.cpp
++++ b/src/codegen/function_scanner.cpp
+@@ -528,8 +528,9 @@ struct JumpTableMatch {
+   // Pattern matching state
+   bool found_mtctr = false;
+   bool found_add = false;    // For offset-based types
+-  bool found_load = false;   // lwzx/lbzx/lhzx
+-  bool found_shift = false;  // rlwinm for shift
++  bool found_load = false;          // lwzx/lbzx/lhzx
++  bool found_offset_shift = false;  // rlwinm shifting loaded offset (between load and add)
++  bool found_index_shift = false;   // rlwinm scaling switch index (before load)
+   bool found_table_lis = false;
+   bool found_table_addi = false;
+   bool found_base_lis = false;
+@@ -619,12 +620,12 @@ std::vector<guest_addr_t> read_table_entries(const FunctionScanner& scanner,
+       }
+ 
+       case JumpTableType::kShortOffset: {
+-        // Read 16-bit value (big-endian), add to base
++        // Read 16-bit value (big-endian), shift if rlwinm was found, add to base
+         auto entry_ptr = scanner.translate_address<u16>(table_addr + (i * 2));
+         if (!entry_ptr)
+           goto done;
+         u16 offset = load_and_swap<u16>(entry_ptr);
+-        target = match.base_address() + offset;
++        target = match.base_address() + (static_cast<u32>(offset) << match.shift_amount);
+         break;
+       }
+     }
+@@ -808,8 +809,8 @@ std::optional<JumpTable> FunctionScanner::detect_jump_table(guest_addr_t bctr_ad
+         match.table_reg = instr.X.RA;
+         match.index_reg = instr.X.RB;
+         match.found_load = true;
+-        // Only set type if we haven't already found a shift (which means kComputed)
+-        if (!match.found_shift) {
++        // Only set type if we haven't already found an offset shift (which means kComputed)
++        if (!match.found_offset_shift) {
+           match.type = JumpTableType::kByteOffset;  // Default when no shift
+         }
+         REXCODEGEN_TRACE("  [0x{:08X}] Found lbzx r{}, r{}, r{}", addr,
+@@ -831,28 +832,27 @@ std::optional<JumpTable> FunctionScanner::detect_jump_table(guest_addr_t bctr_ad
+       }
+     }
+ 
+-    // Step 3: Find rlwinm for shift (COMPUTED type or index scaling)
+-    if (!match.found_shift && instr.opcode == Opcode::rlwinm) {
++    // Step 3: Find rlwinm for shift (offset shift for byte/short tables, or index scaling)
++    if (instr.opcode == Opcode::rlwinm) {
+       // Check if this is scaling the index (for ABSOLUTE, SHORT, or offset-based types)
+       // Must check BEFORE offset shift to handle SHORTOFFSET with scaled index
+-      if (match.found_load && instr.M.RA == match.index_reg) {
++      if (match.found_load && !match.found_index_shift && instr.M.RA == match.index_reg) {
+         match.index_reg = instr.M.RS;
+-        match.found_shift = true;
++        match.found_index_shift = true;
+         REXCODEGEN_TRACE("  [0x{:08X}] Found rlwinm (index scale) r{}, r{}, {}", addr,
+                          static_cast<u32>(instr.M.RA), static_cast<u32>(instr.M.RS),
+                          static_cast<u32>(instr.M.SH));
+         continue;
+       }
+-      // Check if this is shifting the offset (COMPUTED type)
+-      // Only set COMPUTED type if we haven't already identified as SHORTOFFSET
+-      // (SHORTOFFSET uses rlwinm for index scaling, not offset shifting)
+-      if (match.found_add && instr.M.RA == match.offset_reg &&
+-          match.type != JumpTableType::kShortOffset) {
++      // Check if this is shifting the loaded offset (between load and add).
++      // Works for both lbzx (kComputed) and lhzx (kShortOffset with shift_amount > 0).
++      if (match.found_add && !match.found_load && !match.found_offset_shift &&
++          instr.M.RA == match.offset_reg) {
+         match.shift_amount = instr.M.SH;
+         match.type = JumpTableType::kComputed;
+-        match.found_shift = true;
++        match.found_offset_shift = true;
+         match.offset_reg = instr.M.RS;
+-        REXCODEGEN_TRACE("  [0x{:08X}] Found rlwinm (shift) r{}, r{}, {} -> COMPUTED type", addr,
++        REXCODEGEN_TRACE("  [0x{:08X}] Found rlwinm (shift) r{}, r{}, {} -> shifted offset", addr,
+                          static_cast<u32>(instr.M.RA), static_cast<u32>(instr.M.RS),
+                          static_cast<u32>(instr.M.SH));
+         continue;
+@@ -1618,17 +1618,15 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
+         continue;
+       }
+ 
+-      // lhzx rD, rA, rB - indexed halfword load (SHORTOFFSET table)
++      // lhzx rD, rA, rB - indexed halfword load (SHORTOFFSET table, with or without shiftAmount)
+       if (insn->opcode == Opcode::lhzx && insn->X.RT == ctrSourceReg) {
+-        // Don't overwrite kComputed
+-        if (tableType != JumpTableType::kComputed) {
+-          tableType = JumpTableType::kShortOffset;
+-        }
++        // Always kShortOffset (even if rlwinm shifted the loaded halfword, shiftAmount is preserved)
++        tableType = JumpTableType::kShortOffset;
+         indexReg = insn->X.RB;
+         finalIndexReg = indexReg;
+         foundLoad = true;
+-        REXCODEGEN_TRACE("detectJumpTable: bctr=0x{:08X} found lhzx at 0x{:08X}", bctrAddr,
+-                         scanAddr);
++        REXCODEGEN_TRACE("detectJumpTable: bctr=0x{:08X} found lhzx at 0x{:08X} (shift={})",
++                         bctrAddr, scanAddr, shiftAmount);
+         continue;
+       }
+ 
+@@ -1896,7 +1894,7 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
+         auto val = decoded.read<uint16_t>(tableAddr + i * 2);
+         if (!val)
+           break;
+-        target = baseAddr + *val;
++        target = baseAddr + (static_cast<uint32_t>(*val) << shiftAmount);
+         break;
+       }
+     }
+diff --git a/src/core/cvar.cpp b/src/core/cvar.cpp
+index 2b1ac75..3af12fd 100644
+--- a/src/core/cvar.cpp
++++ b/src/core/cvar.cpp
+@@ -54,8 +54,19 @@ std::vector<FlagEntry>& GetRegistryStorage() {
+   return registry;
+ }
+ 
+-std::unordered_map<std::string, size_t>& GetRegistryIndex() {
+-  static std::unordered_map<std::string, size_t> index;
++struct TransparentStringHash {
++  using is_transparent = void;
++  size_t operator()(std::string_view sv) const noexcept {
++    return std::hash<std::string_view>{}(sv);
++  }
++  size_t operator()(const std::string& s) const noexcept {
++    return std::hash<std::string_view>{}(s);
++  }
++};
++
++std::unordered_map<std::string, size_t, TransparentStringHash, std::equal_to<>>&
++GetRegistryIndex() {
++  static std::unordered_map<std::string, size_t, TransparentStringHash, std::equal_to<>> index;
+   return index;
+ }
+ 
+@@ -301,7 +312,7 @@ namespace {
+ 
+ ApplyResult SetFlagFromSource(std::string_view name, std::string_view value, Source source) {
+   std::lock_guard lock(GetRegistryMutex());
+-  auto it = GetRegistryIndex().find(std::string(name));
++  auto it = GetRegistryIndex().find(name);
+   if (it == GetRegistryIndex().end()) {
+     return ApplyResult::kRejected;
+   }
+@@ -355,7 +366,7 @@ bool InvokeCommand(std::string_view name, std::string_view args) {
+   std::function<void(std::string_view)> cb;
+   {
+     std::lock_guard lock(GetRegistryMutex());
+-    auto it = GetRegistryIndex().find(std::string(name));
++    auto it = GetRegistryIndex().find(name);
+     if (it == GetRegistryIndex().end()) {
+       return false;
+     }
+@@ -376,7 +387,7 @@ bool InvokeCommand(std::string_view name, std::string_view args) {
+ 
+ std::string GetFlagByName(std::string_view name) {
+   std::lock_guard lock(GetRegistryMutex());
+-  auto it = GetRegistryIndex().find(std::string(name));
++  auto it = GetRegistryIndex().find(name);
+   if (it == GetRegistryIndex().end()) {
+     return "";
+   }
+@@ -386,7 +397,7 @@ std::string GetFlagByName(std::string_view name) {
+ 
+ Source GetFlagSource(std::string_view name) {
+   std::lock_guard lock(GetRegistryMutex());
+-  auto it = GetRegistryIndex().find(std::string(name));
++  auto it = GetRegistryIndex().find(name);
+   if (it == GetRegistryIndex().end()) {
+     return Source::kDefault;
+   }
+@@ -431,7 +442,7 @@ std::vector<std::string> ListFlagsByLifecycle(Lifecycle lc) {
+ const FlagEntry* GetFlagInfo(std::string_view name) {
+   // Pointer is invalidated by any subsequent registry call.
+   std::lock_guard lock(GetRegistryMutex());
+-  auto it = GetRegistryIndex().find(std::string(name));
++  auto it = GetRegistryIndex().find(name);
+   if (it == GetRegistryIndex().end()) {
+     return nullptr;
+   }
+@@ -501,7 +512,7 @@ void ClearPendingRestartFlags() {
+ 
+ void ResetToDefault(std::string_view name) {
+   std::lock_guard lock(GetRegistryMutex());
+-  auto it = GetRegistryIndex().find(std::string(name));
++  auto it = GetRegistryIndex().find(name);
+   if (it == GetRegistryIndex().end()) {
+     return;
+   }
+@@ -520,7 +531,7 @@ void ResetAllToDefaults() {
+ 
+ bool HasNonDefaultValue(std::string_view name) {
+   std::lock_guard lock(GetRegistryMutex());
+-  auto it = GetRegistryIndex().find(std::string(name));
++  auto it = GetRegistryIndex().find(name);
+   if (it == GetRegistryIndex().end()) {
+     return false;
+   }
+diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
+index f14bf8a..6f3077f 100644
+--- a/src/graphics/pipeline/render_target/cache.cpp
++++ b/src/graphics/pipeline/render_target/cache.cpp
+@@ -558,6 +558,17 @@ void RenderTargetCache::SkipTransfersOverwrittenByDraw(
+     top *= 2.0f;
+     bottom *= 2.0f;
+   }
++  if (IsDrawResolutionDownscaled()) {
++    // Below 1x (draw_resolution_percent < 100), the draw only rasterizes into the downscaled
++    // top-left region of 1x host render targets, while transfer rectangles are in unscaled
++    // EDRAM tile pixels. Scale the draw bounds to host pixels so transfers outside the
++    // downscaled draw (e.g. D3D9 2-part Clear right/bottom edge strips) are preserved.
++    const float frac = float(draw_resolution_percent_) * 0.01f;
++    left *= frac;
++    right *= frac;
++    top *= frac;
++    bottom *= frac;
++  }
+   // The whole pixels of the destination inside the rectangle - the part of a transfer only partly
+   // covered by the draw not to transfer (skip_overwritten_transfers_cutout).
+   Transfer::Rectangle cutout = {};
+@@ -1642,7 +1653,8 @@ bool RenderTargetCache::WouldOwnershipChangeRequireTransfers(RenderTargetKey des
+ // 640, que cobrem exatamente o EDRAM do passe 1x a 1280). As outras (passe de 512x512,
+ // brilho, e sobretudo as restauracoes profundidade <-> cor de ecra inteiro, duas por
+ // lutador) nao fazem falta: o jogo restaura cor e profundidade ele proprio.
+-bool RenderTargetCache::Dbz3DirectAllowsTransfer(RenderTargetKey source, RenderTargetKey dest) {
++bool RenderTargetCache::Dbz3DirectAllowsTransfer(RenderTargetKey source, RenderTargetKey dest,
++                                                 bool downscaled) {
+   if (!REXCVAR_GET(dbz3_rt_direct)) {
+     return true;
+   }
+@@ -1665,9 +1677,22 @@ bool RenderTargetCache::Dbz3DirectAllowsTransfer(RenderTargetKey source, RenderT
+                 source.pitch_tiles_at_32bpp == dest.pitch_tiles_at_32bpp;
+     }
+   }
++  bool keep_cd = REXCVAR_GET(dbz3_rt_keep_cd);
++  if (!keep_cd && downscaled && !source.is_depth && dest.is_depth &&
++      REXCVAR_GET(dbz3_rt_keep_dc) && REXCVAR_GET(dbz3_rt_dc_other) &&
++      source.base_tiles != 0 &&
++      source.base_tiles == dest.base_tiles &&
++      source.pitch_tiles_at_32bpp == dest.pitch_tiles_at_32bpp) {
++    // Below 1x (draw_resolution_percent < 100), D3D9 2-part Clear() writes right/bottom edge
++    // strips to the color RT at downscaled host pixels that fall inside the guest interior tiles
++    // owned by the subsequent kDepthOnly pass (e.g. 480..512 -> 360..384 inside tile 4 at 75%).
++    // Keep matching non-zero C->D transfers when downscaled so those edge strips survive into
++    // the depth RT and subsequent D->C / resolve.
++    keep_cd = true;
++  }
+   const bool keep_kind = source.is_depth
+                              ? (dest.is_depth ? REXCVAR_GET(dbz3_rt_keep_dd) : keep_dc)
+-                             : (dest.is_depth ? REXCVAR_GET(dbz3_rt_keep_cd) : REXCVAR_GET(dbz3_rt_keep_cc));
++                             : (dest.is_depth ? keep_cd : REXCVAR_GET(dbz3_rt_keep_cc));
+   const bool allowed = kept || keep_kind || !REXCVAR_GET(dbz3_rt_direct_drop_transfers);
+   // Diagnostico: cada par origem -> destino diferente uma vez (antes eram as 120 primeiras,
+   // todas do mesmo par), para ver que passes dependem de conteudo herdado.
+@@ -1743,7 +1768,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, uint32_t start_til
+         // just the latest host depth owner - the transfer source is expected to
+         // be different than the destination.
+         if (!transfer_source.IsEmpty() && transfer_source != dest &&
+-            Dbz3DirectAllowsTransfer(transfer_source, dest)) {
++            Dbz3DirectAllowsTransfer(transfer_source, dest, IsDrawResolutionDownscaled())) {
+           uint32_t transfer_end_tiles = std::min(it->second.end_tiles, extent_end);
+           if (!resolve_clear_cutout ||
+               Transfer::GetRangeRectangles(it->first, transfer_end_tiles, dest.base_tiles,
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index ede31ea..86596e5 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -7104,8 +7104,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+     shared_memory_->RangeWrittenByGpu(0, SharedMemory::kBufferSize);
+   }
+ 
+-  if (IsReadbackMemexportEnabled(REXCVAR_GET(vulkan_readback_memexport)) &&
+-      !memexport_ranges_.empty()) {
++  if (!memexport_ranges_.empty() &&
++      IsReadbackMemexportEnabled(REXCVAR_GET(vulkan_readback_memexport))) {
+     uint32_t memexport_total_size = 0;
+     for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
+       memexport_total_size += memexport_range.size_bytes;
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index cac7a5e..63b20c9 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -1588,7 +1588,8 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
+           uint32_t dump_rows;
+           uint32_t dump_pitch;
+           resolve_info.GetCopyEdramTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
+-          if (!DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
++          if (!DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch,
++                                 resolve_info.IsCopyingDepth())) {
+             REXGPU_ERROR("VulkanRenderTargetCache: Failed to dump host render targets for resolve");
+             return false;
+           }
+@@ -3523,9 +3524,14 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+   uint32_t source_pixel_width_dwords_log2 =
+       uint32_t(key.source_msaa_samples >= xenos::MsaaSamples::k4X) + uint32_t(source_is_64bpp);
+ 
+-  if (source_is_color != dest_is_color) {
++  if (source_is_color != dest_is_color && !IsDrawResolutionDownscaled()) {
+     // Copying between color and depth / stencil - swap 40-32bpp-sample columns
+     // in the pixel index within the source 32bpp tile.
++    // Below 1x (draw_resolution_percent < 100), host pixel coordinates are downscaled inside
++    // the top-left of 1x EDRAM render targets, so guest tile-aligned regions (e.g. D3D9's
++    // 2-part color+depth Clear() at 75%: 480 * 0.75 = 360 = 4*80 + 40) terminate mid-tile;
++    // swapping 40-sample halves shifts uncleared right-half pixels into the cleared left half
++    // and produces a vertical black stripe. Keep 1:1 coordinates when downscaled.
+     uint32_t source_32bpp_tile_half_pixels =
+         tile_width_samples >> (1 + source_pixel_width_dwords_log2);
+     source_tile_pixel_x = builder.createUnaryOp(
+@@ -6245,7 +6251,7 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+           spv::OpIAdd, type_uint,
+           builder.createBinOp(spv::OpIMul, type_uint, const_tile_width, tile_sample_y),
+           tile_sample_x));
+-  if (key.is_depth) {
++  if (key.is_depth && !key.no_depth_half_swap) {
+     // Swap 40-sample columns in the depth buffer in the destination address to
+     // get the final address of the sample in the EDRAM.
+     uint32_t tile_width_half = tile_width >> 1;
+@@ -6665,6 +6671,11 @@ bool VulkanRenderTargetCache::TryResolveCopyDirectly(const draw_util::ResolveInf
+     dump_pipeline_key.msaa_samples = render_target->key().msaa_samples;
+     dump_pipeline_key.resource_format = render_target->key().resource_format;
+     dump_pipeline_key.is_depth = render_target->key().is_depth;
++    dump_pipeline_key.no_depth_half_swap =
++        (render_target->key().is_depth && !resolve_info.IsCopyingDepth() &&
++         IsDrawResolutionDownscaled())
++            ? 1
++            : 0;
+     if (GetDumpPipeline(dump_pipeline_key) == VK_NULL_HANDLE) {
+       return false;
+     }
+@@ -6679,11 +6690,13 @@ bool VulkanRenderTargetCache::TryResolveCopyDirectly(const draw_util::ResolveInf
+ 
+   // Dedicated direct resolve dispatches are staged behind the same preflight;
+   // keep using the existing dump path until source-image direct shaders land.
+-  return DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch);
++  return DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch,
++                           resolve_info.IsCopyingDepth());
+ }
+ 
+ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dump_row_length_used,
+-                                                uint32_t dump_rows, uint32_t dump_pitch) {
++                                                uint32_t dump_rows, uint32_t dump_pitch,
++                                                bool resolve_is_depth) {
+   assert_true(GetPath() == Path::kHostRenderTargets);
+ 
+   GetResolveCopyRectanglesToDump(dump_base, dump_row_length_used, dump_rows, dump_pitch,
+@@ -6725,6 +6738,8 @@ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dum
+     pipeline_key.msaa_samples = rt_key.msaa_samples;
+     pipeline_key.resource_format = rt_key.resource_format;
+     pipeline_key.is_depth = rt_key.is_depth;
++    pipeline_key.no_depth_half_swap =
++        (rt_key.is_depth && !resolve_is_depth && IsDrawResolutionDownscaled()) ? 1 : 0;
+     dump_invocations_.emplace_back(rectangle, pipeline_key);
+   }
+ 
+@@ -7279,7 +7294,10 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+   const uint32_t guest_height = resolve_info.dbz3_guest_height;
+   // Dark Souls 1 double-buffers the 1280x720 frontbuffer A <-> B via shared_memory_;
+   // never skip the memory resolve on 1280x720 frontbuffers or Frontbuffer B flashes black.
+-  if (guest_width == 1280 && guest_height == 720) {
++  // Only the memory-skipping path is unsafe there: with skip_memory = false the guest memory is
++  // resolved normally first, so filling the existing texture directly (no re-upload/untile of the
++  // 1280x720 buffers - 4 per frame in Dark Souls II) is safe for both games.
++  if (skip_memory && guest_width == 1280 && guest_height == 720) {
+     return false;
+   }
+   const uint32_t dest_pitch = uint32_t(resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32) * 32;
+@@ -8006,7 +8024,10 @@ bool VulkanRenderTargetCache::SwordManTryResolveF32ToTexture(
+   const uint32_t guest_height = resolve_info.dbz3_guest_height;
+   // Dark Souls 1 copies the 1280x720 frontbuffer A <-> B via shared_memory_ (memexport);
+   // never skip the memory resolve on 1280x720 frontbuffers.
+-  if (guest_width == 1280 && guest_height == 720) {
++  // Only the memory-skipping path is unsafe there: with skip_memory = false the guest memory is
++  // resolved normally first, so filling the existing texture directly (no re-upload/untile of the
++  // 1280x720 buffers - 4 per frame in Dark Souls II) is safe for both games.
++  if (skip_memory && guest_width == 1280 && guest_height == 720) {
+     return false;
+   }
+   if (width < 8 || height < 8 || guest_width < 8 || guest_height < 8 ||
+@@ -8123,7 +8144,10 @@ bool VulkanRenderTargetCache::Dbz3TryResolveDepthToTexture(
+   const uint32_t guest_height = resolve_info.dbz3_guest_height;
+   // Dark Souls 1 copies the 1280x720 frontbuffer A <-> B via shared_memory_ (memexport);
+   // never skip the memory resolve on 1280x720 frontbuffers.
+-  if (guest_width == 1280 && guest_height == 720) {
++  // Only the memory-skipping path is unsafe there: with skip_memory = false the guest memory is
++  // resolved normally first, so filling the existing texture directly (no re-upload/untile of the
++  // 1280x720 buffers - 4 per frame in Dark Souls II) is safe for both games.
++  if (skip_memory && guest_width == 1280 && guest_height == 720) {
+     return false;
+   }
+   const uint32_t dest_pitch =

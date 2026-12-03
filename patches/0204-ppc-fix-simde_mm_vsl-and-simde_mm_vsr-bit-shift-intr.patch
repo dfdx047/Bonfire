@@ -1,0 +1,47 @@
+From bbb8e540181f88f639c6457e4601aa50b0957f68 Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 23:41:56 +0000
+Subject: [PATCH 204/207] ppc: fix simde_mm_vsl and simde_mm_vsr bit-shift
+ intrinsics
+
+---
+ include/rex/ppc/intrinsics.h | 19 ++++++++++++-------
+ 1 file changed, 12 insertions(+), 7 deletions(-)
+
+diff --git a/include/rex/ppc/intrinsics.h b/include/rex/ppc/intrinsics.h
+index 265f599..9eb7d9f 100644
+--- a/include/rex/ppc/intrinsics.h
++++ b/include/rex/ppc/intrinsics.h
+@@ -283,17 +283,22 @@ inline simde__m128i simde_mm_vctuxs(simde__m128 src1) {
+ #endif
+ }
+ 
+-// Vector Shift Right
++// Vector Shift Right - shift entire 128-bit vector right by bits in low 3 bits of byte 0 (PPC byte 15)
+ inline simde__m128i simde_mm_vsr(simde__m128i a, simde__m128i b) {
+-  b = simde_mm_srli_epi64(simde_mm_slli_epi64(b, 61), 61);
+-  return simde_mm_castps_si128(simde_mm_insert_ps(
+-      simde_mm_castsi128_ps(simde_mm_srl_epi64(a, b)),
+-      simde_mm_castsi128_ps(simde_mm_srl_epi64(simde_mm_srli_si128(a, 4), b)), 0x10));
++  int shift = simde_mm_extract_epi8(b, 0) & 0x7;
++  if (shift == 0)
++    return a;
++  // Variable counts go through the vector-count forms: the immediate forms need a constant on NEON.
++  simde__m128i shifted = simde_mm_srl_epi64(a, simde_mm_cvtsi32_si128(shift));
++  // The high half's low bits move into the low half's high bits.
++  simde__m128i carry =
++      simde_mm_srli_si128(simde_mm_sll_epi64(a, simde_mm_cvtsi32_si128(64 - shift)), 8);
++  return simde_mm_or_si128(shifted, carry);
+ }
+ 
+-// Vector Shift Left - shift entire 128-bit vector left by bits in low 3 bits of b
++// Vector Shift Left - shift entire 128-bit vector left by bits in low 3 bits of byte 0 (PPC byte 15)
+ inline simde__m128i simde_mm_vsl(simde__m128i a, simde__m128i b) {
+-  int shift = simde_mm_extract_epi8(b, 15) & 0x7;  // Get low 3 bits from byte 15 (BE: byte 0)
++  int shift = simde_mm_extract_epi8(b, 0) & 0x7;  // Low 3 bits of PPC byte 15 (host byte 0)
+   if (shift == 0)
+     return a;
+ 
+-- 
+2.56.1
+

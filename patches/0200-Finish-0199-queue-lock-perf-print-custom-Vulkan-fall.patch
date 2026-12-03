@@ -1,0 +1,395 @@
+From 091f082074d0d5fc71b324b105f385e1dc51cf2d Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 14:20:26 +0000
+Subject: [PATCH 200/207] Finish 0199 queue lock perf print, custom Vulkan
+ fallback, and UUID pipeline cache key
+
+---
+ src/graphics/vulkan/command_processor.cpp |  33 +++-
+ src/graphics/vulkan/pipeline_cache.cpp    |  22 ++-
+ src/ui/vulkan/vulkan_instance.cpp         |   8 +
+ src/ui/vulkan/vulkan_provider.cpp         | 229 +++++++++++++---------
+ 4 files changed, 197 insertions(+), 95 deletions(-)
+
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index d342877..d87e24b 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -3647,6 +3647,24 @@ static void Dbz3LogGuestPerformanceVulkan() {
+     ps_d[i] = ps_now[i] - ps_last[i];
+     ps_last[i] = ps_now[i];
+   }
++  // 0199: deltas of Vulkan queue lock wait/hold per operation kind over the 5 s window.
++  static uint64_t qo_last[size_t(rex::perf::QueueOp::kCount)][3] = {};
++  uint64_t qo_d[size_t(rex::perf::QueueOp::kCount)][3] = {};
++  uint64_t qo_max[size_t(rex::perf::QueueOp::kCount)][2] = {};
++  for (size_t i = 0; i < size_t(rex::perf::QueueOp::kCount); ++i) {
++    auto& s = rex::perf::GetQueueOpStats(rex::perf::QueueOp(i));
++    const uint64_t c = s.calls.load(std::memory_order_relaxed);
++    const uint64_t w = s.wait_us.load(std::memory_order_relaxed);
++    const uint64_t h = s.hold_us.load(std::memory_order_relaxed);
++    qo_d[i][0] = c - qo_last[i][0];
++    qo_d[i][1] = w - qo_last[i][1];
++    qo_d[i][2] = h - qo_last[i][2];
++    qo_last[i][0] = c;
++    qo_last[i][1] = w;
++    qo_last[i][2] = h;
++    qo_max[i][0] = s.max_wait_us.exchange(0, std::memory_order_relaxed);
++    qo_max[i][1] = s.max_hold_us.exchange(0, std::memory_order_relaxed);
++  }
+   if (perf_logging) {
+     std::string interp;
+     if (ps_d[1] || ps_d[2]) {
+@@ -3655,15 +3673,26 @@ static void Dbz3LogGuestPerformanceVulkan() {
+           ps_d[2], ps_d[7] ? double(ps_d[6]) * 1.0e-6 / double(ps_d[7]) : 0.0,
+           ps_d[5] ? 100.0 * double(ps_d[4]) / double(ps_d[5]) : 0.0, ps_d[3]);
+     }
++    const double inv_f = 1.0 / (1000.0 * double(frames_in_window ? frames_in_window : 1));
++    std::string qop = fmt::format(
++        " qop=[cp:{} w={:.1f}/h={:.1f}(mw={:.1f}) go:{} w={:.1f}/h={:.1f} "
++        "paint:{} w={:.1f}/h={:.1f}(mh={:.1f}) pres:{} w={:.1f}/h={:.1f}(mh={:.1f})]",
++        qo_d[0][0], double(qo_d[0][1]) * inv_f, double(qo_d[0][2]) * inv_f,
++        double(qo_max[0][0]) / 1000.0,
++        qo_d[1][0], double(qo_d[1][1]) * inv_f, double(qo_d[1][2]) * inv_f,
++        qo_d[2][0], double(qo_d[2][1]) * inv_f, double(qo_d[2][2]) * inv_f,
++        double(qo_max[2][1]) / 1000.0,
++        qo_d[3][0], double(qo_d[3][1]) * inv_f, double(qo_d[3][2]) * inv_f,
++        double(qo_max[3][1]) / 1000.0);
+     REXGPU_INFO(
+         "dbz3: perf fps={:.1f} frames={} window={:.2f}s max_frame_ms={:.1f} backend=vulkan "
+-        "cfg=scale:{}x{} msaa:{} cp_wait={:.1f}ms/f game_fps={:.1f} presented_fps={:.1f}{} {}",
++        "cfg=scale:{}x{} msaa:{} cp_wait={:.1f}ms/f game_fps={:.1f} presented_fps={:.1f}{}{} {}",
+         double(frames_in_window) / elapsed_s, frames_in_window, elapsed_s, max_frame_ms,
+         rex::cvar::GetFlagByName("draw_resolution_scale_x"),
+         rex::cvar::GetFlagByName("draw_resolution_scale_y"),
+         rex::cvar::GetFlagByName("native_2x_msaa"),
+         double(cp_now - cp_last_window) / 1000.0 / double(frames_in_window ? frames_in_window : 1),
+-        double(frames_in_window) / elapsed_s, double(ps_d[0]) / elapsed_s, interp,
++        double(frames_in_window) / elapsed_s, double(ps_d[0]) / elapsed_s, interp, qop,
+         dbz3_gputime::TakeWindowSummary());
+   }
+   cp_last_window = cp_now;
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 1ddc61a..6f8af48 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -682,14 +682,28 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   // pipelines guardados, que vem a seguir.
+   {
+     const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+-    // Dragon Burst (0076): um ficheiro por driver (sistema da Qualcomm, Turnip, ...): a cache de
+-    // um driver nao serve ao outro e o da Qualcomm nao e de confiar com dados alheios.
++    // Dragon Burst (0076) + DarkSoulsAndroid: chaveia a cache de pipelines por driverID,
++    // driverVersion, pipelineCacheUUID e nome do driver customizado, impedindo colisao entre
++    // builds diferentes do mesmo driver (ex. Turnip devel).
++    VkPhysicalDeviceProperties phys_props = {};
++    vulkan_device->vulkan_instance()->functions().vkGetPhysicalDeviceProperties(
++        vulkan_device->physical_device(), &phys_props);
++    uint32_t uuid_hash = 2166136261u;
++    for (uint8_t b : phys_props.pipelineCacheUUID) {
++      uuid_hash = (uuid_hash ^ b) * 16777619u;
++    }
++    if (const char* drv_name = std::getenv("REX_VULKAN_DRIVER_NAME"); drv_name && *drv_name) {
++      for (const char* p = drv_name; *p; ++p) {
++        uuid_hash = (uuid_hash ^ uint8_t(*p)) * 16777619u;
++      }
++    }
+     Dbz3InitDriverPipelineCache(
+         vulkan_device->functions(), vulkan_device->device(),
+         shader_storage_root /
+-            fmt::format("vulkan_driver_pipelines_{}_{:08X}{}.bin",
++            fmt::format("vulkan_driver_pipelines_{}_{:08X}_{:08X}{}.bin",
+                         uint32_t(vulkan_device->properties().driverID),
+-                        vulkan_device->properties().driverVersion, SwordManDriverEnvSuffix()));
++                        vulkan_device->properties().driverVersion, uuid_hash,
++                        SwordManDriverEnvSuffix()));
+   }
+ 
+   // Initialize the pipeline storage stream - read pipeline descriptions and
+diff --git a/src/ui/vulkan/vulkan_instance.cpp b/src/ui/vulkan/vulkan_instance.cpp
+index 07f7b1b..590f010 100644
+--- a/src/ui/vulkan/vulkan_instance.cpp
++++ b/src/ui/vulkan/vulkan_instance.cpp
+@@ -88,6 +88,14 @@ static void* Dbz3OpenCustomVulkanDriver() {
+   } else {
+     REXLOG_ERROR("Vulkan: o driver alternativo {}{} falhou a carregar ({}); a usar o do sistema",
+                  driver_dir_slash, driver_name, error ? error : "sem detalhe");
++    if (const char* app_dir = std::getenv("REX_APP_DIR"); app_dir && *app_dir) {
++      std::string fail_path = std::string(app_dir) + "/driver/.failed";
++      if (FILE* f = std::fopen(fail_path.c_str(), "w")) {
++        std::fprintf(f, "Falha ao carregar %s (%s)", driver_name,
++                     error ? error : "erro no loader");
++        std::fclose(f);
++      }
++    }
+   }
+   return handle;
+ }
+diff --git a/src/ui/vulkan/vulkan_provider.cpp b/src/ui/vulkan/vulkan_provider.cpp
+index 9eeb902..40b0bf2 100644
+--- a/src/ui/vulkan/vulkan_provider.cpp
++++ b/src/ui/vulkan/vulkan_provider.cpp
+@@ -10,6 +10,9 @@
+  */
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
+ #include <vector>
+ 
+ #include <rex/cvar.h>
+@@ -46,113 +49,161 @@ namespace vulkan {
+ 
+ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emulation,
+                                                        const bool with_presentation) {
+-  std::unique_ptr<VulkanProvider> provider(new VulkanProvider());
+-
+-  provider->vulkan_instance_ =
+-      VulkanInstance::Create(with_presentation, REXCVAR_GET(vulkan_validation_enabled));
+-  if (!provider->vulkan_instance_) {
+-    return nullptr;
+-  }
++#if REX_PLATFORM_ANDROID
++  const char* custom_dir = std::getenv("REX_VULKAN_DRIVER_DIR");
++  const char* custom_name = std::getenv("REX_VULKAN_DRIVER_NAME");
++  const bool trying_custom = custom_dir && *custom_dir && custom_name && *custom_name;
++  std::string custom_name_copy = trying_custom ? std::string(custom_name) : std::string();
++#endif
++
++  auto record_custom_failure = [&](const char* reason) {
++#if REX_PLATFORM_ANDROID
++    if (!trying_custom) {
++      return;
++    }
++    REXLOG_ERROR("Vulkan: driver alternativo '{}' falhou ({}); voltando ao driver do sistema",
++                 custom_name_copy, reason);
++    if (const char* app_dir = std::getenv("REX_APP_DIR"); app_dir && *app_dir) {
++      std::string fail_path = std::string(app_dir) + "/driver/.failed";
++      if (FILE* f = std::fopen(fail_path.c_str(), "w")) {
++        std::fprintf(f, "%s (%s)", custom_name_copy.c_str(), reason);
++        std::fclose(f);
++      }
++    }
++    unsetenv("REX_VULKAN_DRIVER_DIR");
++    unsetenv("REX_VULKAN_DRIVER_NAME");
++    unsetenv("TU_DEBUG");
++    unsetenv("FD_DEV_FEATURES");
++#else
++    (void)reason;
++#endif
++  };
++
++  auto try_create = [&](const char** out_fail_reason) -> std::unique_ptr<VulkanProvider> {
++    std::unique_ptr<VulkanProvider> provider(new VulkanProvider());
++
++    provider->vulkan_instance_ =
++        VulkanInstance::Create(with_presentation, REXCVAR_GET(vulkan_validation_enabled));
++    if (!provider->vulkan_instance_) {
++      *out_fail_reason = "falha ao criar instancia Vulkan";
++      return nullptr;
++    }
+ 
+-  std::vector<VkPhysicalDevice> physical_devices;
+-  provider->vulkan_instance_->EnumeratePhysicalDevices(physical_devices);
++    std::vector<VkPhysicalDevice> physical_devices;
++    provider->vulkan_instance_->EnumeratePhysicalDevices(physical_devices);
+ 
+-  if (physical_devices.empty()) {
+-    REXLOG_WARN("No Vulkan physical devices available");
+-    return nullptr;
+-  }
++    if (physical_devices.empty()) {
++      REXLOG_WARN("No Vulkan physical devices available");
++      *out_fail_reason = "nenhuma GPU compativel detectada pelo driver";
++      return nullptr;
++    }
+ 
+-  const VulkanInstance::Functions& ifn = provider->vulkan_instance_->functions();
+-
+-  REXLOG_WARN(
+-      "Available Vulkan physical devices (use the 'vulkan_device' "
+-      "configuration variable to force a specific device):");
+-  for (size_t physical_device_index = 0; physical_device_index < physical_devices.size();
+-       ++physical_device_index) {
+-    VkPhysicalDeviceProperties physical_device_properties;
+-    ifn.vkGetPhysicalDeviceProperties(physical_devices[physical_device_index],
+-                                      &physical_device_properties);
+-    REXLOG_WARN("* {}: {}", physical_device_index, physical_device_properties.deviceName);
+-  }
++    const VulkanInstance::Functions& ifn = provider->vulkan_instance_->functions();
++
++    REXLOG_WARN(
++        "Available Vulkan physical devices (use the 'vulkan_device' "
++        "configuration variable to force a specific device):");
++    for (size_t physical_device_index = 0; physical_device_index < physical_devices.size();
++         ++physical_device_index) {
++      VkPhysicalDeviceProperties physical_device_properties;
++      ifn.vkGetPhysicalDeviceProperties(physical_devices[physical_device_index],
++                                        &physical_device_properties);
++      REXLOG_WARN("* {}: {}", physical_device_index, physical_device_properties.deviceName);
++    }
+ 
+-  if (REXCVAR_GET(vulkan_device) >= 0 &&
+-      uint32_t(REXCVAR_GET(vulkan_device)) < physical_devices.size()) {
+-    provider->vulkan_device_ = VulkanDevice::CreateIfSupported(
+-        provider->vulkan_instance_.get(), physical_devices[REXCVAR_GET(vulkan_device)],
+-        with_gpu_emulation, with_presentation);
+-  }
++    if (REXCVAR_GET(vulkan_device) >= 0 &&
++        uint32_t(REXCVAR_GET(vulkan_device)) < physical_devices.size()) {
++      provider->vulkan_device_ = VulkanDevice::CreateIfSupported(
++          provider->vulkan_instance_.get(), physical_devices[REXCVAR_GET(vulkan_device)],
++          with_gpu_emulation, with_presentation);
++    }
+ 
+-  if (!provider->vulkan_device_) {
+-    std::vector<VkPhysicalDevice> physical_devices_ordered = physical_devices;
+-    bool prefer_geometry_shader = REXCVAR_GET(vulkan_prefer_geometry_shader);
+-    bool prefer_fragment_stores = REXCVAR_GET(vulkan_prefer_fragment_stores_and_atomics);
+-    bool prefer_vertex_stores = REXCVAR_GET(vulkan_prefer_vertex_pipeline_stores_and_atomics);
+-    bool prefer_fill_mode_non_solid = REXCVAR_GET(vulkan_prefer_fill_mode_non_solid);
+-    if (with_gpu_emulation && physical_devices.size() > 1 &&
+-        (prefer_geometry_shader || prefer_fragment_stores || prefer_vertex_stores ||
+-         prefer_fill_mode_non_solid)) {
+-      struct PhysicalDeviceScore {
+-        VkPhysicalDevice physical_device;
+-        uint32_t score;
+-      };
+-      std::vector<PhysicalDeviceScore> scored_devices;
+-      scored_devices.reserve(physical_devices.size());
+-      for (const VkPhysicalDevice physical_device : physical_devices) {
+-        VkPhysicalDeviceFeatures supported_features = {};
+-        ifn.vkGetPhysicalDeviceFeatures(physical_device, &supported_features);
+-        uint32_t score = 0;
+-        if (prefer_geometry_shader && supported_features.geometryShader) {
+-          ++score;
+-        }
+-        if (prefer_fragment_stores && supported_features.fragmentStoresAndAtomics) {
+-          ++score;
+-        }
+-        if (prefer_vertex_stores && supported_features.vertexPipelineStoresAndAtomics) {
+-          ++score;
++    if (!provider->vulkan_device_) {
++      std::vector<VkPhysicalDevice> physical_devices_ordered = physical_devices;
++      bool prefer_geometry_shader = REXCVAR_GET(vulkan_prefer_geometry_shader);
++      bool prefer_fragment_stores = REXCVAR_GET(vulkan_prefer_fragment_stores_and_atomics);
++      bool prefer_vertex_stores = REXCVAR_GET(vulkan_prefer_vertex_pipeline_stores_and_atomics);
++      bool prefer_fill_mode_non_solid = REXCVAR_GET(vulkan_prefer_fill_mode_non_solid);
++      if (with_gpu_emulation && physical_devices.size() > 1 &&
++          (prefer_geometry_shader || prefer_fragment_stores || prefer_vertex_stores ||
++           prefer_fill_mode_non_solid)) {
++        struct PhysicalDeviceScore {
++          VkPhysicalDevice physical_device;
++          uint32_t score;
++        };
++        std::vector<PhysicalDeviceScore> scored_devices;
++        scored_devices.reserve(physical_devices.size());
++        for (const VkPhysicalDevice physical_device : physical_devices) {
++          VkPhysicalDeviceFeatures supported_features = {};
++          ifn.vkGetPhysicalDeviceFeatures(physical_device, &supported_features);
++          uint32_t score = 0;
++          if (prefer_geometry_shader && supported_features.geometryShader) {
++            ++score;
++          }
++          if (prefer_fragment_stores && supported_features.fragmentStoresAndAtomics) {
++            ++score;
++          }
++          if (prefer_vertex_stores && supported_features.vertexPipelineStoresAndAtomics) {
++            ++score;
++          }
++          if (prefer_fill_mode_non_solid && supported_features.fillModeNonSolid) {
++            ++score;
++          }
++          scored_devices.push_back({physical_device, score});
+         }
+-        if (prefer_fill_mode_non_solid && supported_features.fillModeNonSolid) {
+-          ++score;
++
++        std::stable_sort(scored_devices.begin(), scored_devices.end(),
++                         [](const PhysicalDeviceScore& a, const PhysicalDeviceScore& b) {
++                           return a.score > b.score;
++                         });
++
++        if (!scored_devices.empty() &&
++            scored_devices.front().score != scored_devices.back().score) {
++          physical_devices_ordered.clear();
++          physical_devices_ordered.reserve(scored_devices.size());
++          for (const PhysicalDeviceScore& scored_device : scored_devices) {
++            physical_devices_ordered.push_back(scored_device.physical_device);
++          }
+         }
+-        scored_devices.push_back({physical_device, score});
+       }
+ 
+-      std::stable_sort(scored_devices.begin(), scored_devices.end(),
+-                       [](const PhysicalDeviceScore& a, const PhysicalDeviceScore& b) {
+-                         return a.score > b.score;
+-                       });
+-
+-      if (!scored_devices.empty() && scored_devices.front().score != scored_devices.back().score) {
+-        physical_devices_ordered.clear();
+-        physical_devices_ordered.reserve(scored_devices.size());
+-        for (const PhysicalDeviceScore& scored_device : scored_devices) {
+-          physical_devices_ordered.push_back(scored_device.physical_device);
++      for (const VkPhysicalDevice physical_device : physical_devices_ordered) {
++        provider->vulkan_device_ = VulkanDevice::CreateIfSupported(
++            provider->vulkan_instance_.get(), physical_device, with_gpu_emulation,
++            with_presentation);
++        if (provider->vulkan_device_) {
++          break;
+         }
+       }
+-    }
+ 
+-    for (const VkPhysicalDevice physical_device : physical_devices_ordered) {
+-      provider->vulkan_device_ = VulkanDevice::CreateIfSupported(
+-          provider->vulkan_instance_.get(), physical_device, with_gpu_emulation, with_presentation);
+-      if (provider->vulkan_device_) {
+-        break;
++      if (!provider->vulkan_device_) {
++        REXLOG_WARN(
++            "Couldn't choose a compatible Vulkan physical device or initialize a "
++            "Vulkan logical device");
++        *out_fail_reason = "dispositivo Vulkan incompativel";
++        return nullptr;
+       }
+     }
+ 
+-    if (!provider->vulkan_device_) {
+-      REXLOG_WARN(
+-          "Couldn't choose a compatible Vulkan physical device or initialize a "
+-          "Vulkan logical device");
+-      return nullptr;
++    if (with_presentation) {
++      provider->ui_samplers_ = UISamplers::Create(provider->vulkan_device_.get());
++      if (!provider->ui_samplers_) {
++        *out_fail_reason = "falha ao criar samplers de UI";
++        return nullptr;
++      }
+     }
+-  }
+ 
+-  if (with_presentation) {
+-    provider->ui_samplers_ = UISamplers::Create(provider->vulkan_device_.get());
+-    if (!provider->ui_samplers_) {
+-      return nullptr;
+-    }
+-  }
++    return provider;
++  };
+ 
++  const char* fail_reason = "erro desconhecido";
++  auto provider = try_create(&fail_reason);
++#if REX_PLATFORM_ANDROID
++  if (!provider && trying_custom) {
++    record_custom_failure(fail_reason);
++    provider = try_create(&fail_reason);
++  }
++#endif
+   return provider;
+ }
+ 
+-- 
+2.56.1
+

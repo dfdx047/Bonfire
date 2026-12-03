@@ -38,16 +38,16 @@ val buildDs2 = !uiOnly && (project.findProperty("ds.buildDs2") as String?) == "t
 val march = (project.findProperty("ds.march") as String?) ?: "armv8-a"
 
 android {
-    namespace = "com.dfdx047.darksouls"
+    namespace = "com.dfdx047.bonfire"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.dfdx047.darksouls"
+        applicationId = "com.dfdx047.bonfire"
         minSdk = 30
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.2-test-ds1-ds2"
+        versionCode = 10
+        versionName = "0.4.3"
 
         buildConfigField("boolean", "NATIVE_READY", (!uiOnly).toString())
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())
@@ -73,7 +73,7 @@ android {
                     cFlags += "-fno-omit-frame-pointer"
                     cppFlags += "-fno-omit-frame-pointer"
                     val t = mutableListOf(
-                        "rexruntime", "rexgpu-xenos", "SDL3-shared",
+                        "rexruntime", "rexgpu-xenos", "SDL3-shared", "souls_meta",
                         "main_hook", "file_redirect_hook", "gsl_alloc_hook", "hook_impl",
                     )
                     if (buildDs1) t += "game_ds1"

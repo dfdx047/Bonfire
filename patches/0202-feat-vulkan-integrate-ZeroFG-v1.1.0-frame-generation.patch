@@ -1,0 +1,906 @@
+From bca3a0cdbeea14a7a6a8bb19c84311853fd02799 Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 16:45:03 +0000
+Subject: [PATCH 202/207] feat(vulkan): integrate ZeroFG v1.1.0 frame
+ generation and present tuning
+
+---
+ src/ui/vulkan/vulkan_device.cpp    |  30 +-
+ src/ui/vulkan/vulkan_presenter.cpp | 670 ++++++++++++++++++++++++++++-
+ 2 files changed, 678 insertions(+), 22 deletions(-)
+
+diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
+index 99ea44e..e51ade9 100644
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -487,6 +487,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+        ++queue_family_index) {
+     QueueFamily& queue_family = device->queue_families_[queue_family_index];
+     const VkQueueFamilyProperties& queue_family_properties = queue_families[queue_family_index];
++    REXLOG_INFO("Vulkan queue family {}: count={}, flags=0x{:X}", queue_family_index,
++                queue_family_properties.queueCount, queue_family_properties.queueFlags);
+ 
+     const VkQueueFlags queue_unsupported_flags = ~queue_family_properties.queueFlags;
+ 
+@@ -514,7 +516,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+       queue_family.may_support_presentation = true;
+ #endif
+       if (queue_family.may_support_presentation) {
+-        queue_family.queues.resize(std::max(size_t(1), queue_family.queues.size()));
++        const size_t wanted_queues = queue_family_properties.queueCount >= 2 ? 2 : 1;
++        queue_family.queues.resize(std::max(wanted_queues, queue_family.queues.size()));
+         has_presentation_queue_family = true;
+       }
+     }
+@@ -759,6 +762,31 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+       XE_UI_VULKAN_FEATURE_2(features_1_3, shaderDemoteToHelperInvocation);
+       XE_UI_VULKAN_FEATURE_2(features_1_3, dynamicRendering);
+     }
++    // DarkSoulsAndroid: enable Vulkan 1.3 features needed by ZeroFG v1.1.0 when supported.
++    if (features_1_3.supported.synchronization2) {
++      features_1_3.enabled.synchronization2 = VK_TRUE;
++      REXLOG_INFO("* synchronization2");
++    }
++    if (features_1_3.supported.maintenance4) {
++      features_1_3.enabled.maintenance4 = VK_TRUE;
++      REXLOG_INFO("* maintenance4");
++    }
++    if (features_1_3.supported.subgroupSizeControl) {
++      features_1_3.enabled.subgroupSizeControl = VK_TRUE;
++      REXLOG_INFO("* subgroupSizeControl");
++    }
++    if (features_1_3.supported.computeFullSubgroups) {
++      features_1_3.enabled.computeFullSubgroups = VK_TRUE;
++      REXLOG_INFO("* computeFullSubgroups");
++    }
++    if (supported_features.shaderInt16) {
++      enabled_features.shaderInt16 = VK_TRUE;
++      REXLOG_INFO("* shaderInt16");
++    }
++    if (supported_features.shaderStorageImageExtendedFormats) {
++      enabled_features.shaderStorageImageExtendedFormats = VK_TRUE;
++      REXLOG_INFO("* shaderStorageImageExtendedFormats");
++    }
+   } else {
+     if (ext_1_3_KHR_dynamic_rendering) {
+       if (with_gpu_emulation) {
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 1ee9849..0e85ff7 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -12,11 +12,16 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
++#include <cmath>
++#include <condition_variable>
+ #include <cstddef>
+ #include <cstdint>
+-#include <cmath>
++#include <cstdlib>
+ #include <cstring>
++#include <deque>
+ #include <memory>
++#include <mutex>
++#include <thread>
+ #include <utility>
+ #include <vector>
+ 
+@@ -30,6 +35,10 @@
+ #include <rex/ui/vulkan/presenter.h>
+ #include <rex/ui/vulkan/util.h>
+ 
++#if defined(REX_HAS_ZEROFG) && REX_HAS_ZEROFG
++#include <zerofg/zerofg.h>
++#endif
++
+ #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+ #include <ffx_api/ffx_api.h>
+ #include <ffx_api/ffx_upscale.h>
+@@ -88,6 +97,34 @@ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_mailbox, false, "UI/Vulkan",
+ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_fifo_relaxed, true, "UI/Vulkan",
+                     "Allow FIFO relaxed present mode");
+ 
++// DarkSoulsAndroid (0200): optional diagnostic/tuning cvars for VkQueue present contention.
++REXCVAR_DEFINE_BOOL(souls_wait_paint_before_present, false, "UI/Vulkan",
++                    "Await paint fence outside VkQueue mutex before vkQueuePresentKHR")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_BOOL(souls_separate_present_queue, true, "UI/Vulkan",
++                    "Use dedicated queue index 1 for vkQueuePresentKHR when family exposes >=2 queues")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_BOOL(souls_async_present, false, "UI/Vulkan",
++                    "Await paint completion fence and call vkQueuePresentKHR on a dedicated worker "
++                    "thread so GPU Commands is never stalled behind Turnip WSI present lock")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_INT32(souls_swapchain_images, 0, "UI/Vulkan",
++                     "Minimum swapchain image count override (0 = auto: 5 when souls_async_present, else 3)")
++    .range(0, 8)
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
++// DarkSoulsAndroid: ZeroFG v1.1.0 optical-flow frame generation (Vulkan 1.3 + sync2).
++// Works for 30->60 FPS (60/120 Hz) and 60->120 FPS (120 Hz). Falls back to built-in compute
++// interpolation on Vulkan < 1.3 devices.
++REXCVAR_DEFINE_STRING(souls_zerofg_mode, "off", "UI/Presenter",
++                      "ZeroFG v1.1.0 frame generation mode: off, reallyzero (fast), zero (quality)")
++    .allowed({"off", "reallyzero", "zero"})
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_INT32(souls_zerofg_max_height, 720, "UI/Presenter",
++                     "Maximum working height for ZeroFG (720 = balanced GPU/quality; 0 = native)")
++    .range(0, 2160)
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++
+ // Dragon Burst (0092): "120 FPS (interpolado)". Each new guest frame is preceded on the screen by
+ // a frame generated halfway between it and the previous one (motion compensated, on the guest
+ // output before the present effects). Needs FIFO and a display at least ~1.8x the game's frame
+@@ -110,6 +147,186 @@ namespace rex {
+ namespace ui {
+ namespace vulkan {
+ 
++namespace {
++
++// DarkSoulsAndroid (0201): dedicated present worker that awaits each paint submission's dedicated
++// VkFence OUTSIDE the shared VkQueue mutex, then calls vkQueuePresentKHR (which completes in ~0.3ms
++// because the paint work and present_semaphore are already signaled). Eliminates the 15-50ms
++// VkQueue mutex stall on single-queue drivers (Adreno 610 Turnip) without halving presented_fps.
++class SoulsAsyncPresent {
++ public:
++  static constexpr uint32_t kSlots = 3;
++
++  struct Item {
++    const VulkanDevice* vulkan_device = nullptr;
++    uint32_t slot = 0;
++    uint32_t present_queue_family = 0;
++    uint32_t present_queue_index = 0;
++    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
++    VkSemaphore present_semaphore = VK_NULL_HANDLE;
++    uint32_t swapchain_image_index = 0;
++  };
++
++  struct Sync {
++    VkFence fence = VK_NULL_HANDLE;
++    VkSemaphore done_sem = VK_NULL_HANDLE;
++  };
++
++  Sync AcquireSlotSync(const VulkanDevice* vulkan_device, uint32_t slot) {
++    slot %= kSlots;
++    std::unique_lock<std::mutex> lock(mu_);
++    EnsureStartedLocked(vulkan_device);
++    slot_cv_.wait(lock, [&] { return !slot_busy_[slot]; });
++    Sync out{fences_[slot], done_semaphores_[slot]};
++    lock.unlock();
++    if (out.fence != VK_NULL_HANDLE) {
++      vulkan_device->functions().vkResetFences(vulkan_device->device(), 1, &out.fence);
++    }
++    return out;
++  }
++
++  void Enqueue(const Item& item) {
++    {
++      std::lock_guard<std::mutex> lock(mu_);
++      slot_busy_[item.slot % kSlots] = true;
++      queue_.push_back(item);
++    }
++    cv_.notify_one();
++  }
++
++  VkResult TakeLastError() {
++    return last_error_.exchange(VK_SUCCESS, std::memory_order_relaxed);
++  }
++
++  void Drain() {
++    std::unique_lock<std::mutex> lock(mu_);
++    slot_cv_.wait(lock, [&] {
++      if (!queue_.empty()) return false;
++      for (bool b : slot_busy_) {
++        if (b) return false;
++      }
++      return true;
++    });
++  }
++
++  void Shutdown(const VulkanDevice* vulkan_device) {
++    Drain();
++    std::lock_guard<std::mutex> lock(mu_);
++    if (vulkan_device && fence_device_ == vulkan_device->device()) {
++      for (VkFence& f : fences_) {
++        if (f != VK_NULL_HANDLE) {
++          vulkan_device->functions().vkDestroyFence(fence_device_, f, nullptr);
++          f = VK_NULL_HANDLE;
++        }
++      }
++      for (VkSemaphore& s : done_semaphores_) {
++        if (s != VK_NULL_HANDLE) {
++          vulkan_device->functions().vkDestroySemaphore(fence_device_, s, nullptr);
++          s = VK_NULL_HANDLE;
++        }
++      }
++      fence_device_ = VK_NULL_HANDLE;
++    }
++    last_error_.store(VK_SUCCESS, std::memory_order_relaxed);
++  }
++
++ private:
++  void EnsureStartedLocked(const VulkanDevice* vulkan_device) {
++    const VkDevice dev = vulkan_device->device();
++    if (fence_device_ != dev) {
++      for (VkFence& f : fences_) {
++        f = VK_NULL_HANDLE;
++      }
++      for (VkSemaphore& s : done_semaphores_) {
++        s = VK_NULL_HANDLE;
++      }
++      VkFenceCreateInfo fci = {};
++      fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
++      for (VkFence& f : fences_) {
++        vulkan_device->functions().vkCreateFence(dev, &fci, nullptr, &f);
++      }
++      VkSemaphoreCreateInfo sci = {};
++      sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
++      for (VkSemaphore& s : done_semaphores_) {
++        vulkan_device->functions().vkCreateSemaphore(dev, &sci, nullptr, &s);
++      }
++      fence_device_ = dev;
++    }
++    if (!started_) {
++      started_ = true;
++      worker_ = std::thread([this] { WorkerLoop(); });
++      worker_.detach();
++    }
++  }
++
++  void WorkerLoop() {
++    for (;;) {
++      Item item;
++      VkFence fence = VK_NULL_HANDLE;
++      {
++        std::unique_lock<std::mutex> lock(mu_);
++        cv_.wait(lock, [&] { return !queue_.empty(); });
++        item = queue_.front();
++        queue_.pop_front();
++        fence = fences_[item.slot % kSlots];
++      }
++      const VulkanDevice::Functions& dfn = item.vulkan_device->functions();
++      const VkDevice device = item.vulkan_device->device();
++      if (fence != VK_NULL_HANDLE) {
++        dfn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
++      }
++      VkPresentInfoKHR present_info = {};
++      present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
++      present_info.waitSemaphoreCount = 1;
++      present_info.pWaitSemaphores = &item.present_semaphore;
++      present_info.swapchainCount = 1;
++      present_info.pSwapchains = &item.swapchain;
++      present_info.pImageIndices = &item.swapchain_image_index;
++      VkResult present_result;
++      {
++        const auto q0 = std::chrono::steady_clock::now();
++        const VulkanDevice::Queue::Acquisition queue_acquisition =
++            item.vulkan_device->AcquireQueue(item.present_queue_family, item.present_queue_index);
++        const auto q1 = std::chrono::steady_clock::now();
++        present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
++        rex::perf::RecordQueueOp(
++            rex::perf::QueueOp::kPresent,
++            uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(q1 - q0).count()),
++            uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
++                         std::chrono::steady_clock::now() - q1)
++                         .count()));
++      }
++      if (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) {
++        rex::perf::GetPresentStats().presents.fetch_add(1, std::memory_order_relaxed);
++      }
++      if (present_result != VK_SUCCESS) {
++        last_error_.store(present_result, std::memory_order_relaxed);
++      }
++      {
++        std::lock_guard<std::mutex> lock(mu_);
++        slot_busy_[item.slot % kSlots] = false;
++      }
++      slot_cv_.notify_all();
++    }
++  }
++
++  std::mutex mu_;
++  std::condition_variable cv_;
++  std::condition_variable slot_cv_;
++  std::thread worker_;
++  bool started_ = false;
++  VkDevice fence_device_ = VK_NULL_HANDLE;
++  VkFence fences_[kSlots] = {};
++  VkSemaphore done_semaphores_[kSlots] = {};
++  bool slot_busy_[kSlots] = {};
++  std::deque<Item> queue_;
++  std::atomic<VkResult> last_error_{VK_SUCCESS};
++};
++
++SoulsAsyncPresent g_souls_async_present;
++
++}  // namespace
++
+ #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+ namespace {
+ 
+@@ -273,6 +490,7 @@ VulkanPresenter::~VulkanPresenter() {
+   // and the vkQueuePresentKHR semaphore wait).
+   // This will await completion of all paint submissions also.
+   paint_context_.DestroySwapchainAndVulkanSurface();
++  g_souls_async_present.Shutdown(vulkan_device_);
+   // 0092: after the paint submissions (awaited above).
+   Dbz3DestroyFrameInterp();
+ 
+@@ -1396,8 +1614,15 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+   swapchain_create_info.pNext = nullptr;
+   swapchain_create_info.flags = 0;
+   swapchain_create_info.surface = surface;
++  uint32_t desired_image_count = kSubmissionCount;
++  const int32_t custom_images = REXCVAR_GET(souls_swapchain_images);
++  if (custom_images > 0) {
++    desired_image_count = std::max(desired_image_count, uint32_t(custom_images));
++  } else if (REXCVAR_GET(souls_async_present)) {
++    desired_image_count = std::max<uint32_t>(desired_image_count, 5);
++  }
+   swapchain_create_info.minImageCount =
+-      std::max(kSubmissionCount, surface_capabilities.minImageCount);
++      std::max(desired_image_count, surface_capabilities.minImageCount);
+   if (surface_capabilities.maxImageCount) {
+     swapchain_create_info.minImageCount =
+         std::min(swapchain_create_info.minImageCount, surface_capabilities.maxImageCount);
+@@ -1487,10 +1712,11 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+   g_dbz3_present_mode.store(int32_t(swapchain_create_info.presentMode), std::memory_order_relaxed);
+   REXLOG_INFO(
+       "VulkanPresenter: Created {}x{} swapchain with format {}, color space "
+-      "{}, presentation mode {}",
++      "{}, presentation mode {}, images {} (caps {}..{})",
+       swapchain_create_info.imageExtent.width, swapchain_create_info.imageExtent.height,
+       uint32_t(swapchain_create_info.imageFormat), uint32_t(swapchain_create_info.imageColorSpace),
+-      uint32_t(swapchain_create_info.presentMode));
++      uint32_t(swapchain_create_info.presentMode), swapchain_create_info.minImageCount,
++      surface_capabilities.minImageCount, surface_capabilities.maxImageCount);
+ 
+   present_queue_family_out = queue_family_index_present;
+   image_format_out = swapchain_create_info.imageFormat;
+@@ -1501,6 +1727,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+ }
+ 
+ VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
++  g_souls_async_present.Drain();
+   if (swapchain != VK_NULL_HANDLE) {
+     submission_tracker.AwaitAllSubmissionsCompletion();
+   }
+@@ -1563,8 +1790,9 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+   image_create_info.arrayLayers = 1;
+   image_create_info.samples = VK_SAMPLE_COUNT_1_BIT;
+   image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+-  image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+-                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
++  image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
++                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
++                            VK_IMAGE_USAGE_STORAGE_BIT;
+   image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+   image_create_info.queueFamilyIndexCount = 0;
+   image_create_info.pQueueFamilyIndices = nullptr;
+@@ -1629,12 +1857,30 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+     mode = Dbz3ChooseFrameMode(*source.image);
+   }
+   if (mode == Dbz3PaintMode::kGenerated) {
++    const auto gen_present_start = std::chrono::steady_clock::now();
+     const PaintResult result = PaintAndPresentOnce(execute_ui_drawers, source, mode);
+     if (result != PaintResult::kPresented && result != PaintResult::kPresentedSuboptimal) {
+       return result;
+     }
+     rex::perf::GetPresentStats().generated.fetch_add(1, std::memory_order_relaxed);
+     rex::perf::GetPresentStats().shown.fetch_add(1, std::memory_order_relaxed);  // SwordMan 0185
++    // When running 30->60 FPS on a 120 Hz display, FIFO spaces consecutive presents by 1 vblank
++    // (8.3 ms) instead of 2 vblanks (16.7 ms). Pace the real frame by ~half a game frame so the
++    // generated and real frames land evenly spaced on 120 Hz displays.
++    const int32_t display_override = REXCVAR_GET(dbz3_frame_interpolation_display_hz);
++    const float display_hz =
++        display_override > 0 ? float(display_override) : rex::perf::GetDisplayRefreshRate();
++    const std::string fps_lim_str = rex::cvar::GetFlagByName("souls_fps_limit");
++    const int fps_lim = fps_lim_str.empty() ? 0 : std::atoi(fps_lim_str.c_str());
++    const double eff_fps = fps_lim > 0 ? double(fps_lim) : 30.0;
++    if (display_hz >= float(3.5 * eff_fps)) {
++      const auto target_gap = std::chrono::microseconds(
++          std::max<int64_t>(0, int64_t(1000000.0 / (2.0 * eff_fps)) - 2000));
++      const auto elapsed = std::chrono::steady_clock::now() - gen_present_start;
++      if (elapsed < target_gap) {
++        std::this_thread::sleep_for(target_gap - elapsed);
++      }
++    }
+     // FIFO: this present waits for a free swapchain image, so the real frame reaches the
+     // screen one vblank after the generated one.
+     mode = Dbz3PaintMode::kNormal;
+@@ -1759,6 +2005,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+         draw_command_buffer, current_paint_submission_index, *guest_output_image,
+         mode == Dbz3PaintMode::kGenerated);
+     if (mode == Dbz3PaintMode::kGenerated && generated) {
++      guest_output_properties.frontbuffer_width = generated->extent().width;
++      guest_output_properties.frontbuffer_height = generated->extent().height;
+       guest_output_image = std::move(generated);
+     }
+   }
+@@ -2310,6 +2558,35 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+   submit_info.pCommandBuffers = command_buffers;
+   submit_info.signalSemaphoreCount = 1;
+   submit_info.pSignalSemaphores = &present_semaphore;
++  const bool use_async_present = REXCVAR_GET(souls_async_present);
++  if (use_async_present) {
++    const VkResult prev_err = g_souls_async_present.TakeLastError();
++    if (prev_err == VK_ERROR_DEVICE_LOST) {
++      vulkan_device_->LogFaultInfo();
++      return PaintResult::kGpuLostResponsible;
++    }
++    if (prev_err == VK_ERROR_OUT_OF_DATE_KHR || prev_err == VK_ERROR_SURFACE_LOST_KHR ||
++        prev_err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
++      return PaintResult::kNotPresentedConnectionOutdated;
++    }
++  } else {
++    g_souls_async_present.Drain();
++  }
++  const uint32_t async_slot =
++      uint32_t(current_paint_submission_index % SoulsAsyncPresent::kSlots);
++  SoulsAsyncPresent::Sync async_sync =
++      use_async_present ? g_souls_async_present.AcquireSlotSync(vulkan_device_, async_slot)
++                        : SoulsAsyncPresent::Sync{};
++  VkFence async_fence =
++      (async_sync.fence != VK_NULL_HANDLE && async_sync.done_sem != VK_NULL_HANDLE)
++          ? async_sync.fence
++          : VK_NULL_HANDLE;
++  VkSemaphore signal_semaphores[2] = {present_semaphore, async_sync.done_sem};
++  if (async_fence != VK_NULL_HANDLE) {
++    submit_info.signalSemaphoreCount = 2;
++    submit_info.pSignalSemaphores = signal_semaphores;
++  }
++
+   {
+     VulkanSubmissionTracker::FenceAcquisition fence_acqusition(
+         paint_context_.submission_tracker.AcquireFenceToAdvanceSubmission());
+@@ -2327,6 +2604,18 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+       const auto souls_q1 = std::chrono::steady_clock::now();
+       submit_result =
+           dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &submit_info, fence_acqusition.fence());
++      if (submit_result == VK_SUCCESS && async_fence != VK_NULL_HANDLE) {
++        VkPipelineStageFlags async_wait_stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
++        VkSubmitInfo async_fence_submit = {};
++        async_fence_submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++        async_fence_submit.waitSemaphoreCount = 1;
++        async_fence_submit.pWaitSemaphores = &async_sync.done_sem;
++        async_fence_submit.pWaitDstStageMask = &async_wait_stage;
++        if (dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &async_fence_submit, async_fence) !=
++            VK_SUCCESS) {
++          async_fence = VK_NULL_HANDLE;
++        }
++      }
+       if (ui_fence_acquisition.fence() != VK_NULL_HANDLE && submit_result == VK_SUCCESS) {
+         if (dfn.vkQueueSubmit(queue_acquisition.queue(), 0, nullptr,
+                               ui_fence_acquisition.fence()) != VK_SUCCESS) {
+@@ -2359,6 +2648,28 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+     }
+   }
+ 
++  const uint32_t present_queue_index =
++      (REXCVAR_GET(souls_separate_present_queue) &&
++       vulkan_device_->queue_families()[paint_context_.present_queue_family].queues.size() >= 2)
++          ? 1u
++          : 0u;
++  if (use_async_present && async_fence != VK_NULL_HANDLE) {
++    SoulsAsyncPresent::Item item;
++    item.vulkan_device = vulkan_device_;
++    item.slot = async_slot;
++    item.present_queue_family = paint_context_.present_queue_family;
++    item.present_queue_index = present_queue_index;
++    item.swapchain = paint_context_.swapchain;
++    item.present_semaphore = present_semaphore;
++    item.swapchain_image_index = swapchain_image_index;
++    g_souls_async_present.Enqueue(item);
++    return PaintResult::kPresented;
++  }
++
++  if (REXCVAR_GET(souls_wait_paint_before_present)) {
++    paint_context_.submission_tracker.AwaitSubmissionCompletion(current_paint_submission_index);
++  }
++
+   VkPresentInfoKHR present_info;
+   present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+   present_info.pNext = nullptr;
+@@ -2372,7 +2683,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+   {
+     const auto souls_q0 = std::chrono::steady_clock::now();
+     const VulkanDevice::Queue::Acquisition queue_acquisition =
+-        vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
++        vulkan_device_->AcquireQueue(paint_context_.present_queue_family, present_queue_index);
+     const auto souls_q1 = std::chrono::steady_clock::now();
+     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
+     rex::perf::RecordQueueOp(rex::perf::QueueOp::kPresent, uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(souls_q1 - souls_q0).count()),
+@@ -2487,6 +2798,21 @@ struct VulkanPresenter::Dbz3FrameInterp {
+     uint32_t blocks = 0;
+   } slots[kSlots];
+ 
++#if defined(REX_HAS_ZEROFG) && REX_HAS_ZEROFG
++  static constexpr uint32_t kZfgHistCount = 3;
++  std::unique_ptr<zerofg::Interpolator> zfg;
++  PFN_vkCmdBlitImage zfg_cmd_blit_image = nullptr;
++  std::string zfg_mode;
++  bool zfg_unsupported = false;
++  bool zfg_active = false;
++  std::unique_ptr<GuestOutputImage> zfg_hist[kZfgHistCount];
++  std::shared_ptr<GuestOutputImage> zfg_out[kSlots];
++  bool zfg_hist_init[kZfgHistCount] = {};
++  bool zfg_out_init[kSlots] = {};
++  uint32_t zfg_w = 0, zfg_h = 0, zfg_hist_idx = 0;
++  uint64_t zfg_seq = 0;
++#endif
++
+   std::string state;
+ };
+ 
+@@ -2501,6 +2827,9 @@ void VulkanPresenter::Dbz3DestroyFrameInterp() {
+   }
+   dbz3_frame_interp_ = nullptr;
+   paint_context_.submission_tracker.AwaitSubmissionCompletion(fi->last_submission);
++#if defined(REX_HAS_ZEROFG) && REX_HAS_ZEROFG
++  fi->zfg.reset();
++#endif
+   const VulkanDevice::Functions& dfn = vulkan_device_->functions();
+   const VkDevice device = vulkan_device_->device();
+   for (VkPipeline& pipeline : fi->pipelines) {
+@@ -2701,17 +3030,27 @@ bool VulkanPresenter::Dbz3EnsureFrameInterp(uint32_t width, uint32_t height) {
+ }
+ 
+ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestOutputImage& image) {
+-  const bool enabled = REXCVAR_GET(dbz3_frame_interpolation);
++  const std::string zfg_mode = REXCVAR_GET(souls_zerofg_mode);
++  const bool want_zfg = (zfg_mode == "reallyzero" || zfg_mode == "zero");
++  const bool enabled = want_zfg || REXCVAR_GET(dbz3_frame_interpolation);
+   const int32_t quality = REXCVAR_GET(dbz3_frame_interpolation_quality);
+   const int32_t display_override = REXCVAR_GET(dbz3_frame_interpolation_display_hz);
+   const float display_hz =
+       display_override > 0 ? float(display_override) : rex::perf::GetDisplayRefreshRate();
++  const std::string fps_lim_str = rex::cvar::GetFlagByName("souls_fps_limit");
++  const int fps_lim = fps_lim_str.empty() ? 0 : std::atoi(fps_lim_str.c_str());
+   const double game_rate = rex::graphics::GetGuestVblankRate();
+-  const double game_fps = game_rate > 0.0 && game_rate < 500.0 ? game_rate : 60.0;
++  double game_fps = game_rate > 0.0 && game_rate < 500.0 ? game_rate : 60.0;
++  if (fps_lim > 0) {
++    game_fps = double(fps_lim);
++  } else if (REXCVAR_GET(dbz3_frameskip) > 0) {
++    game_fps = 30.0;
++  }
+   const int32_t present_mode = g_dbz3_present_mode.load(std::memory_order_relaxed);
+   const bool fifo = paint_context_.swapchain_is_fifo;
+   std::string state;
+   Dbz3PaintMode mode = Dbz3PaintMode::kNormal;
++  bool use_zfg = false;
+   if (!enabled) {
+     state = "desligada";
+   } else if (!fifo) {
+@@ -2722,18 +3061,164 @@ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestO
+   } else if (double(display_hz) < 1.8 * game_fps) {
+     state = fmt::format("a espera: tela de {:.0f} Hz, precisa de {:.0f} Hz para {:.0f} FPS",
+                         display_hz, std::ceil(1.8 * game_fps), game_fps);
+-  } else if (!Dbz3EnsureFrameInterp(image.extent().width, image.extent().height)) {
+-    state = "desligada: erro ao criar os recursos (ver acima)";
+   } else {
+-    state = fmt::format("ativa (tela {:.0f} Hz, jogo {:.0f} FPS -> {:.0f}, {}, {}x{}, qualidade {})",
+-                        display_hz, game_fps, 2.0 * game_fps, Dbz3PresentModeName(present_mode),
+-                        image.extent().width, image.extent().height, quality);
+-    Dbz3FrameInterp& fi = *dbz3_frame_interp_;
+-    if (fi.history_valid) {
+-      mode = Dbz3PaintMode::kGenerated;
+-    } else {
+-      mode = Dbz3PaintMode::kPrime;
+-      rex::perf::GetPresentStats().not_generated.fetch_add(1, std::memory_order_relaxed);
++#if defined(REX_HAS_ZEROFG) && REX_HAS_ZEROFG
++    if (want_zfg) {
++      if (!dbz3_frame_interp_) {
++        dbz3_frame_interp_ = new Dbz3FrameInterp;
++      }
++      Dbz3FrameInterp& fi = *dbz3_frame_interp_;
++      if (!fi.zfg_unsupported) {
++        const uint32_t src_w = image.extent().width;
++        const uint32_t src_h = image.extent().height;
++        const int32_t max_h = REXCVAR_GET(souls_zerofg_max_height);
++        uint32_t w = src_w, h = src_h;
++        if (max_h > 0 && h > uint32_t(max_h)) {
++          h = uint32_t(max_h) & ~1u;
++          w = std::max(2u, ((src_w * h + src_h / 2) / src_h) & ~1u);
++        }
++        const auto& dev_props = vulkan_device_->properties();
++        const auto& ifn = vulkan_device_->vulkan_instance()->functions();
++        if (dev_props.apiVersion < VK_MAKE_API_VERSION(0, 1, 3, 0) ||
++            !ifn.vkGetPhysicalDeviceFeatures2 || !ifn.vkGetPhysicalDeviceProperties2) {
++          fi.zfg_unsupported = true;
++          REXLOG_WARN("ZeroFG: indisponivel (API {}.{}.{} < 1.3), usando interpolacao padrao",
++                      VK_VERSION_MAJOR(dev_props.apiVersion), VK_VERSION_MINOR(dev_props.apiVersion),
++                      VK_VERSION_PATCH(dev_props.apiVersion));
++        } else {
++          if (!fi.zfg || fi.zfg_mode != zfg_mode) {
++            if (fi.zfg) {
++              paint_context_.submission_tracker.AwaitSubmissionCompletion(fi.last_submission);
++              fi.zfg.reset();
++            }
++            VkPhysicalDeviceVulkan13Features f13 = {
++                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
++            VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13};
++            ifn.vkGetPhysicalDeviceFeatures2(vulkan_device_->physical_device(), &f2);
++            VkPhysicalDeviceSubgroupProperties sg = {
++                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
++            VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg};
++            ifn.vkGetPhysicalDeviceProperties2(vulkan_device_->physical_device(), &p2);
++            if (!f13.synchronization2) {
++              fi.zfg_unsupported = true;
++              REXLOG_WARN("ZeroFG: synchronization2 ausente, usando interpolacao padrao");
++            } else {
++              zerofg::CreateInfo ci{};
++              ci.vulkan.instance = vulkan_device_->vulkan_instance()->instance();
++              ci.vulkan.physical_device = vulkan_device_->physical_device();
++              ci.vulkan.device = vulkan_device_->device();
++              ci.vulkan.get_instance_proc_addr = ifn.vkGetInstanceProcAddr;
++              ci.mode = (zfg_mode == "zero") ? zerofg::Mode::kZero : zerofg::Mode::kReallyZero;
++              const bool is_mali = dev_props.vendorID == 0x13B5u;
++              ci.backend = is_mali ? zerofg::Backend::kCompat : zerofg::Backend::kAuto;
++              ci.frame_context_count = Dbz3FrameInterp::kSlots;
++              ci.capabilities.effective_api_version = dev_props.apiVersion;
++              ci.capabilities.synchronization2_enabled = true;
++              ci.capabilities.shader_storage_image_extended_formats_enabled =
++                  f2.features.shaderStorageImageExtendedFormats != VK_FALSE;
++              ci.capabilities.maintenance4_supported = f13.maintenance4 != VK_FALSE;
++              ci.capabilities.maintenance4_enabled = f13.maintenance4 != VK_FALSE;
++              ci.capabilities.shader_int16_supported = f2.features.shaderInt16 != VK_FALSE;
++              ci.capabilities.shader_int16_enabled = f2.features.shaderInt16 != VK_FALSE;
++              ci.capabilities.subgroup_size_control_supported = f13.subgroupSizeControl != VK_FALSE;
++              ci.capabilities.subgroup_size_control_enabled = f13.subgroupSizeControl != VK_FALSE;
++              ci.capabilities.compute_full_subgroups_supported =
++                  f13.computeFullSubgroups != VK_FALSE;
++              ci.capabilities.compute_full_subgroups_enabled = f13.computeFullSubgroups != VK_FALSE;
++              ci.capabilities.subgroup_size = sg.subgroupSize;
++              ci.capabilities.subgroup_supported_stages = sg.supportedStages;
++              ci.capabilities.subgroup_supported_operations = sg.supportedOperations;
++              zerofg::Status st = zerofg::Status::kSuccess;
++              fi.zfg = zerofg::Interpolator::Create(ci, &st);
++              if (!fi.zfg || st != zerofg::Status::kSuccess) {
++                REXLOG_ERROR("ZeroFG: Create({}) falhou (status {}), usando interpolacao padrao",
++                             zfg_mode, int(st));
++                fi.zfg_unsupported = true;
++              } else {
++                fi.zfg_cmd_blit_image = PFN_vkCmdBlitImage(ifn.vkGetDeviceProcAddr(
++                    vulkan_device_->device(), "vkCmdBlitImage"));
++                if (!fi.zfg_cmd_blit_image) {
++                  REXLOG_ERROR("ZeroFG: vkCmdBlitImage indisponivel, usando interpolacao padrao");
++                  fi.zfg.reset();
++                  fi.zfg_unsupported = true;
++                } else {
++                  fi.zfg_mode = zfg_mode;
++                  fi.zfg_w = fi.zfg_h = 0;
++                  fi.history_valid = false;
++                  fi.zfg_seq = 0;
++                  REXLOG_INFO("ZeroFG v1.1.0: modo '{}' pronto ({:.0f} Hz, backend={})", zfg_mode,
++                              display_hz, is_mali ? "compat(mali)" : "auto");
++                }
++              }
++            }
++          }
++          if (fi.zfg && !fi.zfg_unsupported && (fi.zfg_w != w || fi.zfg_h != h)) {
++            if (fi.zfg_w) {
++              paint_context_.submission_tracker.AwaitSubmissionCompletion(fi.last_submission);
++            }
++            bool ok = true;
++            for (uint32_t k = 0; k < Dbz3FrameInterp::kZfgHistCount && ok; ++k) {
++              fi.zfg_hist[k] =
++                  GuestOutputImage::Create(vulkan_device_, w, h, Dbz3FrameInterp::kFormat);
++              fi.zfg_hist_init[k] = false;
++              ok = ok && fi.zfg_hist[k];
++            }
++            for (uint32_t k = 0; k < Dbz3FrameInterp::kSlots && ok; ++k) {
++              fi.zfg_out[k] =
++                  GuestOutputImage::Create(vulkan_device_, w, h, Dbz3FrameInterp::kFormat);
++              fi.zfg_out_init[k] = false;
++              ok = ok && fi.zfg_out[k];
++            }
++            if (!ok || fi.zfg->Resize(w, h, Dbz3FrameInterp::kFormat, Dbz3FrameInterp::kFormat) !=
++                           zerofg::Status::kSuccess) {
++              REXLOG_ERROR("ZeroFG: Resize({}x{}) falhou", w, h);
++              fi.zfg_unsupported = true;
++            } else {
++              fi.zfg_w = w;
++              fi.zfg_h = h;
++              fi.zfg_hist_idx = 0;
++              fi.zfg_seq = 0;
++              fi.history_valid = false;
++              REXLOG_INFO("ZeroFG: alvos {}x{} prontos (origem {}x{})", w, h, src_w, src_h);
++            }
++          }
++          if (fi.zfg && !fi.zfg_unsupported) {
++            use_zfg = true;
++            fi.zfg_active = true;
++            state = fmt::format("ZeroFG '{}' (tela {:.0f} Hz, jogo {:.0f} FPS -> {:.0f}, {}x{})",
++                                zfg_mode, display_hz, game_fps, 2.0 * game_fps, fi.zfg_w, fi.zfg_h);
++            if (fi.history_valid) {
++              mode = Dbz3PaintMode::kGenerated;
++            } else {
++              mode = Dbz3PaintMode::kPrime;
++              rex::perf::GetPresentStats().not_generated.fetch_add(1, std::memory_order_relaxed);
++            }
++          }
++        }
++      }
++    }
++#endif
++    if (!use_zfg) {
++      if (dbz3_frame_interp_) {
++#if defined(REX_HAS_ZEROFG) && REX_HAS_ZEROFG
++        dbz3_frame_interp_->zfg_active = false;
++#endif
++      }
++      if (!Dbz3EnsureFrameInterp(image.extent().width, image.extent().height)) {
++        state = "desligada: erro ao criar os recursos (ver acima)";
++      } else {
++        state = fmt::format(
++            "ativa (tela {:.0f} Hz, jogo {:.0f} FPS -> {:.0f}, {}, {}x{}, qualidade {})",
++            display_hz, game_fps, 2.0 * game_fps, Dbz3PresentModeName(present_mode),
++            image.extent().width, image.extent().height, quality);
++        Dbz3FrameInterp& fi = *dbz3_frame_interp_;
++        if (fi.history_valid) {
++          mode = Dbz3PaintMode::kGenerated;
++        } else {
++          mode = Dbz3PaintMode::kPrime;
++          rex::perf::GetPresentStats().not_generated.fetch_add(1, std::memory_order_relaxed);
++        }
++      }
+     }
+   }
+   static std::string last_state;
+@@ -2755,7 +3240,150 @@ std::shared_ptr<VulkanPresenter::GuestOutputImage> VulkanPresenter::Dbz3RecordFr
+     VkCommandBuffer command_buffer, uint64_t submission_index, const GuestOutputImage& cur,
+     bool generate) {
+   Dbz3FrameInterp* fip = dbz3_frame_interp_;
+-  if (!fip || !fip->ok || !fip->gen || fip->width != cur.extent().width ||
++  if (!fip) {
++    return nullptr;
++  }
++#if defined(REX_HAS_ZEROFG) && REX_HAS_ZEROFG
++  if (fip->zfg_active && fip->zfg && !fip->zfg_unsupported && fip->zfg_w && fip->zfg_h) {
++    Dbz3FrameInterp& fi = *fip;
++    const VulkanDevice::Functions& dfn = vulkan_device_->functions();
++    const uint32_t slot_index = uint32_t(submission_index % Dbz3FrameInterp::kSlots);
++    const uint32_t cur_idx = fi.zfg_hist_idx;
++    const uint32_t prev_idx = (cur_idx + Dbz3FrameInterp::kZfgHistCount - 1) %
++                              Dbz3FrameInterp::kZfgHistCount;
++    const uint32_t next_idx = (cur_idx + 1) % Dbz3FrameInterp::kZfgHistCount;
++
++    // 1. Copy/downscale `cur` into `fi.zfg_hist[cur_idx]`.
++    {
++      VkImageMemoryBarrier pre[2] = {};
++      pre[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++      pre[0].srcAccessMask = kGuestOutputInternalAccessMask;
++      pre[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
++      pre[0].oldLayout = kGuestOutputInternalLayout;
++      pre[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++      pre[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      pre[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      pre[0].image = cur.image();
++      pre[0].subresourceRange = util::InitializeSubresourceRange();
++
++      pre[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++      pre[1].srcAccessMask = fi.zfg_hist_init[cur_idx] ? VK_ACCESS_SHADER_READ_BIT : 0;
++      pre[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++      pre[1].oldLayout = fi.zfg_hist_init[cur_idx] ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
++                                                   : VK_IMAGE_LAYOUT_UNDEFINED;
++      pre[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++      pre[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      pre[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      pre[1].image = fi.zfg_hist[cur_idx]->image();
++      pre[1].subresourceRange = util::InitializeSubresourceRange();
++
++      dfn.vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, pre);
++
++      VkImageBlit blit = {};
++      blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
++      blit.srcOffsets[1] = {int32_t(cur.extent().width), int32_t(cur.extent().height), 1};
++      blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
++      blit.dstOffsets[1] = {int32_t(fi.zfg_w), int32_t(fi.zfg_h), 1};
++      fi.zfg_cmd_blit_image(command_buffer, cur.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                            fi.zfg_hist[cur_idx]->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
++                            &blit, VK_FILTER_LINEAR);
++
++      VkImageMemoryBarrier post[3] = {};
++      uint32_t post_count = 2;
++      post[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++      post[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
++      post[0].dstAccessMask = kGuestOutputInternalAccessMask;
++      post[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++      post[0].newLayout = kGuestOutputInternalLayout;
++      post[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      post[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      post[0].image = cur.image();
++      post[0].subresourceRange = util::InitializeSubresourceRange();
++
++      post[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++      post[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++      post[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
++      post[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++      post[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++      post[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      post[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      post[1].image = fi.zfg_hist[cur_idx]->image();
++      post[1].subresourceRange = util::InitializeSubresourceRange();
++
++      if (generate && fi.history_valid && !fi.zfg_out_init[slot_index]) {
++        post[2].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++        post[2].srcAccessMask = 0;
++        post[2].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
++        post[2].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++        post[2].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++        post[2].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++        post[2].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++        post[2].image = fi.zfg_out[slot_index]->image();
++        post[2].subresourceRange = util::InitializeSubresourceRange();
++        post_count = 3;
++        fi.zfg_out_init[slot_index] = true;
++      }
++
++      dfn.vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
++                                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
++                               0, 0, nullptr, 0, nullptr, post_count, post);
++      fi.zfg_hist_init[cur_idx] = true;
++    }
++
++    ++fi.zfg_seq;
++    const bool interpolate = generate && fi.history_valid;
++    fi.zfg_hist_idx = next_idx;
++    fi.history_valid = true;
++    fi.last_submission = submission_index;
++    if (!interpolate) {
++      return nullptr;
++    }
++
++    auto make_zfg_image = [&](const GuestOutputImage& img, uint64_t seq) {
++      zerofg::Image zi{};
++      zi.image = img.image();
++      zi.view = img.view();
++      zi.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++      zi.format = Dbz3FrameInterp::kFormat;
++      zi.width = fi.zfg_w;
++      zi.height = fi.zfg_h;
++      zi.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
++                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
++                 VK_IMAGE_USAGE_STORAGE_BIT;
++      zi.tiling = VK_IMAGE_TILING_OPTIMAL;
++      zi.view_type = VK_IMAGE_VIEW_TYPE_2D;
++      zi.creation_facts_known = true;
++      zi.sequence = seq;
++      return zi;
++    };
++
++    const zerofg::Image prev_img = make_zfg_image(*fi.zfg_hist[prev_idx], fi.zfg_seq - 1);
++    const zerofg::Image cur_img = make_zfg_image(*fi.zfg_hist[cur_idx], fi.zfg_seq);
++    const zerofg::Image out_img = make_zfg_image(*fi.zfg_out[slot_index], 0);
++    const zerofg::Status st =
++        fi.zfg->Interpolate(command_buffer, slot_index, prev_img, cur_img, 0.5f, out_img);
++    if (st != zerofg::Status::kSuccess) {
++      static uint32_t err_log = 0;
++      if (err_log++ < 8) {
++        REXLOG_WARN("ZeroFG: Interpolate falhou (status {})", int(st));
++      }
++      return nullptr;
++    }
++    // Ensure output image writes are visible to the fragment shader sampling it in present.
++    VkMemoryBarrier out_barrier = {};
++    out_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
++    out_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
++    out_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
++    dfn.vkCmdPipelineBarrier(
++        command_buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
++        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
++        &out_barrier, 0, nullptr, 0, nullptr);
++    return fi.zfg_out[slot_index];
++  }
++#endif
++  if (!fip->ok || !fip->gen || fip->width != cur.extent().width ||
+       fip->height != cur.extent().height) {
+     return nullptr;
+   }
+-- 
+2.56.1
+

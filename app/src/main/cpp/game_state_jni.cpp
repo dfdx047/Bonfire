@@ -25,7 +25,7 @@ extern std::vector<int64_t> g_souls_bench_ns;
 int SoulsPinThreads(uint64_t mask, const std::string& prefixes);
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
   const bool want = (paused == JNI_TRUE);
   auto* rt = rex::Runtime::instance();
   auto* audio = rt ? static_cast<rex::audio::AudioSystem*>(rt->audio_system()) : nullptr;
@@ -46,12 +46,12 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetPaused(JNIEnv*, jclass,
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeFrames(JNIEnv*, jclass) {
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeFrames(JNIEnv*, jclass) {
   return static_cast<jlong>(g_souls_frames.load(std::memory_order_relaxed));
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetCvar(JNIEnv* env, jclass, jstring name,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeSetCvar(JNIEnv* env, jclass, jstring name,
                                                               jstring value) {
   const char* n = env->GetStringUTFChars(name, nullptr);
   const char* v = env->GetStringUTFChars(value, nullptr);
@@ -62,14 +62,14 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetCvar(JNIEnv* env, jclas
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetVolume(JNIEnv*, jclass, jint percent) {
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeSetVolume(JNIEnv*, jclass, jint percent) {
   const int p = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
   const float linear = (p / 100.0f) * (p / 100.0f);
   rex::audio::SetOutputGain(linear);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetDisplayRefreshRate(JNIEnv*, jclass,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeSetDisplayRefreshRate(JNIEnv*, jclass,
                                                                             jfloat hz) {
   if (hz > 1.0f && hz < 1000.0f) {
     rex::perf::SetDisplayRefreshRate(hz);
@@ -77,7 +77,7 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeSetDisplayRefreshRate(JNIE
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeBenchStart(JNIEnv*, jclass) {
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeBenchStart(JNIEnv*, jclass) {
   {
     std::lock_guard<std::mutex> lock(g_souls_bench_mu);
     g_souls_bench_ns.clear();
@@ -89,7 +89,7 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeBenchStart(JNIEnv*, jclass
 // Para a medicao e grava em `path` o intervalo entre VdSwaps seguidos, um por linha (ms).
 // Devolve quantos intervalos gravou (-1 se nao abriu o arquivo).
 extern "C" JNIEXPORT jint JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeBenchStop(JNIEnv* env, jclass, jstring path) {
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeBenchStop(JNIEnv* env, jclass, jstring path) {
   g_souls_bench.store(false, std::memory_order_relaxed);
   std::vector<int64_t> ns;
   {
@@ -112,7 +112,7 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeBenchStop(JNIEnv* env, jcl
 // Fixa as threads do processo cujo nome comeca por um dos prefixos (separados por virgula; "*" =
 // todas) nos CPUs de `mask`. Devolve quantas threads mudou.
 extern "C" JNIEXPORT jint JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativePinThreads(JNIEnv* env, jclass, jlong mask,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativePinThreads(JNIEnv* env, jclass, jlong mask,
                                                                  jstring prefixes) {
   const char* p = env->GetStringUTFChars(prefixes, nullptr);
   std::string list(p);
@@ -122,7 +122,7 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativePinThreads(JNIEnv* env, jc
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeInvokeCommand(JNIEnv* env, jclass,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeInvokeCommand(JNIEnv* env, jclass,
                                                                     jstring name, jstring args) {
   if (!rex::Runtime::instance()) return JNI_FALSE;
   const char* n = env->GetStringUTFChars(name, nullptr);
@@ -369,7 +369,7 @@ Ds2StateInfo ProbeDs2State(rex::memory::Memory* mem) {
 //  -1 = ainda nao inicializado (overlay usa MENU por padrao no boot)
 // game_id: 1 = Dark Souls 1, 2 = Dark Souls II.
 extern "C" JNIEXPORT jint JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativePlayControlState(JNIEnv*, jclass,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativePlayControlState(JNIEnv*, jclass,
                                                                        jint game_id) {
   auto* rt = rex::Runtime::instance();
   if (!rt || !rt->memory() || g_souls_frames.load(std::memory_order_relaxed) < 5) {
@@ -386,7 +386,7 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativePlayControlState(JNIEnv*, 
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeDebugGameState(JNIEnv* env, jclass,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeDebugGameState(JNIEnv* env, jclass,
                                                                      jint game_id) {
   auto* rt = rex::Runtime::instance();
   if (!rt || !rt->memory()) {
@@ -413,7 +413,7 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeDebugGameState(JNIEnv* env
 
 // Ferramenta de diagnostico (debug): grava um trecho da memoria virtual do guest em `path`.
 extern "C" JNIEXPORT jint JNICALL
-Java_com_dfdx047_darksouls_game_NativeGameState_nativeDumpGuestMem(JNIEnv* env, jclass,
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeDumpGuestMem(JNIEnv* env, jclass,
                                                                    jlong addr, jint size,
                                                                    jstring path) {
   auto* rt = rex::Runtime::instance();
@@ -428,4 +428,56 @@ Java_com_dfdx047_darksouls_game_NativeGameState_nativeDumpGuestMem(JNIEnv* env, 
   const size_t written = std::fwrite(p, 1, static_cast<size_t>(size), f);
   std::fclose(f);
   return static_cast<jint>(written);
+}
+
+namespace {
+std::mutex g_ach_jni_mu;
+JavaVM* g_ach_jvm = nullptr;
+jclass g_ach_cls = nullptr;
+jmethodID g_ach_mid = nullptr;
+}  // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dfdx047_bonfire_game_NativeGameState_nativeRegisterAchievementBridge(JNIEnv* env,
+                                                                                jclass cls) {
+  std::lock_guard<std::mutex> lock(g_ach_jni_mu);
+  if (!g_ach_jvm) {
+    env->GetJavaVM(&g_ach_jvm);
+  }
+  if (g_ach_cls) {
+    env->DeleteGlobalRef(g_ach_cls);
+    g_ach_cls = nullptr;
+  }
+  g_ach_cls = static_cast<jclass>(env->NewGlobalRef(cls));
+  g_ach_mid = env->GetStaticMethodID(
+      cls, "onNativeAchievementUnlocked",
+      "(IIILjava/lang/String;Ljava/lang/String;)V");
+}
+
+void SoulsNotifyAchievementUnlocked(uint32_t id, uint32_t image_id, uint32_t score,
+                                    const std::string& label, const std::string& desc) {
+  JavaVM* jvm = nullptr;
+  jclass cls = nullptr;
+  jmethodID mid = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_ach_jni_mu);
+    jvm = g_ach_jvm;
+    cls = g_ach_cls;
+    mid = g_ach_mid;
+  }
+  if (!jvm || !cls || !mid) return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    if (jvm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) return;
+    attached = true;
+  }
+  jstring jlabel = env->NewStringUTF(label.c_str());
+  jstring jdesc = env->NewStringUTF(desc.c_str());
+  env->CallStaticVoidMethod(cls, mid, static_cast<jint>(id), static_cast<jint>(image_id),
+                            static_cast<jint>(score), jlabel, jdesc);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  if (jlabel) env->DeleteLocalRef(jlabel);
+  if (jdesc) env->DeleteLocalRef(jdesc);
+  if (attached) jvm->DetachCurrentThread();
 }

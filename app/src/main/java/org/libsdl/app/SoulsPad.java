@@ -30,7 +30,7 @@ public final class SoulsPad {
         try {
             SDLControllerManager.nativeAddJoystick(
                     DEVICE_ID,
-                    "Dark Souls Touch",
+                    "Bonfire Touch",
                     "souls-touch-pad",
                     0x1209,
                     0xDF05,

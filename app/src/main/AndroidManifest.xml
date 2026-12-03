@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
-        android:name=".DarkSoulsApp"
+        android:name=".BonfireApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -22,7 +22,7 @@
         android:isGame="true"
         android:appCategory="game"
         android:localeConfig="@xml/locales_config"
-        android:theme="@style/Theme.DarkSouls">
+        android:theme="@style/Theme.Bonfire">
 
         <profileable android:shell="true" />
 
@@ -60,7 +60,7 @@
             android:name=".controls.ControlsEditorActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.DarkSouls.Editor"
+            android:theme="@style/Theme.Bonfire.Editor"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
         <provider

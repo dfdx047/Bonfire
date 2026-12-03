@@ -1,0 +1,155 @@
+From 1324074f125b3e1e26b681f4b0424ab32ce96066 Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Tue, 1 Dec 2026 08:04:51 +0000
+Subject: [PATCH 199/207] WIP 0199: Vulkan queue lock timing (NOT built or
+ tested yet)
+
+Records mutex wait and hold time for CP submit, guest output submit, paint submit and
+vkQueuePresentKHR (rex::perf::RecordQueueOp). Still missing: print in the dbz3 perf line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/rex/perf/frame_rate.h             | 15 +++++++++++++++
+ src/core/perf/frame_rate.cpp              | 16 ++++++++++++++++
+ src/graphics/vulkan/command_processor.cpp |  5 +++++
+ src/ui/vulkan/vulkan_presenter.cpp        | 13 +++++++++++++
+ 4 files changed, 49 insertions(+)
+
+diff --git a/include/rex/perf/frame_rate.h b/include/rex/perf/frame_rate.h
+index 517669b..3f5bb5c 100644
+--- a/include/rex/perf/frame_rate.h
++++ b/include/rex/perf/frame_rate.h
+@@ -106,6 +106,21 @@ struct PresentStats {
+ };
+ PresentStats& GetPresentStats();
+ 
++// DarkSoulsAndroid (0199): time spent around the Vulkan queue (one VkQueue shared, guarded by a
++// mutex, by the command processor's submissions and the presenter's paint and present). Per
++// kind: calls, total and maximum microseconds waiting for the queue mutex ("wait") and inside the
++// call holding it ("hold"). Totals since startup; the perf line every 5 s takes differences.
++enum class QueueOp : uint32_t { kCpSubmit, kGuestOutputSubmit, kPaintSubmit, kPresent, kCount };
++struct QueueOpStats {
++  std::atomic<uint64_t> calls{0};
++  std::atomic<uint64_t> wait_us{0};
++  std::atomic<uint64_t> hold_us{0};
++  std::atomic<uint64_t> max_wait_us{0};
++  std::atomic<uint64_t> max_hold_us{0};
++};
++QueueOpStats& GetQueueOpStats(QueueOp op);
++void RecordQueueOp(QueueOp op, uint64_t wait_us, uint64_t hold_us);
++
+ // Refresh rate of the display the game is on, from the platform (Android: the activity, which
+ // also picks the display mode). 0 = unknown.
+ void SetDisplayRefreshRate(float hz);
+diff --git a/src/core/perf/frame_rate.cpp b/src/core/perf/frame_rate.cpp
+index 644dbb8..6060ebf 100644
+--- a/src/core/perf/frame_rate.cpp
++++ b/src/core/perf/frame_rate.cpp
+@@ -118,6 +118,22 @@ PresentStats& GetPresentStats() {
+   return stats;
+ }
+ 
++QueueOpStats& GetQueueOpStats(QueueOp op) {
++  static QueueOpStats stats[size_t(QueueOp::kCount)];
++  return stats[std::min(size_t(op), size_t(QueueOp::kCount) - 1)];
++}
++
++void RecordQueueOp(QueueOp op, uint64_t wait_us, uint64_t hold_us) {
++  QueueOpStats& s = GetQueueOpStats(op);
++  s.calls.fetch_add(1, std::memory_order_relaxed);
++  s.wait_us.fetch_add(wait_us, std::memory_order_relaxed);
++  s.hold_us.fetch_add(hold_us, std::memory_order_relaxed);
++  uint64_t m = s.max_wait_us.load(std::memory_order_relaxed);
++  while (wait_us > m && !s.max_wait_us.compare_exchange_weak(m, wait_us, std::memory_order_relaxed)) {}
++  m = s.max_hold_us.load(std::memory_order_relaxed);
++  while (hold_us > m && !s.max_hold_us.compare_exchange_weak(m, hold_us, std::memory_order_relaxed)) {}
++}
++
+ namespace {
+ std::atomic<float> g_display_refresh_hz{0.0f};
+ std::mutex g_present_info_mutex;
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 4d95d23..d342877 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -8451,9 +8451,14 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+     }
+     VkResult submit_result;
+     {
++      // 0199: time waiting for the shared queue and inside the submission.
++      const auto souls_q0 = std::chrono::steady_clock::now();
+       ui::vulkan::VulkanDevice::Queue::Acquisition queue_acquisition =
+           vulkan_device->AcquireQueue(vulkan_device->queue_family_graphics_compute(), 0);
++      const auto souls_q1 = std::chrono::steady_clock::now();
+       submit_result = dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &submit_info, fence);
++      rex::perf::RecordQueueOp(rex::perf::QueueOp::kCpSubmit, uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(souls_q1 - souls_q0).count()),
++                               uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - souls_q1).count()));
+     }
+     if (submit_result != VK_SUCCESS) {
+       REXGPU_ERROR("Failed to submit a Vulkan command buffer");
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index c9f4f3d..1ee9849 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+ #include <cmath>
+@@ -1164,12 +1165,16 @@ bool VulkanPresenter::RefreshGuestOutputImpl(
+   {
+     VulkanSubmissionTracker::FenceAcquisition fence_acqusition(
+         guest_output_image_refresher_submission_tracker_.AcquireFenceToAdvanceSubmission());
++    const auto souls_q0 = std::chrono::steady_clock::now();
+     const VulkanDevice::Queue::Acquisition queue_acquisition =
+         vulkan_device_->AcquireQueue(vulkan_device_->queue_family_graphics_compute(), 0);
++    const auto souls_q1 = std::chrono::steady_clock::now();
+     if (dfn.vkQueueSubmit(queue_acquisition.queue(), 0, nullptr, fence_acqusition.fence()) !=
+         VK_SUCCESS) {
+       fence_acqusition.SubmissionSucceededSignalFailed();
+     }
++    rex::perf::RecordQueueOp(rex::perf::QueueOp::kGuestOutputSubmit, uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(souls_q1 - souls_q0).count()),
++                             uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - souls_q1).count()));
+   }
+ 
+   return refresher_succeeded;
+@@ -2316,8 +2321,10 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+     }
+     VkResult submit_result;
+     {
++      const auto souls_q0 = std::chrono::steady_clock::now();
+       const VulkanDevice::Queue::Acquisition queue_acquisition =
+           vulkan_device_->AcquireQueue(vulkan_device_->queue_family_graphics_compute(), 0);
++      const auto souls_q1 = std::chrono::steady_clock::now();
+       submit_result =
+           dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &submit_info, fence_acqusition.fence());
+       if (ui_fence_acquisition.fence() != VK_NULL_HANDLE && submit_result == VK_SUCCESS) {
+@@ -2326,6 +2333,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+           ui_fence_acquisition.SubmissionSucceededSignalFailed();
+         }
+       }
++      rex::perf::RecordQueueOp(rex::perf::QueueOp::kPaintSubmit, uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(souls_q1 - souls_q0).count()),
++                               uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - souls_q1).count()));
+     }
+     if (submit_result != VK_SUCCESS) {
+       REXLOG_ERROR("VulkanPresenter: Failed to submit command buffers");
+@@ -2361,9 +2370,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+   present_info.pResults = nullptr;
+   VkResult present_result;
+   {
++    const auto souls_q0 = std::chrono::steady_clock::now();
+     const VulkanDevice::Queue::Acquisition queue_acquisition =
+         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
++    const auto souls_q1 = std::chrono::steady_clock::now();
+     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
++    rex::perf::RecordQueueOp(rex::perf::QueueOp::kPresent, uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(souls_q1 - souls_q0).count()),
++                             uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - souls_q1).count()));
+   }
+   if (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) {
+     rex::perf::GetPresentStats().presents.fetch_add(1, std::memory_order_relaxed);
+-- 
+2.56.1
+

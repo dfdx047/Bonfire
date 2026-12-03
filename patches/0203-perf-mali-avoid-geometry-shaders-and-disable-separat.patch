@@ -1,0 +1,68 @@
+From 31b19bbece333df821e23466a3ace847956afc33 Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 20:26:28 +0000
+Subject: [PATCH 203/207] perf(mali): avoid geometry shaders and disable
+ separate present queue by default
+
+---
+ src/graphics/vulkan/primitive_processor.cpp | 14 ++++++++------
+ src/ui/vulkan/vulkan_presenter.cpp          |  6 ++++--
+ 2 files changed, 12 insertions(+), 8 deletions(-)
+
+diff --git a/src/graphics/vulkan/primitive_processor.cpp b/src/graphics/vulkan/primitive_processor.cpp
+index 39a76ae..e4b9e83 100644
+--- a/src/graphics/vulkan/primitive_processor.cpp
++++ b/src/graphics/vulkan/primitive_processor.cpp
+@@ -61,16 +61,18 @@ bool VulkanPrimitiveProcessor::Initialize() {
+   // compatibility testing.
+   bool geometry_shader_primitive_emulation_allowed = device_properties.geometryShader;
+   // vulkan_avoid_geometry_shaders: point sprites and quad lists without the geometry shader on
+-  // the Adreno tilers. The CPU quad path splits along the q0-q2 diagonal as a triangle list, the
+-  // geometry shader along q1-q3 - the same pixels for planar convex quads (UI, sprites).
++  // mobile tilers (Adreno and ARM Mali). The CPU quad path splits along the q0-q2 diagonal as a
++  // triangle list, the geometry shader along q1-q3 - the same pixels for planar convex quads.
++  const bool is_mali = device_properties.vendorID == 0x13B5 ||
++                       device_properties.driverID == VK_DRIVER_ID_ARM_PROPRIETARY;
+   const bool avoid_geometry_shaders =
+       REXCVAR_GET(vulkan_avoid_geometry_shaders) &&
+       (device_properties.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
+-       device_properties.driverID == VK_DRIVER_ID_MESA_TURNIP);
++       device_properties.driverID == VK_DRIVER_ID_MESA_TURNIP || is_mali);
+   if (avoid_geometry_shaders && geometry_shader_primitive_emulation_allowed) {
+     REXGPU_INFO(
+-        "VulkanPrimitiveProcessor: point sprites and quad lists without the geometry shader "
+-        "(Adreno)");
++        "VulkanPrimitiveProcessor: point sprites and quad lists without the geometry shader (%s)",
++        is_mali ? "Mali" : "Adreno");
+   }
+   bool quad_lists_supported_without_conversion =
+       geometry_shader_primitive_emulation_allowed && !avoid_geometry_shaders &&
+@@ -79,7 +81,7 @@ bool VulkanPrimitiveProcessor::Initialize() {
+       geometry_shader_primitive_emulation_allowed && !avoid_geometry_shaders &&
+       !REXCVAR_GET(vulkan_force_expand_point_sprites_in_vs);
+   bool rectangle_lists_supported_without_vs_expansion =
+-      geometry_shader_primitive_emulation_allowed &&
++      geometry_shader_primitive_emulation_allowed && !(avoid_geometry_shaders && is_mali) &&
+       !REXCVAR_GET(vulkan_force_expand_rectangle_lists_in_vs);
+ 
+   if (!InitializeCommon(
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 0e85ff7..c8ebeb8 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -101,8 +101,10 @@ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_fifo_relaxed, true, "UI/Vulkan",
+ REXCVAR_DEFINE_BOOL(souls_wait_paint_before_present, false, "UI/Vulkan",
+                     "Await paint fence outside VkQueue mutex before vkQueuePresentKHR")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+-REXCVAR_DEFINE_BOOL(souls_separate_present_queue, true, "UI/Vulkan",
+-                    "Use dedicated queue index 1 for vkQueuePresentKHR when family exposes >=2 queues")
++REXCVAR_DEFINE_BOOL(souls_separate_present_queue, false, "UI/Vulkan",
++                    "Use dedicated queue index 1 for vkQueuePresentKHR when family exposes >=2 queues "
++                    "(disabled by default: on multi-queue Mali GPUs it lets CP run ahead and drop "
++                    "half of presented frames)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ REXCVAR_DEFINE_BOOL(souls_async_present, false, "UI/Vulkan",
+                     "Await paint completion fence and call vkQueuePresentKHR on a dedicated worker "
+-- 
+2.56.1
+

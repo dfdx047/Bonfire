@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Dark Souls</string>
+    <string name="app_name">Bonfire</string>
     <string name="port_subtitle">Port de Xbox 360</string>
 
     <string name="bonfire_start">INICIAR</string>
@@ -29,7 +29,7 @@
     <string name="tab_system">Sistema</string>
     <string name="tab_debug">Depuración</string>
     <string name="tab_about">Acerca de</string>
-    <string name="more_system_sub">Tema, idioma, copias de partidas y exportación de registros</string>
+    <string name="more_system_sub">Tema, idioma, audio del lanzador, partidas y registros</string>
     <string name="more_debug_sub">Registros GPU, captura de cuadros y optimizaciones Xenos</string>
     <string name="more_about_sub">Versión, proyecto ReXGlue, créditos y comunidad</string>
 
@@ -286,4 +286,98 @@
     <string name="ctl_legend_r3">Fijar objetivo (Lock-On) / Centrar cámara</string>
     <string name="ctl_legend_dpad">↑ Magia · ↓ Objeto · ← Arma Izq. · → Arma Der.</string>
     <string name="ctl_legend_start_back">Menú de equipo / Gestos</string>
+
+    <!-- Perfil, logros y leyenda de navegacion -->
+    <string name="bonfire_profile">Perfil</string>
+    <string name="nav_hint_game">Juego</string>
+    <string name="nav_hint_move">Mover</string>
+    <string name="nav_hint_select">Aceptar</string>
+    <string name="nav_hint_achievements">Logros</string>
+    <string name="nav_hint_settings">Ajustes</string>
+    <string name="nav_hint_tab">Pestañas</string>
+
+    <string name="ach_title">Logros</string>
+    <string name="ach_progress_fmt">%1$d / %2$d (%3$d%%)</string>
+    <string name="ach_hint_filter">Filtro</string>
+    <string name="ach_hint_secrets">Secretos</string>
+    <string name="ach_filter_all">Todos</string>
+    <string name="ach_filter_unlocked">Obtenidos</string>
+    <string name="ach_filter_locked">Bloqueados</string>
+    <string name="ach_not_imported">Importa %1$s en Juegos para leer la lista oficial de logros del XEX.</string>
+    <string name="ach_empty_filter">No hay logros en este filtro todavía.</string>
+    <string name="ach_secret_title">Logro secreto</string>
+    <string name="ach_secret_desc">Sigue jugando para revelar detalles o toca el icono del ojo arriba.</string>
+    <string name="ach_secret_badge">Secreto</string>
+    <string name="ach_unlocked_at">Obtenido el %1$s</string>
+    <string name="ach_toast_header">Logro desbloqueado</string>
+
+    <!-- Menu lateral en juego -->
+    <string name="ingame_menu_subtitle">Ajustes rápidos en tiempo real</string>
+    <string name="ingame_tab_graphics">Gráficos</string>
+    <string name="ingame_tab_controls">Controles</string>
+    <string name="ingame_tab_session">Sesión</string>
+    <string name="ingame_layout">Diseño en pantalla</string>
+    <string name="ingame_layout_combat">Combate</string>
+    <string name="ingame_layout_menu">Menús</string>
+    <string name="ingame_layout_full">Completo</string>
+    <string name="ingame_resume">Reanudar juego</string>
+    <string name="ingame_resume_sub">Vuelve inmediatamente a la partida</string>
+    <string name="ingame_export_logs">Exportar registros</string>
+    <string name="ingame_export_logs_sub">Genera y comparte el paquete .zip de esta sesión</string>
+    <string name="ingame_exit_bonfire">Volver a la Hoguera</string>
+    <string name="ingame_exit_bonfire_sub">Cierra el juego y regresa al lanzador</string>
+    <string name="ingame_exit_confirm">Confirmar salida</string>
+    <string name="ingame_exit_confirm_sub">Toca o pulsa A otra vez para salir</string>
+    <string name="ingame_legend_gamepad">LB/RB Pestaña · ↑↓ Mover · ←→/A Cambiar · B Reanudar</string>
+    <string name="ingame_legend_touch">Cambios aplicados en tiempo real · Toca fuera para reanudar</string>
+
+    <string name="ingame_hint_fps_live">Se aplica al instante sin reiniciar</string>
+    <string name="ingame_hint_fps_ds1">La física de Dark Souls 1 fija 30 FPS</string>
+    <string name="ingame_hint_fg">Interpolación ZeroFG en tiempo real</string>
+    <string name="ingame_hint_upscaler">Filtro de reescalado en Vulkan</string>
+    <string name="ingame_hint_sharpness">Intensidad de nitidez del filtro activo</string>
+    <string name="ingame_hint_fxaa">Suavizado de bordes en posproceso</string>
+    <string name="ingame_hint_aniso">Nitidez de texturas en ángulos oblicuos</string>
+    <string name="ingame_hint_aspect">Mantiene 16:9 original o llena la pantalla</string>
+    <string name="ingame_hint_fps_meter">Muestra FPS y tiempos de cuadro en la esquina</string>
+    <string name="ingame_hint_volume">Volumen general del juego y de logros</string>
+    <string name="ingame_hint_restart">Guardado · se aplica en el próximo inicio</string>
+    <string name="ingame_hint_touch_mode">Automático oculta al usar mando físico</string>
+    <string name="ingame_hint_auto_switch">Alterna Combate y Menú según el juego</string>
+    <string name="ingame_hint_layout">Fuerza el diseño actual de botones táctiles</string>
+    <string name="ingame_hint_opacity">Transparencia de los controles en pantalla</string>
+    <string name="ingame_hint_scale">Tamaño proporcional de los botones táctiles</string>
+    <string name="ingame_hint_directional">Palanca analógica o cruceta direccional</string>
+    <string name="ingame_hint_style">Estilo visual de los botones táctiles</string>
+    <string name="ingame_hint_badges">Símbolos mostrados en los botones de acción</string>
+    <string name="ingame_hint_camera_mode">Arrastre directo o palanca derecha virtual</string>
+    <string name="ingame_hint_camera_sens">Velocidad al girar la cámara por toque</string>
+    <string name="ingame_hint_deadzone">Zona muerta de los sticks del mando físico</string>
+    <string name="ingame_hint_vibration">Vibración nativa del mando físico</string>
+    <string name="ingame_hint_haptics">Pulso suave al tocar botones en pantalla</string>
+    <string name="ingame_hint_pause_menu">Pausa la simulación mientras el menú está abierto</string>
+    <string name="ingame_hint_hide_pills">Oculta los botones compactos superiores</string>
+    <string name="ingame_hint_edit_layout">Reposiciona y redimensiona cada botón</string>
+    <string name="ingame_hint_verbose_log">Registra más detalles para diagnóstico</string>
+    <string name="ingame_hint_perf_log">Guarda métricas de GPU en el log cada 5 s</string>
+
+    <!-- Audio del lanzador -->
+    <string name="launcher_audio_title">Audio del lanzador</string>
+    <string name="launcher_audio_sub">Música ambiental en bucle continuo y efectos sonoros al cambiar o iniciar Dark Souls y Dark Souls II.</string>
+    <string name="launcher_audio_music">Música ambiental</string>
+    <string name="launcher_audio_music_sub">Suena suavemente en bucle mientras el lanzador está abierto</string>
+    <string name="launcher_audio_music_vol">Volumen de la música</string>
+    <string name="launcher_audio_sfx">Efectos sonoros</string>
+    <string name="launcher_audio_sfx_sub">Sonidos al cambiar la portada seleccionada y al entrar al juego</string>
+    <string name="launcher_audio_sfx_vol">Volumen de efectos</string>
+    <string name="launcher_sound_theme">Música del lanzador</string>
+    <string name="launcher_sound_switch">Sonido al cambiar de juego</string>
+    <string name="launcher_sound_enter">Sonido al entrar al juego</string>
+    <string name="launcher_audio_default">Predeterminado</string>
+    <string name="launcher_audio_change">Cambiar</string>
+    <string name="launcher_audio_preview">Escuchar</string>
+    <string name="launcher_audio_restore">Restaurar</string>
+    <string name="launcher_audio_import_ok">Audio aplicado: %1$s</string>
+    <string name="launcher_audio_import_err">Error al importar audio: %1$s</string>
+    <string name="launcher_audio_reset_ok">Audio restaurado al predeterminado.</string>
 </resources>

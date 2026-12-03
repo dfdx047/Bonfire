@@ -1,0 +1,263 @@
+From 341063d6f4c82047bf01a050455bd49956162354 Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 23:41:56 +0000
+Subject: [PATCH 206/207] ui,zerofg: fix ZeroFG cadence, 1080p cap, compat
+ backend, SDL idle spin, and Android surface lifecycle
+
+---
+ include/rex/ui/presenter.h          |  6 +++++
+ include/rex/ui/surface_android.h    |  6 +++--
+ src/ui/presenter.cpp                | 34 +++++++++++++++++++++------
+ src/ui/surface_android.cpp          | 14 +++++++++++
+ src/ui/vulkan/vulkan_presenter.cpp  | 36 ++++++++++++++++++++++-------
+ src/ui/window_sdl.cpp               | 14 +++++++++++
+ src/ui/windowed_app_context_sdl.cpp |  5 ++++
+ 7 files changed, 98 insertions(+), 17 deletions(-)
+
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+index 7bda64b..55fd3a7 100644
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -944,6 +944,12 @@ class Presenter {
+   // connection as the next successful reconnection should be followed by a
+   // repaint request anyway.
+   std::atomic<bool> ui_thread_paint_requested_{false};
++  // Track guest output refreshes so UI ticks never re-present the same frame
++  // while the guest is actively producing frames (preserves ZeroFG cadence and
++  // eliminates redundant 60/120 Hz FSR+ImGui repaints when debug_overlay is on).
++  std::atomic<uint64_t> guest_output_refresh_count_{0};
++  std::atomic<int64_t> guest_output_refresh_time_ns_{0};
++  uint64_t ui_painted_guest_output_refresh_count_ = 0;
+ 
+   std::mutex guest_output_paint_config_mutex_;
+   // UI thread: writable, guest output thread: read-only.
+diff --git a/include/rex/ui/surface_android.h b/include/rex/ui/surface_android.h
+index f921b7e..64b3a02 100644
+--- a/include/rex/ui/surface_android.h
++++ b/include/rex/ui/surface_android.h
+@@ -17,8 +17,10 @@ namespace ui {
+ 
+ class AndroidNativeWindowSurface final : public Surface {
+  public:
+-  explicit AndroidNativeWindowSurface(ANativeWindow* window, SDL_Window* sdl_window)
+-      : window_(window), sdl_window_(sdl_window) {}
++  // X360-0206: keep our own ANativeWindow reference so surfaceDestroyed on the Java thread
++  // cannot free the window before the UI thread disconnects the presenter.
++  explicit AndroidNativeWindowSurface(ANativeWindow* window, SDL_Window* sdl_window);
++  ~AndroidNativeWindowSurface() override;
+   TypeIndex GetType() const override { return kTypeIndex_AndroidNativeWindow; }
+   ANativeWindow* window() const { return window_; }
+ 
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index deb18a7..85414bf 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cctype>
++#include <chrono>
+ #include <utility>
+ 
+ #include <rex/assert.h>
+@@ -396,13 +397,26 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+       // doesn't limit the frame rate.
+       WaitForUITickFromUIThread();
+ 
+-      paint_result = PaintAndPresent(draw_ui);
+-      if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedOutdated) {
+-        // Request another PaintFromUIThread which will try to recover from the
+-        // outdated connection in the next frame (not immediately, so the
+-        // windowing system has some time to prepare what may be required to
+-        // recover from it, such as to send a resize event).
+-        request_repaint_immediately = true;
++      // While the guest is actively producing frames, never re-present the same
++      // guest frame from an unthrottled UI tick (fixes redundant 60/120 Hz FSR+ImGui
++      // repaints when debug_overlay is on and preserves ZeroFG generated/real cadence).
++      const uint64_t guest_refreshes =
++          guest_output_refresh_count_.load(std::memory_order_acquire);
++      const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                 std::chrono::steady_clock::now().time_since_epoch())
++                                 .count();
++      constexpr int64_t kGuestOutputLiveNs = 100'000'000;  // 100 ms
++      if (!force_paint && guest_refreshes &&
++          guest_refreshes == ui_painted_guest_output_refresh_count_ &&
++          now_ns - guest_output_refresh_time_ns_.load(std::memory_order_relaxed) <
++              kGuestOutputLiveNs) {
++        // Wait for the next RefreshGuestOutput wake instead of re-presenting.
++      } else {
++        ui_painted_guest_output_refresh_count_ = guest_refreshes;
++        paint_result = PaintAndPresent(draw_ui);
++        if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedOutdated) {
++          request_repaint_immediately = true;
++        }
+       }
+     }
+     // If can't paint anymore, notify the paint mode refresh below (which is not
+@@ -505,6 +519,12 @@ bool Presenter::RefreshGuestOutput(
+       last_acquired_and_ready,
+       (last_acquired_and_ready & 3) | (guest_output_mailbox_writable_ << 2),
+       std::memory_order_acq_rel, std::memory_order_relaxed)) {}
++  guest_output_refresh_time_ns_.store(
++      std::chrono::duration_cast<std::chrono::nanoseconds>(
++          std::chrono::steady_clock::now().time_since_epoch())
++          .count(),
++      std::memory_order_relaxed);
++  guest_output_refresh_count_.fetch_add(1, std::memory_order_release);
+   // Now, it's known that `ready == writable` on the host presentation side.
+   // Take the next `writable` with this assumption about its current value in
+   // mind.
+diff --git a/src/ui/surface_android.cpp b/src/ui/surface_android.cpp
+index 5c712dc..5477780 100644
+--- a/src/ui/surface_android.cpp
++++ b/src/ui/surface_android.cpp
+@@ -14,6 +14,20 @@
+ namespace rex {
+ namespace ui {
+ 
++AndroidNativeWindowSurface::AndroidNativeWindowSurface(ANativeWindow* window,
++                                                       SDL_Window* sdl_window)
++    : window_(window), sdl_window_(sdl_window) {
++  if (window_) {
++    ANativeWindow_acquire(window_);
++  }
++}
++
++AndroidNativeWindowSurface::~AndroidNativeWindowSurface() {
++  if (window_) {
++    ANativeWindow_release(window_);
++  }
++}
++
+ bool AndroidNativeWindowSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const {
+   if (window_) {
+     const int32_t w = ANativeWindow_getWidth(window_);
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index c8ebeb8..97e97ea 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -122,8 +122,8 @@ REXCVAR_DEFINE_STRING(souls_zerofg_mode, "off", "UI/Presenter",
+                       "ZeroFG v1.1.0 frame generation mode: off, reallyzero (fast), zero (quality)")
+     .allowed({"off", "reallyzero", "zero"})
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+-REXCVAR_DEFINE_INT32(souls_zerofg_max_height, 720, "UI/Presenter",
+-                     "Maximum working height for ZeroFG (720 = balanced GPU/quality; 0 = native)")
++REXCVAR_DEFINE_INT32(souls_zerofg_max_height, 1080, "UI/Presenter",
++                     "Maximum working height for ZeroFG (1080 = native 1080p / no FSR toggle on 1440p; 0 = native)")
+     .range(0, 2160)
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
+@@ -1866,16 +1866,19 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+     }
+     rex::perf::GetPresentStats().generated.fetch_add(1, std::memory_order_relaxed);
+     rex::perf::GetPresentStats().shown.fetch_add(1, std::memory_order_relaxed);  // SwordMan 0185
+-    // When running 30->60 FPS on a 120 Hz display, FIFO spaces consecutive presents by 1 vblank
+-    // (8.3 ms) instead of 2 vblanks (16.7 ms). Pace the real frame by ~half a game frame so the
+-    // generated and real frames land evenly spaced on 120 Hz displays.
++    // Pace the real frame half a game frame after the generated frame.
++    // On Android, swapchains often have 4 images (e.g. Odin 3), so vkAcquireNextImageKHR
++    // does NOT block for vblank after a single FIFO present; without pacing, generated
++    // and real frames submit back-to-back in <1 ms instead of one per display refresh.
++    // On 3-image FIFO where vkAcquireNextImageKHR already waited a vblank, elapsed >= target_gap
++    // so sleep_for is skipped automatically.
+     const int32_t display_override = REXCVAR_GET(dbz3_frame_interpolation_display_hz);
+     const float display_hz =
+         display_override > 0 ? float(display_override) : rex::perf::GetDisplayRefreshRate();
+     const std::string fps_lim_str = rex::cvar::GetFlagByName("souls_fps_limit");
+     const int fps_lim = fps_lim_str.empty() ? 0 : std::atoi(fps_lim_str.c_str());
+     const double eff_fps = fps_lim > 0 ? double(fps_lim) : 30.0;
+-    if (display_hz >= float(3.5 * eff_fps)) {
++    if (display_hz >= float(1.8 * eff_fps)) {
+       const auto target_gap = std::chrono::microseconds(
+           std::max<int64_t>(0, int64_t(1000000.0 / (2.0 * eff_fps)) - 2000));
+       const auto elapsed = std::chrono::steady_clock::now() - gen_present_start;
+@@ -2007,6 +2010,15 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+         draw_command_buffer, current_paint_submission_index, *guest_output_image,
+         mode == Dbz3PaintMode::kGenerated);
+     if (mode == Dbz3PaintMode::kGenerated && generated) {
++      // Keep the same upscaler path as the real frame when ZeroFG worked at a capped height
++      // (e.g. 1440p real -> 1080p swapchain uses Bilinear; if generated is smaller than swapchain
++      // while real is >= swapchain, force Bilinear so FSR doesn't toggle on/off every other frame).
++      if (source.image->extent().width >= paint_context_.swapchain_extent.width &&
++          source.image->extent().height >= paint_context_.swapchain_extent.height &&
++          (generated->extent().width < paint_context_.swapchain_extent.width ||
++           generated->extent().height < paint_context_.swapchain_extent.height)) {
++        guest_output_paint_config.SetEffect(GuestOutputPaintConfig::Effect::kBilinear);
++      }
+       guest_output_properties.frontbuffer_width = generated->extent().width;
+       guest_output_properties.frontbuffer_height = generated->extent().height;
+       guest_output_image = std::move(generated);
+@@ -3111,8 +3123,16 @@ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestO
+               ci.vulkan.device = vulkan_device_->device();
+               ci.vulkan.get_instance_proc_addr = ifn.vkGetInstanceProcAddr;
+               ci.mode = (zfg_mode == "zero") ? zerofg::Mode::kZero : zerofg::Mode::kReallyZero;
++              // Use Backend::kCompat on Mali (0x13B5) and Qualcomm proprietary Adreno drivers
++              // (0x5143 without Turnip/Freedreno) to avoid subgroup/int16 compute flicker/corruption.
+               const bool is_mali = dev_props.vendorID == 0x13B5u;
+-              ci.backend = is_mali ? zerofg::Backend::kCompat : zerofg::Backend::kAuto;
++              const std::string dev_name(dev_props.deviceName);
++              const bool is_turnip = dev_name.find("Turnip") != std::string::npos ||
++                                     dev_name.find("turnip") != std::string::npos ||
++                                     dev_name.find("Freedreno") != std::string::npos ||
++                                     dev_name.find("Purple") != std::string::npos;
++              const bool use_compat = is_mali || (dev_props.vendorID == 0x5143u && !is_turnip);
++              ci.backend = use_compat ? zerofg::Backend::kCompat : zerofg::Backend::kAuto;
+               ci.frame_context_count = Dbz3FrameInterp::kSlots;
+               ci.capabilities.effective_api_version = dev_props.apiVersion;
+               ci.capabilities.synchronization2_enabled = true;
+@@ -3149,7 +3169,7 @@ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestO
+                   fi.history_valid = false;
+                   fi.zfg_seq = 0;
+                   REXLOG_INFO("ZeroFG v1.1.0: modo '{}' pronto ({:.0f} Hz, backend={})", zfg_mode,
+-                              display_hz, is_mali ? "compat(mali)" : "auto");
++                              display_hz, use_compat ? "compat" : "auto");
+                 }
+               }
+             }
+diff --git a/src/ui/window_sdl.cpp b/src/ui/window_sdl.cpp
+index bf32640..aa62eb7 100644
+--- a/src/ui/window_sdl.cpp
++++ b/src/ui/window_sdl.cpp
+@@ -558,9 +558,23 @@ void WindowSDL::HandleWindowEvent(SDL_Event& event) {
+       OnPaint(true);
+       break;
+     case SDL_EVENT_WINDOW_MINIMIZED:
++#if REX_PLATFORM_ANDROID
++      // X360-0206: detach presenter from destroyed ANativeWindow on background.
++      REXLOG_INFO("dbz3: segundo plano: superficie de apresentacao desligada");
++      OnSurfaceChanged(false);
++#endif
+       OnMinimized(destruction_receiver);
+       break;
+     case SDL_EVENT_WINDOW_RESTORED:
++#if REX_PLATFORM_ANDROID
++      // X360-0206: reattach presenter to the recreated ANativeWindow on foreground.
++      OnSurfaceChanged(true);
++      REXLOG_INFO("dbz3: primeiro plano: superficie de apresentacao {}",
++                  HasSurface() ? "recriada" : "indisponivel");
++      if (HasSurface()) {
++        OnPaint(true);
++      }
++#endif
+       OnRestored(destruction_receiver);
+       break;
+     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+diff --git a/src/ui/windowed_app_context_sdl.cpp b/src/ui/windowed_app_context_sdl.cpp
+index dc0b4c2..453cd79 100644
+--- a/src/ui/windowed_app_context_sdl.cpp
++++ b/src/ui/windowed_app_context_sdl.cpp
+@@ -56,6 +56,11 @@ bool SDLWindowedAppContext::Initialize() {
+   }
+   const char* video_driver_in_use = SDL_GetCurrentVideoDriver();
+   REXLOG_INFO("SDL video driver: {}", video_driver_in_use ? video_driver_in_use : "unknown");
++#if REX_PLATFORM_ANDROID
++  // X360-0421: SDL's Android SDL_WaitEvent pumps with a new poll sentinel on every pass,
++  // posting a wake to the very thread about to wait and spinning the UI thread at 99% CPU.
++  SDL_SetEventEnabled(SDL_EVENT_POLL_SENTINEL, false);
++#endif
+   uint32_t first = SDL_RegisterEvents(2);
+   if (first == 0) {
+     REXLOG_ERROR("SDL_RegisterEvents failed: {}", SDL_GetError());
+-- 
+2.56.1
+

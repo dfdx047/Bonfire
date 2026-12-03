@@ -1,0 +1,326 @@
+From ffe6920202cf373e53c91deb85e7cf0fdd07083e Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 23:41:56 +0000
+Subject: [PATCH 207/207] android: fix exit pthread_gettid_np abort, guest APC
+ delivery, prime-core pinning, and 10 ms AAudio
+
+---
+ src/audio/sdl/sdl_audio_driver.cpp |   5 +
+ src/core/threading_posix.cpp       | 203 ++++++++++++++++++++++++++++-
+ 2 files changed, 202 insertions(+), 6 deletions(-)
+
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+index 1ad5651..6b70935 100644
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -222,6 +222,11 @@ SDLAudioDriver::~SDLAudioDriver() {
+ bool SDLAudioDriver::Initialize() {
+   // Set audio category for proper OS audio handling
+   SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
++#if REX_PLATFORM_ANDROID
++  // X360-0422: 10 ms stereo MMAP AAudio callbacks (cuts ~130 ms latency on Snapdragon 8 Elite).
++  SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
++  SDL_SetHint(SDL_HINT_AUDIO_CHANNELS, "2");
++#endif
+ 
+   // Set app name for audio device identification
+   SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "rexglue");
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+index e88e009..dad8007 100644
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -53,10 +53,25 @@ REXCVAR_DEFINE_INT32(swordman_wait_spin_us, 0, "SwordMan",
+ #include <sched.h>
+ 
+ #if REX_PLATFORM_ANDROID
++#include <dirent.h>
+ #include <dlfcn.h>
+ 
++#include <cstdlib>
++#include <fstream>
++#include <sstream>
++#include <thread>
++#include <unordered_map>
++
+ #include <rex/main_android.h>
+ #include <rex/string.h>
++
++// X360-0416: Pin GPU Commands to prime cluster on Snapdragon 8 Elite (cores 6-7) etc.
++REXCVAR_DEFINE_STRING(android_thread_cores, "auto", "Kernel",
++                      "Pins this process's threads to cores by thread name. auto puts the "
++                      "GPU command decoder on the fastest cores where two or more of them "
++                      "form their own cluster (Snapdragon 8 Elite); otherwise entries "
++                      "NAME=CORES separated by semicolons")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ #endif
+ 
+ #if REX_PLATFORM_LINUX
+@@ -80,7 +95,157 @@ static void* android_libc_;
+ // API 26+.
+ static int (*android_pthread_getname_np_)(pthread_t pthread, char* buf, size_t n);
+ 
++namespace {
++uint64_t ParseCoreList(const std::string& list) {
++  uint64_t mask = 0;
++  std::stringstream parts(list);
++  for (std::string part; std::getline(parts, part, ',');) {
++    const size_t dash = part.find('-');
++    char* end = nullptr;
++    const unsigned long first = std::strtoul(part.c_str(), &end, 10);
++    unsigned long last = first;
++    if (dash != std::string::npos) last = std::strtoul(part.c_str() + dash + 1, &end, 10);
++    if (end == part.c_str() || first > last || last > 63) return 0;
++    for (unsigned long cpu = first; cpu <= last; cpu++) mask |= uint64_t(1) << cpu;
++  }
++  return mask;
++}
++
++cpu_set_t MaskToSet(uint64_t mask) {
++  cpu_set_t set;
++  CPU_ZERO(&set);
++  for (int cpu = 0; cpu < 64; cpu++) {
++    if (mask & (uint64_t(1) << cpu)) CPU_SET(cpu, &set);
++  }
++  return set;
++}
++
++struct ThreadCoreRules {
++  std::string value;
++  std::vector<std::pair<std::string, uint64_t>> entries;
++  uint64_t others = 0;
++};
++
++std::string AutoThreadCores() {
++  std::vector<uint32_t> capacities;
++  for (uint32_t cpu = 0; cpu < 64; ++cpu) {
++    std::ifstream file("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cpu_capacity");
++    uint32_t capacity = 0;
++    if (!(file >> capacity)) break;
++    capacities.push_back(capacity);
++  }
++  if (capacities.empty()) return {};
++  const uint32_t largest = *std::max_element(capacities.begin(), capacities.end());
++  std::string top;
++  size_t top_count = 0;
++  for (size_t cpu = 0; cpu < capacities.size(); ++cpu) {
++    if (capacities[cpu] == largest) {
++      top += (top.empty() ? "" : ",") + std::to_string(cpu);
++      top_count++;
++    }
++  }
++  if (top_count < 2 || top_count == capacities.size()) return {};
++  return "GPU_Commands=" + top;
++}
++
++ThreadCoreRules ParseThreadCoreRules(const std::string& value) {
++  ThreadCoreRules rules;
++  rules.value = value;
++  std::stringstream items(value == "auto" ? AutoThreadCores() : value);
++  for (std::string item; std::getline(items, item, ';');) {
++    const size_t equals = item.rfind('=');
++    if (equals == std::string::npos || equals == 0) continue;
++    const uint64_t mask = ParseCoreList(item.substr(equals + 1));
++    if (!mask) {
++      REXSYS_WARN("android_thread_cores: bad core list in '{}'", item);
++      continue;
++    }
++    const std::string name = item.substr(0, equals);
++    if (name == "*") {
++      rules.others = mask;
++    } else {
++      rules.entries.emplace_back(name, mask);
++    }
++  }
++  return rules;
++}
++
++uint64_t ThreadCoreMask(const ThreadCoreRules& rules, std::string_view name) {
++  for (const auto& [prefix, mask] : rules.entries) {
++    if (name.size() >= prefix.size() &&
++        std::equal(prefix.begin(), prefix.end(), name.begin(),
++                   [](char p, char c) { return p == c || (p == '_' && c == ' '); })) {
++      return mask;
++    }
++  }
++  return rules.others;
++}
++
++std::mutex android_thread_cores_mutex_;
++ThreadCoreRules android_thread_cores_rules_;
++std::unordered_map<pid_t, cpu_set_t> android_thread_cores_saved_;
++
++int PinThreadLocked(pid_t tid, uint64_t mask) {
++  if (tid <= 0) return 0;
++  auto saved = android_thread_cores_saved_.find(tid);
++  if (mask) {
++    if (saved == android_thread_cores_saved_.end()) {
++      cpu_set_t original;
++      if (sched_getaffinity(tid, sizeof(original), &original) != 0) return 0;
++      android_thread_cores_saved_.emplace(tid, original);
++    }
++    const cpu_set_t set = MaskToSet(mask);
++    return sched_setaffinity(tid, sizeof(set), &set) == 0 ? 1 : 0;
++  }
++  if (saved != android_thread_cores_saved_.end()) {
++    sched_setaffinity(tid, sizeof(saved->second), &saved->second);
++    android_thread_cores_saved_.erase(saved);
++    return -1;
++  }
++  return 0;
++}
++
++void ApplyAndroidThreadCores(const std::string& value) {
++  std::lock_guard lock(android_thread_cores_mutex_);
++  android_thread_cores_rules_ = ParseThreadCoreRules(value);
++  DIR* tasks = opendir("/proc/self/task");
++  if (!tasks) return;
++  size_t pinned = 0, restored = 0;
++  while (const dirent* entry = readdir(tasks)) {
++    const pid_t tid = pid_t(std::atoi(entry->d_name));
++    if (tid <= 0) continue;
++    std::ifstream comm_file("/proc/self/task/" + std::string(entry->d_name) + "/comm");
++    std::string comm;
++    std::getline(comm_file, comm);
++    const int result = PinThreadLocked(tid, ThreadCoreMask(android_thread_cores_rules_, comm));
++    pinned += result > 0;
++    restored += result < 0;
++  }
++  closedir(tasks);
++  REXSYS_INFO("android_thread_cores '{}': {} threads pinned, {} restored", value, pinned,
++              restored);
++}
++}  // namespace
++
++static bool PinAndroidNamedThread(pid_t tid, std::string_view name) {
++  if (tid <= 0) return false;
++  const std::string value = REXCVAR_GET(android_thread_cores);
++  std::lock_guard lock(android_thread_cores_mutex_);
++  if (android_thread_cores_rules_.value != value) {
++    android_thread_cores_rules_ = ParseThreadCoreRules(value);
++  }
++  const uint64_t mask = ThreadCoreMask(android_thread_cores_rules_, name);
++  if (PinThreadLocked(tid, mask) <= 0) return false;
++  REXSYS_INFO("android_thread_cores: thread '{}' on cores {:#x}", name, mask);
++  return true;
++}
++
+ void AndroidInitialize() {
++  rex::cvar::RegisterChangeCallback("android_thread_cores",
++                                    [](std::string_view, std::string_view value) {
++                                      std::thread(ApplyAndroidThreadCores, std::string(value))
++                                          .detach();
++                                    });
+   if (rex::GetAndroidApiLevel() >= 26) {
+     android_libc_ = dlopen("libc.so", RTLD_NOW);
+     assert_not_null(android_libc_);
+@@ -899,6 +1064,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+     sem_init(&suspend_sem_, 0, 0);
+ #endif
+ #if REX_PLATFORM_ANDROID
++    android_tid_.store(gettid(), std::memory_order_release);
+     android_pre_api_26_name_[0] = '\0';
+ #endif
+   }
+@@ -945,6 +1111,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+     sem_init(&suspend_sem_, 0, 0);
+ #endif
+ #if REX_PLATFORM_ANDROID
++    android_tid_.store(gettid(), std::memory_order_release);
+     android_pre_api_26_name_[0] = '\0';
+ #endif
+   }
+@@ -997,6 +1164,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+ #endif
+ #if REX_PLATFORM_ANDROID
+       SetAndroidPreApi26Name(name);
++      PinAndroidNamedThread(android_tid_.load(std::memory_order_acquire), name);
+ #endif
+     }
+   }
+@@ -1031,8 +1199,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
+ #else
+     cpu_set_t cpu_set;
+ #if REX_PLATFORM_ANDROID
+-    if (sched_getaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
+-      assert_always();
++    const pid_t tid = android_tid_.load(std::memory_order_acquire);
++    if (tid <= 0 || sched_getaffinity(tid, sizeof(cpu_set_t), &cpu_set) != 0) {
++      return 0;
+     }
+ #else
+     if (pthread_getaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
+@@ -1064,8 +1233,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       }
+     }
+ #if REX_PLATFORM_ANDROID
+-    if (sched_setaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
+-      assert_always();
++    const pid_t tid = android_tid_.load(std::memory_order_acquire);
++    if (tid > 0) {
++      sched_setaffinity(tid, sizeof(cpu_set_t), &cpu_set);
+     }
+ #else
+     if (pthread_setaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
+@@ -1132,8 +1302,20 @@ class PosixCondition<Thread> : public PosixConditionBase {
+     sigval value{};
+     value.sival_ptr = this;
+ #if REX_PLATFORM_ANDROID
+-    int result = sigqueue(pthread_gettid_np(thread_),
+-                          GetSystemSignal(SignalType::kThreadUserCallback), value);
++    const pid_t tid = android_tid_.load(std::memory_order_acquire);
++    if (tid <= 0) {
++      return;
++    }
++    // X360-0414 + safe exit: sigqueue() expects a PID, not a TID (so it failed with ESRCH
++    // and dropped every guest APC). rt_tgsigqueueinfo delivers directly to tid with sigval
++    // and returns ESRCH cleanly if the thread just exited (never aborting bionic).
++    siginfo_t si{};
++    si.si_signo = GetSystemSignal(SignalType::kThreadUserCallback);
++    si.si_code = SI_QUEUE;
++    si.si_pid = getpid();
++    si.si_uid = getuid();
++    si.si_value = value;
++    int result = static_cast<int>(syscall(SYS_rt_tgsigqueueinfo, getpid(), tid, si.si_signo, &si));
+ #else
+     int result = pthread_sigqueue(thread_, GetSystemSignal(SignalType::kThreadUserCallback), value);
+ #endif
+@@ -1301,6 +1483,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
+   std::deque<std::function<void()>> user_callbacks_;
+   std::atomic<bool> has_pending_user_callbacks_{false};
+ #if REX_PLATFORM_ANDROID
++  // Cached Linux TID so Android bionic never aborts calling pthread_gettid_np() on an exited thread.
++  std::atomic<pid_t> android_tid_{0};
+   // Name accessible via name() on Android before API 26 which added
+   // pthread_getname_np.
+   mutable std::mutex android_pre_api_26_name_mutex_;
+@@ -1702,6 +1886,9 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+   current_thread_condition_ = &thread->handle_;
+   {
+     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
++#if REX_PLATFORM_ANDROID
++    thread->handle_.android_tid_.store(gettid(), std::memory_order_release);
++#endif
+     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;
+     // Arm the suspend counter in the SAME critical section that publishes the
+     // started state. Resume() only waits for state_ != kUninitialized, so if it
+@@ -1724,6 +1911,9 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+ 
+   {
+     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
++#if REX_PLATFORM_ANDROID
++    thread->handle_.android_tid_.store(0, std::memory_order_release);
++#endif
+     thread->handle_.state_ = State::kFinished;
+   }
+ 
+@@ -1802,6 +1992,7 @@ void set_current_thread_name(const std::string_view name) {
+   if (!android_pthread_getname_np_ && current_thread_) {
+     current_thread_->condition().SetAndroidPreApi26Name(name);
+   }
++  PinAndroidNamedThread(gettid(), name);
+ #endif
+ }
+ 
+-- 
+2.56.1
+

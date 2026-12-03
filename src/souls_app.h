@@ -9,11 +9,15 @@
 #include <rex/logging.h>
 #include <rex/rex_app.h>
 #include <rex/runtime.h>
+#include <rex/system/achievement_manager.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/content_manager.h>
+#include <rex/ui/overlay/achievement_notification.h>
 
 #if defined(__ANDROID__)
 #include <rex/main_android.h>
+void SoulsNotifyAchievementUnlocked(uint32_t id, uint32_t image_id, uint32_t score,
+                                    const std::string& label, const std::string& desc);
 #endif
 
 // Base comum para Dark Souls 1 (ds1) e Dark Souls II (ds2) no ReXGlue Android.
@@ -61,6 +65,16 @@ class SoulsApp : public rex::ReXApp {
     }
   }
 
+  std::unique_ptr<rex::ui::AchievementNotificationDialog>
+  CreateAchievementNotificationDialog() override {
+#if defined(__ANDROID__)
+    // Suppress the overlapping ImGui toast; Android displays a native themed floating banner + chime.
+    return nullptr;
+#else
+    return rex::ReXApp::CreateAchievementNotificationDialog();
+#endif
+  }
+
   void OnPostSetup() override {
     rex::cvar::SetFlagByName("gpu_allow_invalid_fetch_constants", "true");
     // Auto-install any Xbox 360 STFS DLC / Compatibility Pack packages placed in <game>/dlc or <user_data>/dlc.
@@ -90,6 +104,14 @@ class SoulsApp : public rex::ReXApp {
           check_dir(game_data_root() / "dlc");
           check_dir(user_data_root() / "dlc");
         }
+#if defined(__ANDROID__)
+        ach_listener_ = ks->achievements().RegisterNotificationCallback(
+            [](const rex::system::AchievementEvent& ev) {
+              SoulsNotifyAchievementUnlocked(ev.achievement.id, ev.achievement.image_id,
+                                             ev.achievement.gamerscore, ev.achievement.label,
+                                             ev.achievement.description);
+            });
+#endif
       }
     }
     REXLOG_INFO("souls({}): boot pronto | data={} | user_data={}",
@@ -100,4 +122,5 @@ class SoulsApp : public rex::ReXApp {
   const char* app_id_;
   const char* game_subdir_;
   const char* xex_filename_;
+  rex::system::AchievementListenerHandle ach_listener_ = 0;
 };

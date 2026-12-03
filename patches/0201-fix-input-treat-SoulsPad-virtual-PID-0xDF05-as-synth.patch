@@ -1,0 +1,34 @@
+From 013f7c34f1a6b16a11aab3e9d40cb8f1c5a92e49 Mon Sep 17 00:00:00 2001
+From: dfdevx2 <viniciuseugenio47@gmail.com>
+Date: Wed, 2 Dec 2026 16:45:03 +0000
+Subject: [PATCH 201/207] fix(input): treat SoulsPad virtual PID 0xDF05 as
+ synthetic gamepad
+
+---
+ src/input/sdl/sdl_input_driver.cpp | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index 8f787da..a132a48 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -311,11 +311,11 @@ void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
+     info.guid = guid_text;
+     info.subtype = GamepadSubType(controller.sdl);
+     info.gamepad_type = static_cast<uint8_t>(SDL_GetGamepadType(controller.sdl));
+-    // DBZ3-Android: os controles por toque do Dragon Fury sao um comando virtual
+-    // do SDL (VID 0x1209 / PID 0xDF03). Como sintetico vai sempre para o jogador 1,
+-    // junto com o comando fisico, em vez de ficar com o jogador 2.
+-    info.synthetic = SDL_GetGamepadVendor(controller.sdl) == 0x1209 &&
+-                     SDL_GetGamepadProduct(controller.sdl) == 0xDF03;
++    // DBZ3-Android / DarkSoulsAndroid: touch virtual gamepad (VID 0x1209 / PID 0xDF03 or 0xDF05)
++    // is synthetic so it merges into Player 1 alongside built-in physical gamepads (Odin 3, RG Cube).
++    const uint16_t vid = SDL_GetGamepadVendor(controller.sdl);
++    const uint16_t pid = SDL_GetGamepadProduct(controller.sdl);
++    info.synthetic = (vid == 0x1209 && (pid == 0xDF03 || pid == 0xDF05));
+     out.push_back(info);
+   }
+ }
+-- 
+2.56.1
+

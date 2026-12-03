@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 D="$1"; P="$2"; shift 2
-APP=com.dfdx047.darksouls
+APP=com.dfdx047.bonfire
 A="/sdcard/Android/data/$APP/files"
 OUT="$ROOT/build/lab/bench"; mkdir -p "$OUT"
 SECS="${SECS:-30}"

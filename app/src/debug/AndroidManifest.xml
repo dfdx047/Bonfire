@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- So no build de debug: o jogo pode ser aberto direto pelo adb (tools/bench.sh):
-     adb shell am start -n com.dfdx047.darksouls/.game.GameActivity -e com.dfdx047.darksouls.GAME ds1 -->
+     adb shell am start -n com.dfdx047.bonfire/.game.GameActivity -e com.dfdx047.bonfire.GAME ds1 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application>

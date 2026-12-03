@@ -17,5 +17,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DarkSoulsAndroid"
+rootProject.name = "Bonfire"
 include(":app")
