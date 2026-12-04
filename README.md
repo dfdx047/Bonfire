@@ -148,6 +148,7 @@ stripe and the black bar on the right edge are gone. DS1 runs at 26–31 FPS on 
 - [x] 1440p / 4K world-loading crashes fixed on Mali (DS1 & DS2).
 
 **Next**
+- [ ] **In-app auto-updater** with release changelog preview in all 3 languages (EN / PT-BR / ES) and one-tap APK download/install.
 - [ ] **DS2 720p60 on upper-mid phones** (Poco X6 Pro class): further reduce draw-call / deferred-lighting GPU and CPU cost.
 - [ ] Native support for **Dark Souls: Prepare To Die Edition** (`default.xex`) alongside DS1 base.
 - [ ] Fix the cut left side at DS2 1440p and the small leftovers (green bar at DS1 360p, dark edge at DS1 720p).

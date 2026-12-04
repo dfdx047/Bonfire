@@ -149,6 +149,7 @@ vertical y la barra negra del borde derecho desaparecieron. DS1 va a 26–31 FPS
 - [x] Cierres a 1440p / 4K al cargar el mundo corregidos en Mali (DS1 y DS2).
 
 **Siguiente**
+- [ ] **Auto-updater dentro de la app** con vista previa del changelog en los 3 idiomas (ES / PT-BR / EN) y descarga/instalación directa del APK.
 - [ ] **DS2 a 720p60 en móviles de gama media-alta** (clase Poco X6 Pro): reducir aún más el coste de draw calls / iluminación diferida en GPU y CPU.
 - [ ] Soporte nativo para el ejecutable **Dark Souls: Prepare To Die Edition** (`default.xex`) junto al DS1 base.
 - [ ] Corregir el lado izquierdo cortado en DS2 a 1440p y los detalles restantes (barra verde en DS1 a 360p, borde oscuro en DS1 a 720p).

@@ -149,6 +149,7 @@ preta vertical e a faixa preta na borda direita sumiram. O DS1 roda a 26–31 FP
 - [x] Crashes em 1440p / 4K ao carregar o mundo corrigidos na Mali (DS1 e DS2).
 
 **Próximos passos**
+- [ ] **Auto-updater dentro do app** com prévia do changelog nos 3 idiomas (PT-BR / EN / ES) e download/instalação direta do APK.
 - [ ] **DS2 a 720p60 em celulares intermediários-topo** (classe Poco X6 Pro): reduzir ainda mais o custo de draw calls / iluminação diferida na GPU e CPU.
 - [ ] Suporte nativo ao executável **Dark Souls: Prepare To Die Edition** (`default.xex`) junto com o DS1 base.
 - [ ] Corrigir o lado esquerdo cortado no DS2 a 1440p e os detalhes restantes (barra verde no DS1 a 360p, borda escura no DS1 a 720p).
