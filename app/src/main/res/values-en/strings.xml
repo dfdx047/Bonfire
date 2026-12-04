@@ -403,4 +403,17 @@
     <string name="launcher_audio_import_ok">Audio applied: %1$s</string>
     <string name="launcher_audio_import_err">Failed to import audio: %1$s</string>
     <string name="launcher_audio_reset_ok">Audio restored to default.</string>
+    <string name="update_check_btn">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">You are already on the latest version (v%1$s).</string>
+    <string name="update_check_failed">Could not check for updates right now.</string>
+    <string name="update_available_title">New update: %1$s</string>
+    <string name="update_latest_title">Current version: %1$s</string>
+    <string name="update_changelog_label">Changelog preview</string>
+    <string name="update_download_btn">Download &amp; install</string>
+    <string name="update_install_btn">Install APK</string>
+    <string name="update_downloading">Downloading update… %1$d%%</string>
+    <string name="update_permission_needed">Allow "Install unknown apps" for Bonfire and tap Install again.</string>
+    <string name="update_later_btn">Later</string>
+    <string name="update_download_failed">Update download failed: %1$s</string>
 </resources>

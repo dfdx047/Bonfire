@@ -545,8 +545,16 @@ fun AboutScreen(vm: LauncherViewModel) {
             OutlinedButton(onClick = { open(BonfireApp.YOUTUBE_URL) }) { Text("YouTube") }
         }
 
-        OutlinedButton(onClick = { vm.shareLogs(context) }, enabled = vm.busy == null) {
-            Text(stringResource(R.string.export_logs))
+        ButtonRow(center = true) {
+            OutlinedButton(
+                onClick = { vm.checkForUpdates(manual = true) },
+                enabled = !vm.checkingUpdate && vm.updateProgress == null,
+            ) {
+                Text(stringResource(if (vm.checkingUpdate) R.string.update_checking else R.string.update_check_btn))
+            }
+            OutlinedButton(onClick = { vm.shareLogs(context) }, enabled = vm.busy == null) {
+                Text(stringResource(R.string.export_logs))
+            }
         }
 
         SectionCard(stringResource(R.string.about_project_title), Icons.Filled.Favorite, modifier = Modifier.fillMaxWidth()) {

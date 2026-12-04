@@ -413,4 +413,17 @@
     <string name="launcher_audio_import_ok">Áudio aplicado: %1$s</string>
     <string name="launcher_audio_import_err">Falha ao importar áudio: %1$s</string>
     <string name="launcher_audio_reset_ok">Áudio restaurado para o padrão.</string>
+    <string name="update_check_btn">Verificar atualizações</string>
+    <string name="update_checking">Verificando atualizações…</string>
+    <string name="update_up_to_date">Você já está na versão mais recente (v%1$s).</string>
+    <string name="update_check_failed">Não foi possível verificar atualizações agora.</string>
+    <string name="update_available_title">Nova atualização: %1$s</string>
+    <string name="update_latest_title">Versão atual: %1$s</string>
+    <string name="update_changelog_label">Prévia das novidades</string>
+    <string name="update_download_btn">Baixar e instalar</string>
+    <string name="update_install_btn">Instalar APK</string>
+    <string name="update_downloading">Baixando atualização… %1$d%%</string>
+    <string name="update_permission_needed">Permita "Instalar apps desconhecidos" para o Bonfire e toque em Instalar novamente.</string>
+    <string name="update_later_btn">Depois</string>
+    <string name="update_download_failed">Falha ao baixar atualização: %1$s</string>
 </resources>

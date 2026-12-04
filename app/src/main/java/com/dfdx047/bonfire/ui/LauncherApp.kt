@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Album
@@ -101,9 +103,12 @@ fun LauncherApp(
     var showNotImported by remember { mutableStateOf(false) }
     var showNativeWip by remember { mutableStateOf(false) }
 
-    val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip
+    val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip || vm.updateDialogVisible
     LaunchedEffect(route, anyDialogOpen) {
         onHomeStateChanged(route == LauncherRoute.HOME && !anyDialogOpen)
+    }
+    LaunchedEffect(Unit) {
+        vm.checkForUpdates(manual = false)
     }
 
     val snackbar = remember { SnackbarHostState() }
@@ -356,6 +361,96 @@ fun LauncherApp(
             dismissButton = {
                 TextButton(onClick = { showExitConfirm = false }) { Text(stringResource(R.string.cancel)) }
             },
+        )
+    }
+
+    val upd = vm.updateInfo
+    if (vm.updateDialogVisible && upd != null) {
+        var previewLang by remember(upd.tag) {
+            mutableStateOf(com.dfdx047.bonfire.data.AppUpdater.defaultPreviewLanguage())
+        }
+        val progress = vm.updateProgress
+        val apkReady = vm.downloadedUpdateApk?.isFile == true
+        AlertDialog(
+            onDismissRequest = { vm.dismissUpdateDialog() },
+            title = {
+                Text(
+                    stringResource(
+                        if (upd.isNewer) R.string.update_available_title else R.string.update_latest_title,
+                        upd.tag,
+                    ),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!upd.isNewer) {
+                        Text(
+                            stringResource(R.string.update_up_to_date, BuildConfig.VERSION_NAME),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.update_changelog_label),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("pt" to "PT-BR", "en" to "EN", "es" to "ES").forEach { (code, label) ->
+                            FilterChip(
+                                selected = previewLang == code,
+                                onClick = { previewLang = code },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            upd.changelogFor(previewLang),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (progress != null) {
+                        val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                        Text(
+                            stringResource(R.string.update_downloading, pct),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (upd.isNewer) {
+                    TextButton(
+                        enabled = progress == null,
+                        onClick = { vm.downloadAndInstallUpdate(context) },
+                    ) {
+                        Text(stringResource(if (apkReady) R.string.update_install_btn else R.string.update_download_btn))
+                    }
+                } else {
+                    TextButton(onClick = { vm.dismissUpdateDialog() }) {
+                        Text(stringResource(R.string.ok))
+                    }
+                }
+            },
+            dismissButton = if (upd.isNewer) {
+                {
+                    TextButton(
+                        enabled = progress == null,
+                        onClick = { vm.dismissUpdateDialog() },
+                    ) {
+                        Text(stringResource(R.string.update_later_btn))
+                    }
+                }
+            } else null,
         )
     }
 }

@@ -79,6 +79,18 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     var achievements by mutableStateOf<Map<SoulsGame, AchievementsCatalog>>(emptyMap())
         private set
 
+    var updateInfo by mutableStateOf<com.dfdx047.bonfire.data.AppUpdateInfo?>(null)
+        private set
+    var updateDialogVisible by mutableStateOf(false)
+        private set
+    var checkingUpdate by mutableStateOf(false)
+        private set
+    var updateProgress by mutableStateOf<Float?>(null)
+        private set
+    var downloadedUpdateApk by mutableStateOf<java.io.File?>(null)
+        private set
+    private var autoUpdateChecked = false
+
     // Modo automatico controle/toque na launcher: ativa ao receber input de controle e oculta ao tocar na tela
     var gamepadMode by mutableStateOf(hasConnectedGamepad())
         private set
@@ -708,6 +720,62 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             "en" -> AppLanguage.ENGLISH
             "es" -> AppLanguage.SPANISH
             else -> AppLanguage.SYSTEM
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        if (checkingUpdate || updateProgress != null) return
+        if (!manual && autoUpdateChecked) return
+        autoUpdateChecked = true
+        checkingUpdate = true
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching { com.dfdx047.bonfire.data.AppUpdater.checkLatest() }.getOrNull()
+            }
+            checkingUpdate = false
+            if (info == null) {
+                if (manual) message = UiMessage(R.string.update_check_failed)
+                return@launch
+            }
+            updateInfo = info
+            if (info.isNewer || manual) {
+                updateDialogVisible = true
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (updateProgress != null) return
+        updateDialogVisible = false
+    }
+
+    fun downloadAndInstallUpdate(ctx: Context) {
+        val info = updateInfo ?: return
+        val existing = downloadedUpdateApk
+        if (existing != null && existing.isFile) {
+            val started = com.dfdx047.bonfire.data.AppUpdater.launchInstaller(ctx, existing)
+            if (!started) message = UiMessage(R.string.update_permission_needed)
+            return
+        }
+        if (updateProgress != null) return
+        updateProgress = 0f
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.dfdx047.bonfire.data.AppUpdater.downloadApk(ctx, info) { done, total ->
+                        val p = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        viewModelScope.launch(Dispatchers.Main) { updateProgress = p }
+                    }
+                }
+            }
+            updateProgress = null
+            res.onSuccess { apk ->
+                downloadedUpdateApk = apk
+                val started = com.dfdx047.bonfire.data.AppUpdater.launchInstaller(ctx, apk)
+                if (!started) message = UiMessage(R.string.update_permission_needed)
+            }.onFailure { err ->
+                message = UiMessage(R.string.update_download_failed, listOf(err.message ?: err.javaClass.simpleName))
+            }
         }
     }
 
