@@ -22,6 +22,7 @@ import com.dfdx047.bonfire.data.ButtonBadge
 import com.dfdx047.bonfire.data.ControlStyle
 import com.dfdx047.bonfire.data.DarkMode
 import com.dfdx047.bonfire.data.Directional
+import com.dfdx047.bonfire.data.Ds2DlcInfo
 import com.dfdx047.bonfire.data.GameConfig
 import com.dfdx047.bonfire.data.GameFiles
 import com.dfdx047.bonfire.data.GameInstallInfo
@@ -64,6 +65,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         get() = if (selectedGame == SoulsGame.DS1) ds1Config else ds2Config
 
     var installs by mutableStateOf<Map<SoulsGame, GameInstallInfo>>(emptyMap())
+        private set
+
+    var ds2Dlc by mutableStateOf(GameFiles.inspectDs2Dlc())
+        private set
+
+    var ptbrPacks by mutableStateOf<Map<SoulsGame, com.dfdx047.bonfire.data.PtbrPackInfo>>(emptyMap())
         private set
 
     var saveCounts by mutableStateOf<Map<SoulsGame, Int>>(emptyMap())
@@ -198,7 +205,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 SoulsGame.DS1 to GameFiles.inspect(SoulsGame.DS1),
                 SoulsGame.DS2 to GameFiles.inspect(SoulsGame.DS2),
             )
-            withContext(Dispatchers.Main) { installs = map }
+            val dlc = GameFiles.inspectDs2Dlc()
+            val packs = mapOf(
+                SoulsGame.DS1 to GameFiles.inspectPtbrPack(SoulsGame.DS1),
+                SoulsGame.DS2 to GameFiles.inspectPtbrPack(SoulsGame.DS2),
+            )
+            withContext(Dispatchers.Main) {
+                installs = map
+                ds2Dlc = dlc
+                ptbrPacks = packs
+            }
         }
     }
 
@@ -272,13 +288,110 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun importDs2Dlc(ctx: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                busy = BusyState(R.string.games_busy_importing, "Dark Souls II (Disco 2 / DLC)")
+            }
+            try {
+                val dlc = GameFiles.importDs2Dlc(ctx, uri) { detail, prog ->
+                    viewModelScope.launch(Dispatchers.Main) {
+                        busy = BusyState(R.string.games_busy_importing, detail, prog)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    ds2Dlc = dlc
+                    message = UiMessage(R.string.games_ds2_dlc_import_ok, listOf(dlc.packageCount))
+                }
+            } catch (e: Exception) {
+                AppLog.e("import", "Falha ao importar Disco 2 / DLC (ds2)", e)
+                withContext(Dispatchers.Main) {
+                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                }
+            } finally {
+                withContext(Dispatchers.Main) { busy = null }
+            }
+        }
+    }
+
+    fun importPtbrPackZip(ctx: Context, uri: Uri) {
+        val game = selectedGame
+        viewModelScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                busy = BusyState(R.string.games_busy_importing, "${game.displayName} (PT-BR)")
+            }
+            try {
+                val pack = GameFiles.importPtbrPackZip(ctx, game, uri) { detail, prog ->
+                    viewModelScope.launch(Dispatchers.Main) {
+                        busy = BusyState(R.string.games_busy_importing, detail, prog)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    ptbrPacks = ptbrPacks + (game to pack)
+                    if (pack.installed) updateConfig { it.copy(ptbrPackEnabled = true) }
+                    message = UiMessage(R.string.games_ptbr_import_ok, listOf(pack.fileCount))
+                }
+            } catch (e: Exception) {
+                AppLog.e("import", "Falha ao importar pacote PT-BR ZIP (${game.id})", e)
+                withContext(Dispatchers.Main) {
+                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                }
+            } finally {
+                withContext(Dispatchers.Main) { busy = null }
+            }
+        }
+    }
+
+    fun importPtbrPackFolder(ctx: Context, treeUri: Uri) {
+        val game = selectedGame
+        viewModelScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                busy = BusyState(R.string.games_busy_importing, "${game.displayName} (PT-BR)")
+            }
+            try {
+                val pack = GameFiles.importPtbrPackFolder(ctx, game, treeUri) { detail, prog ->
+                    viewModelScope.launch(Dispatchers.Main) {
+                        busy = BusyState(R.string.games_busy_importing, detail, prog)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    ptbrPacks = ptbrPacks + (game to pack)
+                    if (pack.installed) updateConfig { it.copy(ptbrPackEnabled = true) }
+                    message = UiMessage(R.string.games_ptbr_import_ok, listOf(pack.fileCount))
+                }
+            } catch (e: Exception) {
+                AppLog.e("import", "Falha ao importar pacote PT-BR pasta (${game.id})", e)
+                withContext(Dispatchers.Main) {
+                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                }
+            } finally {
+                withContext(Dispatchers.Main) { busy = null }
+            }
+        }
+    }
+
+    fun clearPtbrPack() {
+        val game = selectedGame
+        viewModelScope.launch(Dispatchers.IO) {
+            GameFiles.clearPtbrPack(game)
+            val pack = GameFiles.inspectPtbrPack(game)
+            withContext(Dispatchers.Main) {
+                ptbrPacks = ptbrPacks + (game to pack)
+                updateConfig { it.copy(ptbrPackEnabled = false) }
+                message = UiMessage(R.string.games_ptbr_cleared)
+            }
+        }
+    }
+
     fun verifyCurrentGame() {
         val game = selectedGame
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { busy = BusyState(R.string.games_busy_verifying, game.displayName) }
             val info = GameFiles.inspect(game)
+            val dlc = GameFiles.inspectDs2Dlc()
             withContext(Dispatchers.Main) {
                 installs = installs + (game to info)
+                ds2Dlc = dlc
                 busy = null
                 message = UiMessage(if (info.ready) R.string.games_verified_ok else R.string.games_verified_missing)
             }

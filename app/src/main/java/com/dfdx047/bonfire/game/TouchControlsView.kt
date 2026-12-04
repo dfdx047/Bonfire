@@ -194,30 +194,13 @@ class TouchControlsView(context: Context) : View(context) {
         }
     }
 
-    private var staticCache: Bitmap? = null
-    private var staticCacheCanvas: Canvas? = null
-    private var staticCacheDirty: Boolean = true
-
     private fun markStaticDirty() {
-        staticCacheDirty = true
         invalidate()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        staticCache?.recycle()
-        staticCache = null
-        staticCacheCanvas = null
-        staticCacheDirty = true
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(lookIdleStop)
-        staticCache?.recycle()
-        staticCache = null
-        staticCacheCanvas = null
-        staticCacheDirty = true
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.FILL }
@@ -269,42 +252,9 @@ class TouchControlsView(context: Context) : View(context) {
         return dp(el.sizeDp * s) * 0.5f
     }
 
-    private fun ensureStaticCache(): Bitmap? {
-        if (width <= 0 || height <= 0) return null
-        var bmp = staticCache
-        if (bmp == null || bmp.width != width || bmp.height != height) {
-            bmp?.recycle()
-            bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            staticCache = bmp
-            staticCacheCanvas = Canvas(bmp)
-            staticCacheDirty = true
-        }
-        if (staticCacheDirty) {
-            val c = staticCacheCanvas ?: Canvas(bmp).also { staticCacheCanvas = it }
-            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            for (el in layout.elements) {
-                if (!isElementActiveVisible(el) || el.kind == ElementKind.LOOK) continue
-                val (cx, cy) = centerOf(el)
-                val r = radiusOf(el)
-                val alpha = (el.opacity * globalOpacity * 255f).toInt().coerceIn(22, 255)
-                when (el.kind) {
-                    ElementKind.BUTTON -> drawButton(c, el, cx, cy, r, alpha, pressed = false)
-                    ElementKind.STICK -> drawStickBase(c, cx, cy, r, alpha, pressed = false)
-                    ElementKind.DPAD -> drawDpad(c, el, cx, cy, r, alpha, pressed = false, activeInputsOverride = emptySet())
-                    ElementKind.LOOK -> Unit
-                }
-            }
-            staticCacheDirty = false
-        }
-        return bmp
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
-
-        // Desenha todos os controles estaticos em 1 unico blit de Bitmap (sem alocar RadialGradient por frame)
-        ensureStaticCache()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
 
         val pressedIds = if (active.isEmpty()) emptySet() else active.values.mapTo(HashSet()) { it.element.id }
 
@@ -316,12 +266,12 @@ class TouchControlsView(context: Context) : View(context) {
             val alpha = (el.opacity * globalOpacity * 255f).toInt().coerceIn(22, 255)
 
             when (el.kind) {
-                ElementKind.BUTTON -> if (isPressed) drawButton(canvas, el, cx, cy, r, alpha, pressed = true)
+                ElementKind.BUTTON -> drawButton(canvas, el, cx, cy, r, alpha, pressed = isPressed)
                 ElementKind.STICK -> {
-                    if (isPressed) drawStickBase(canvas, cx, cy, r, alpha, pressed = true)
+                    drawStickBase(canvas, cx, cy, r, alpha, pressed = isPressed)
                     drawStickKnob(canvas, el, cx, cy, r, alpha, pressed = isPressed)
                 }
-                ElementKind.DPAD -> if (isPressed) drawDpad(canvas, el, cx, cy, r, alpha, pressed = true)
+                ElementKind.DPAD -> drawDpad(canvas, el, cx, cy, r, alpha, pressed = isPressed)
                 ElementKind.LOOK -> Unit
             }
         }

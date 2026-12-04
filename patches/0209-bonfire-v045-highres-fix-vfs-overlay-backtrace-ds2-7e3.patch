@@ -1,0 +1,995 @@
+diff --git a/include/rex/filesystem/vfs.h b/include/rex/filesystem/vfs.h
+index 96f86fe..250eb6e 100644
+--- a/include/rex/filesystem/vfs.h
++++ b/include/rex/filesystem/vfs.h
+@@ -32,6 +32,7 @@ class VirtualFileSystem {
+   ~VirtualFileSystem();
+ 
+   bool RegisterDevice(std::unique_ptr<Device> device);
++  bool RegisterOverlayDevice(std::unique_ptr<Device> device);
+   bool UnregisterDevice(const std::string_view path);
+ 
+   bool RegisterSymbolicLink(const std::string_view path, const std::string_view target);
+diff --git a/include/rex/graphics/vulkan/render_target_cache.h b/include/rex/graphics/vulkan/render_target_cache.h
+index 083d9c8..488ea90 100644
+--- a/include/rex/graphics/vulkan/render_target_cache.h
++++ b/include/rex/graphics/vulkan/render_target_cache.h
+@@ -1036,7 +1036,8 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+   // Substitui compute -> buffer -> copia para a imagem (o dobro dos bytes e duas barreiras).
+   bool Dbz3DrawCopyInit();
+   bool Dbz3DrawCopyToTexture(VkDescriptorSet source_set, VulkanTextureCache& texture_cache,
+-                             void* texture, uint32_t width, uint32_t height, bool bgra);
++                             void* texture, uint32_t width, uint32_t height, bool bgra,
++                             bool is_rgb10a2 = false, bool pack_7e3 = false);
+   bool Dbz3DrawCopyDepthToTexture(VkDescriptorSet source_set, VulkanTextureCache& texture_cache,
+                                   void* texture, uint32_t dst_x, uint32_t dst_y, uint32_t width,
+                                   uint32_t height);
+diff --git a/src/core/exception_handler_posix.cpp b/src/core/exception_handler_posix.cpp
+index c6acbba..ca00c29 100644
+--- a/src/core/exception_handler_posix.cpp
++++ b/src/core/exception_handler_posix.cpp
+@@ -20,6 +20,11 @@
+ #if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+ 
+ #include <signal.h>
++#if defined(__ANDROID__)
++#include <dlfcn.h>
++#include <sys/prctl.h>
++#include <unwind.h>
++#endif
+ 
+ #include <atomic>
+ #include <cstdint>
+@@ -434,8 +439,60 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+ #else
+     const uint64_t host_pc = 0;
+ #endif
++#if defined(__ANDROID__)
++    char tname[32] = {};
++    prctl(PR_GET_NAME, tname, 0, 0, 0);
++    Dl_info pc_info{};
++    const bool has_pc = dladdr(reinterpret_cast<void*>(host_pc), &pc_info) != 0;
++    const uintptr_t pc_off =
++        has_pc ? (uintptr_t(host_pc) - uintptr_t(pc_info.dli_fbase)) : 0;
++#if REX_ARCH_ARM64
++    const uint64_t host_lr = mcontext.regs[30];
++    Dl_info lr_info{};
++    const bool has_lr = dladdr(reinterpret_cast<void*>(host_lr), &lr_info) != 0;
++    const uintptr_t lr_off =
++        has_lr ? (uintptr_t(host_lr) - uintptr_t(lr_info.dli_fbase)) : 0;
++    REXLOG_ERROR(
++        "Unhandled signal {} on thread '{}' at address {} (pc 0x{:X} {}+0x{:X} {}, lr 0x{:X} "
++        "{}+0x{:X} {}); crashing instead of retrying",
++        signal_number, tname, signal_info ? signal_info->si_addr : nullptr, host_pc,
++        (has_pc && pc_info.dli_fname) ? pc_info.dli_fname : "?", pc_off,
++        (has_pc && pc_info.dli_sname) ? pc_info.dli_sname : "?", host_lr,
++        (has_lr && lr_info.dli_fname) ? lr_info.dli_fname : "?", lr_off,
++        (has_lr && lr_info.dli_sname) ? lr_info.dli_sname : "?");
++#else
++    REXLOG_ERROR(
++        "Unhandled signal {} on thread '{}' at address {} (pc 0x{:X} {}+0x{:X} {}); crashing "
++        "instead of retrying",
++        signal_number, tname, signal_info ? signal_info->si_addr : nullptr, host_pc,
++        (has_pc && pc_info.dli_fname) ? pc_info.dli_fname : "?", pc_off,
++        (has_pc && pc_info.dli_sname) ? pc_info.dli_sname : "?");
++#endif
++    struct BtState {
++      uintptr_t pcs[16];
++      size_t count = 0;
++    } bt_state;
++    _Unwind_Backtrace(
++        [](struct _Unwind_Context* ctx, void* arg) -> _Unwind_Reason_Code {
++          auto* st = static_cast<BtState*>(arg);
++          if (st->count >= 16) return _URC_END_OF_STACK;
++          uintptr_t pc = _Unwind_GetIP(ctx);
++          if (pc) st->pcs[st->count++] = pc;
++          return _URC_NO_REASON;
++        },
++        &bt_state);
++    for (size_t i = 0; i < bt_state.count; ++i) {
++      Dl_info fi{};
++      const bool ok = dladdr(reinterpret_cast<void*>(bt_state.pcs[i]), &fi) != 0;
++      const uintptr_t off = ok ? (bt_state.pcs[i] - uintptr_t(fi.dli_fbase)) : 0;
++      REXLOG_ERROR("  bt #{:02d}: 0x{:X} {}+0x{:X} ({})", i, bt_state.pcs[i],
++                   (ok && fi.dli_fname) ? fi.dli_fname : "?", off,
++                   (ok && fi.dli_sname) ? fi.dli_sname : "?");
++    }
++#else
+     REXLOG_ERROR("Unhandled signal {} at address {} (pc 0x{:X}); crashing instead of retrying",
+                  signal_number, signal_info ? signal_info->si_addr : nullptr, host_pc);
++#endif
+     rex::FlushLogging();
+   }
+   const struct sigaction* original = nullptr;
+diff --git a/src/filesystem/virtual_file_system.cpp b/src/filesystem/virtual_file_system.cpp
+index 682b23d..fcbf0f2 100644
+--- a/src/filesystem/virtual_file_system.cpp
++++ b/src/filesystem/virtual_file_system.cpp
+@@ -37,6 +37,12 @@ bool VirtualFileSystem::RegisterDevice(std::unique_ptr<Device> device) {
+   return true;
+ }
+ 
++bool VirtualFileSystem::RegisterOverlayDevice(std::unique_ptr<Device> device) {
++  auto global_lock = global_critical_region_.Acquire();
++  devices_.insert(devices_.begin(), std::move(device));
++  return true;
++}
++
+ bool VirtualFileSystem::UnregisterDevice(const std::string_view path) {
+   auto global_lock = global_critical_region_.Acquire();
+   for (auto it = devices_.begin(); it != devices_.end(); ++it) {
+@@ -115,11 +121,29 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
+     normalized_path = resolved_path;
+   }
+ 
+-  // Find the device.
+-  auto it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
+-    return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
+-  });
+-  if (it == devices_.cend()) {
++  // Find matching device(s); overlay devices registered earlier take priority for files.
++  Entry* entry = nullptr;
++  Entry* dir_fallback = nullptr;
++  const Device* matched_device = nullptr;
++  for (const auto& device : devices_) {
++    if (!rex::string::utf8_starts_with_case(normalized_path, device->mount_path())) {
++      continue;
++    }
++    matched_device = device.get();
++    auto relative_path = normalized_path.substr(device->mount_path().size());
++    auto* candidate = device->ResolvePath(relative_path);
++    if (candidate) {
++      if (candidate->attributes() & kFileAttributeDirectory) {
++        if (!dir_fallback) dir_fallback = candidate;
++        // Prefer the base device for directory enumeration so all original files stay visible.
++        entry = candidate;
++      } else {
++        entry = candidate;
++        break;
++      }
++    }
++  }
++  if (!matched_device) {
+     REXFS_WARN("VFS: '{}' -> [no device]", path);
+     // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is
+     // not an actual problem nor something we care about.
+@@ -128,10 +152,8 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
+     }
+     return nullptr;
+   }
+-
+-  const auto& device = *it;
+-  auto relative_path = normalized_path.substr(device->mount_path().size());
+-  auto* entry = device->ResolvePath(relative_path);
++  if (!entry) entry = dir_fallback;
++  const Device* device = matched_device;
+ 
+   if (entry) {
+     if (had_symlink) {
+@@ -223,8 +245,15 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
+       return X_STATUS_NO_SUCH_FILE;
+     }
+ 
+-    auto file_name = rex::string::utf8_find_name_from_guest_path(path);
+-    entry = parent_entry->GetChild(file_name);
++    // Resolve the full path first so overlay devices (e.g. PT-BR translation/dubbing)
++    // take priority over the base device's parent directory.
++    if (!root_entry) {
++      entry = ResolvePath(path);
++    }
++    if (!entry) {
++      auto file_name = rex::string::utf8_find_name_from_guest_path(path);
++      entry = parent_entry->GetChild(file_name);
++    }
+   } else {
+     entry = !root_entry ? ResolvePath(path) : root_entry->GetChild(path);
+   }
+@@ -235,14 +264,10 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
+     }
+ 
+     // If the cached entry does not exist on host anymore, invalidate it.
+-    if (parent_entry) {
+-      const auto* host_path_entry = dynamic_cast<const HostPathEntry*>(parent_entry);
+-      if (host_path_entry) {
+-        const auto file_path = host_path_entry->host_path() / rex::to_path(entry->name());
+-        if (!std::filesystem::exists(file_path)) {
+-          entry->Delete();
+-          entry = nullptr;
+-        }
++    if (const auto* host_entry = dynamic_cast<const HostPathEntry*>(entry)) {
++      if (!std::filesystem::exists(host_entry->host_path())) {
++        entry->Delete();
++        entry = nullptr;
+       }
+     }
+   }
+diff --git a/src/graphics/util/draw.cpp b/src/graphics/util/draw.cpp
+index 5db1e49..ef3e208 100644
+--- a/src/graphics/util/draw.cpp
++++ b/src/graphics/util/draw.cpp
+@@ -1025,11 +1025,15 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
+     uint32_t dest_addr_x0 = uint32_t(x0);
+     uint32_t dest_addr_y0 = uint32_t(y0);
+     bool predicated_tile_remapped = false;
+-    if (draw_resolution_percent < 100 && !rb_copy_dest_info.copy_dest_array) {
+-      // Dark Souls Android: predicated tiling advances RB_COPY_DEST_BASE by 32x32 guest macro
+-      // tiles (e.g. x=480, x=768 in Dark Souls 1's 3-tile 1024x720 scene). Below 1x, map those
+-      // sub-tile resolves back into the base texture at scaled host (tile_x, tile_y) so tiles
+-      // stitch seamlessly without gaps.
++    uint32_t orig_dest_base = dest_addr_base;
++    uint32_t orig_dest_x0 = dest_addr_x0;
++    uint32_t orig_dest_y0 = dest_addr_y0;
++    bool orig_parent_matched = false;
++    if (!rb_copy_dest_info.copy_dest_array) {
++      // Dark Souls Android: predicated tiling / sub-quadrant resolves advance RB_COPY_DEST_BASE by
++      // 32x32 guest macro tiles (e.g. x=480, x=768 in DS1's 1024x720 scene, or 800x800 quadrants
++      // in DS2's 1600x1600 shadow atlas). Below 1x, remap into the base texture; at 1x, only record
++      // the parent texture coordinates in souls_orig_dest_* without changing the memory extent.
+       struct PredicatedResolveBase {
+         uint32_t base;
+         uint32_t pitch;
+@@ -1068,20 +1072,29 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
+                   rex::align(entry_max_h, uint32_t(xenos::kTextureTileWidthHeight)) &&
+               texture_util::GetTiledOffset2D(int32_t(tile_x), int32_t(tile_y), pitch, bpp_log2) ==
+                   diff) {
+-            dest_addr_base = entry.base;
+-            dest_addr_x0 =
+-                uint32_t((uint64_t(tile_x) + uint64_t(std::max(guest_x0, 0))) *
+-                         draw_resolution_percent / 100) &
+-                ~uint32_t(xenos::kResolveAlignmentPixels - 1);
+-            dest_addr_y0 =
+-                uint32_t((uint64_t(tile_y) + uint64_t(std::max(guest_y0, 0))) *
+-                         draw_resolution_percent / 100) &
+-                ~uint32_t(xenos::kResolveAlignmentPixels - 1);
+-            predicated_tile_remapped = true;
++            orig_dest_base = entry.base;
++            orig_parent_matched = true;
++            if (draw_resolution_percent < 100) {
++              dest_addr_base = entry.base;
++              dest_addr_x0 =
++                  uint32_t((uint64_t(tile_x) + uint64_t(std::max(guest_x0, 0))) *
++                           draw_resolution_percent / 100) &
++                  ~uint32_t(xenos::kResolveAlignmentPixels - 1);
++              dest_addr_y0 =
++                  uint32_t((uint64_t(tile_y) + uint64_t(std::max(guest_y0, 0))) *
++                           draw_resolution_percent / 100) &
++                  ~uint32_t(xenos::kResolveAlignmentPixels - 1);
++              orig_dest_x0 = dest_addr_x0;
++              orig_dest_y0 = dest_addr_y0;
++              predicated_tile_remapped = true;
++            } else {
++              orig_dest_x0 = tile_x + uint32_t(std::max(guest_x0, 0));
++              orig_dest_y0 = tile_y + uint32_t(std::max(guest_y0, 0));
++            }
+             break;
+           }
+         }
+-        if (!predicated_tile_remapped) {
++        if (!orig_parent_matched) {
+           bool exists = false;
+           for (const auto& entry : recent_bases) {
+             if (entry.base == rb_copy_dest_base && entry.pitch == pitch &&
+@@ -1104,6 +1117,11 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
+           dest_macro_tile_bytes_log2;
+       dest_addr_base -= dest_macro_phase << dest_macro_tile_bytes_log2;
+       dest_addr_x0 += dest_macro_phase << xenos::kTextureTileWidthHeightLog2;
++      if (!orig_parent_matched) {
++        orig_dest_base = dest_addr_base;
++        orig_dest_x0 = dest_addr_x0;
++        orig_dest_y0 = dest_addr_y0;
++      }
+     }
+     uint32_t dest_addr_x1 = dest_addr_x0 + uint32_t(x1 - x0);
+     uint32_t dest_addr_y1 = dest_addr_y0 + uint32_t(y1 - y0);
+@@ -1141,9 +1159,9 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
+                                                   dest_addr_x1, dest_addr_y1,
+                                                   rb_copy_dest_pitch.copy_dest_pitch, bpp_log2);
+     }
+-    info_out.souls_orig_dest_base = dest_addr_base;
+-    info_out.souls_orig_dest_x = uint16_t(dest_addr_x0);
+-    info_out.souls_orig_dest_y = uint16_t(dest_addr_y0);
++    info_out.souls_orig_dest_base = orig_dest_base;
++    info_out.souls_orig_dest_x = uint16_t(orig_dest_x0);
++    info_out.souls_orig_dest_y = uint16_t(orig_dest_y0);
+     info_out.souls_orig_dest_height = uint16_t(rb_copy_dest_pitch.copy_dest_height);
+   } else {
+     REXGPU_ERROR("Tried to resolve to format {}, which is not a ColorFormat",
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 86596e5..0c1fdaf 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -446,6 +446,27 @@ uint32_t g_last_frontbuffer = 0;
+ uint64_t g_skipped_copies = 0;
+ uint64_t g_skipped_resolves = 0;
+ uint64_t g_presented = 0;
++uint32_t g_known_frontbuffers[4] = {};
++uint32_t g_known_frontbuffer_next = 0;
++
++void RecordFrontbuffer(uint32_t addr) {
++  addr &= 0x1FFFFFFF;
++  if (!addr) return;
++  for (uint32_t fb : g_known_frontbuffers) {
++    if (fb == addr) return;
++  }
++  g_known_frontbuffers[g_known_frontbuffer_next & 3] = addr;
++  ++g_known_frontbuffer_next;
++}
++
++bool IsKnownFrontbuffer(uint32_t addr) {
++  addr &= 0x1FFFFFFF;
++  if (!addr) return false;
++  for (uint32_t fb : g_known_frontbuffers) {
++    if (fb == addr) return true;
++  }
++  return false;
++}
+ }  // namespace dbz3_native_present
+ 
+ // Dragon Burst: render nativo, passo 3 (definido em render_target_cache.cpp).
+@@ -888,10 +909,14 @@ REXCVAR_DEFINE_STRING(swordman_strip_quad_ps, "", "GPU/Vulkan",
+                       "Project SwordMan: pixel shaders (hash em hex, separados por virgula) cujos "
+                       "triangle strips de 4 vertices sao quads a cobrir o scissor (pos-processamento)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+-REXCVAR_DEFINE_BOOL(swordman_rit_sig_sampled, false, "GPU/Vulkan",
++REXCVAR_DEFINE_BOOL(swordman_rit_sig_sampled, true, "GPU/Vulkan",
+                     "Project SwordMan (0170): a assinatura do passo 4 inclui as texturas que o quad "
+                     "le (cadeias com o mesmo quad para destinos diferentes, como o brilho do MGR)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_BOOL(souls_strip_quad_auto, true, "GPU/Vulkan",
++                    "Permite que triangle strips de 4 vertices sem depth test/write (pos-processamento "
++                    "DS2) ativem dbz3_discard_full_overwrite e dbz3_render_into_texture (passo 4)")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ namespace swordman_strip_quad {
+ std::string g_text;
+ std::vector<uint64_t> g_hashes;
+@@ -3740,6 +3765,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+   const bool np_present_frame = dbz3_native_present::g_pending;
+   dbz3_native_present::g_pending = false;
+   dbz3_native_present::g_last_frontbuffer = frontbuffer_ptr;
++  dbz3_native_present::RecordFrontbuffer(frontbuffer_ptr);
+   dbz3_native_ld::g_pending = false;
+   dbz3_native_ld::g_learn = false;
+   render_target_cache_->Dbz3NativeContourFrameEnd();
+@@ -6935,13 +6961,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+       dbz3_discard::g_draw_area.extent = {uint32_t(hx1 - hx0), uint32_t(hy1 - hy0)};
+     }
+     const auto cc = regs.Get<reg::RB_COLORCONTROL>();
++    const auto dc_reg = regs.Get<reg::RB_DEPTHCONTROL>();
++    const bool strip_quad_ok =
++        pixel_shader && prim_type == xenos::PrimitiveType::kTriangleStrip && index_count == 4 &&
++        (swordman_strip_quad::IsListed(pixel_shader->ucode_data_hash()) ||
++         (REXCVAR_GET(souls_strip_quad_auto) && !dc_reg.z_enable && !dc_reg.z_write_enable &&
++          !dc_reg.stencil_enable));
+     dbz3_discard::g_want =
+         REXCVAR_GET(dbz3_discard_full_overwrite) && pixel_shader && !pixel_shader->kills_pixels() &&
+         !pixel_shader->writes_depth() && !memexport_used_vertex && !memexport_used_pixel &&
+         ((prim_type == xenos::PrimitiveType::kQuadList && index_count == 4) ||
+          (prim_type == xenos::PrimitiveType::kRectangleList && index_count == 3) ||
+-         (prim_type == xenos::PrimitiveType::kTriangleStrip && index_count == 4 &&
+-          swordman_strip_quad::IsListed(pixel_shader->ucode_data_hash()))) &&
++         strip_quad_ok) &&
+         regs[XE_GPU_REG_RB_COLOR_MASK] == 0xF &&
+         (regs[XE_GPU_REG_RB_BLENDCONTROL0] & 0x1FFF1FFF) == 0x00010001 && !cc.alpha_test_enable &&
+         !cc.alpha_to_mask_enable && regs[XE_GPU_REG_PA_SC_WINDOW_OFFSET] == 0 && x1 > x0 && y1 > y0;
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index 63b20c9..b20eb77 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -164,6 +164,14 @@ extern bool g_pending;
+ extern bool g_learn;
+ }  // namespace dbz3_native_contour
+ 
++namespace dbz3_native_present {
++bool IsKnownFrontbuffer(uint32_t addr);
++}  // namespace dbz3_native_present
++
++namespace dbz3_draw_copy {
++void Shutdown(const ui::vulkan::VulkanDevice::Functions& dfn, VkDevice device);
++}  // namespace dbz3_draw_copy
++
+ // Dragon Burst: render nativo, passo 3b (0083+, definido no fim do ficheiro).
+ namespace dbz3_native_post {
+ extern bool g_pending;
+@@ -1287,6 +1295,7 @@ void VulkanRenderTargetCache::Shutdown(bool from_destructor) {
+                                          descriptor_set_layout_sampled_image_);
+   ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyDescriptorSetLayout, device,
+                                          descriptor_set_layout_storage_buffer_);
++  dbz3_draw_copy::Shutdown(dfn, device);
+ 
+   if (!from_destructor) {
+     ShutdownCommon();
+@@ -7264,22 +7273,30 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+     }
+     return SwordManTryResolveF32ToTexture(resolve_info, texture_cache, skip_memory);
+   }
+-  // Copias de cor 8888 ou 16_16_16_16_FLOAT, sem escala, de um retangulo a comecar em (0,0)
+-  // do render target e do destino, com o destino tiled de pitch = largura alinhada a 32.
++  // Copias de cor 8888, 16_16_16_16_FLOAT ou 2_10_10_10, sem escala, de um retangulo a comecar em
++  // (0,0) do render target e do destino, com o destino tiled de pitch = largura alinhada a 32.
+   const bool is_rgba16f =
+       resolve_info.copy_dest_info.copy_dest_format == xenos::ColorFormat::k_16_16_16_16_FLOAT;
+   const bool is_rgba8 =
+       resolve_info.copy_dest_info.copy_dest_format == xenos::ColorFormat::k_8_8_8_8;
+-  if (resolve_info.copy_dest_info.copy_dest_exp_bias != 0 || (!is_rgba8 && !is_rgba16f) ||
++  const bool is_rgb10a2 =
++      resolve_info.copy_dest_info.copy_dest_format == xenos::ColorFormat::k_2_10_10_10;
++  if (resolve_info.copy_dest_info.copy_dest_exp_bias != 0 ||
++      (!is_rgba8 && !is_rgba16f && !is_rgb10a2) ||
+       uint32_t(resolve_info.copy_dest_info.copy_dest_endian) > 3) {
+     return Dbz3ColorFail(1, resolve_info);
+   }
+   const draw_util::ResolveEdramInfo& src_info = resolve_info.color_edram_info;
++  const xenos::ColorRenderTargetFormat src_rt_fmt =
++      xenos::ColorRenderTargetFormat(src_info.format);
+   const xenos::ColorRenderTargetFormat expected_rt_fmt =
+       is_rgba16f ? xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT
+-                 : xenos::ColorRenderTargetFormat::k_8_8_8_8;
++                 : (is_rgb10a2 ? src_rt_fmt : xenos::ColorRenderTargetFormat::k_8_8_8_8);
++  const bool rgb10a2_src_ok =
++      src_rt_fmt == xenos::ColorRenderTargetFormat::k_2_10_10_10 ||
++      src_rt_fmt == xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10;
+   if (bool(src_info.format_is_64bpp) != is_rgba16f ||
+-      xenos::ColorRenderTargetFormat(src_info.format) != expected_rt_fmt ||
++      (is_rgb10a2 ? !rgb10a2_src_ok : (src_rt_fmt != expected_rt_fmt)) ||
+       resolve_info.coordinate_info.edram_offset_x_div_8 != 0 ||
+       resolve_info.coordinate_info.edram_offset_y_div_8 != 0 ||
+       resolve_info.copy_dest_coordinate_info.offset_x_div_8 != 0 ||
+@@ -7293,11 +7310,12 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+   const uint32_t guest_width = resolve_info.dbz3_guest_width;
+   const uint32_t guest_height = resolve_info.dbz3_guest_height;
+   // Dark Souls 1 double-buffers the 1280x720 frontbuffer A <-> B via shared_memory_;
+-  // never skip the memory resolve on 1280x720 frontbuffers or Frontbuffer B flashes black.
+-  // Only the memory-skipping path is unsafe there: with skip_memory = false the guest memory is
+-  // resolved normally first, so filling the existing texture directly (no re-upload/untile of the
+-  // 1280x720 buffers - 4 per frame in Dark Souls II) is safe for both games.
+-  if (skip_memory && guest_width == 1280 && guest_height == 720) {
++  // never skip the memory resolve on 1280x720 swap frontbuffers (or DS1's endian=0 frontbuffers)
++  // or Frontbuffer B flashes black. Other 1280x720 resolves (e.g. DS2 G-buffer/lighting buffers)
++  // can safely skip guest-memory writeback.
++  if (skip_memory && is_rgba8 && guest_width == 1280 && guest_height == 720 &&
++      (resolve_info.copy_dest_info.copy_dest_endian == xenos::Endian128::kNone ||
++       dbz3_native_present::IsKnownFrontbuffer(resolve_info.copy_dest_base))) {
+     return false;
+   }
+   const uint32_t dest_pitch = uint32_t(resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32) * 32;
+@@ -7320,8 +7338,10 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+       static_cast<VulkanRenderTarget*>(dump_rectangles_[0].render_target);
+   auto& rt = *rt_ptr;
+   const RenderTargetKey rt_key = rt.key();
++  const bool rgb10a2_from_7e3 =
++      is_rgb10a2 && rt_key.GetColorFormat() == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT;
+   if (rt_key.is_depth || rt_key.msaa_samples != src_info.msaa_samples ||
+-      rt_key.GetColorFormat() != expected_rt_fmt ||
++      (!rgb10a2_from_7e3 && rt_key.GetColorFormat() != expected_rt_fmt) ||
+       rt_key.base_tiles != src_info.base_tiles ||
+       rt_key.pitch_tiles_at_32bpp != (src_info.pitch_tiles >> src_info.format_is_64bpp)) {
+     return Dbz3ColorFail(5, resolve_info, [&] {
+@@ -7336,17 +7356,20 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+       IsHostMultisampled(rt_key.msaa_samples) ? (1u << uint32_t(rt_key.msaa_samples)) : 1u;
+   const bool swap_rb = (resolve_info.copy_dest_info.copy_dest_swap != 0) != (mode == 2);
+   bool source_is_integer = false;
+-  GetColorOwnershipTransferVulkanFormat(expected_rt_fmt, rt_key.msaa_samples, &source_is_integer);
++  GetColorOwnershipTransferVulkanFormat(rt_key.GetColorFormat(), rt_key.msaa_samples,
++                                        &source_is_integer);
+   const bool hw_image_copy =
+-      samples == 1 && (is_rgba16f || !source_is_integer) &&
++      !is_rgb10a2 && samples == 1 && (is_rgba16f || !source_is_integer) &&
+       (!swap_rb ||
+        ((is_rgba8 || is_rgba16f) &&
+         command_processor_.GetVulkanDevice()->properties().imageViewFormatSwizzle));
+   if (is_rgba16f && !hw_image_copy) {
+     return false;
+   }
+-  const xenos::TextureFormat tex_fmt = is_rgba16f ? xenos::TextureFormat::k_16_16_16_16_FLOAT
+-                                                  : xenos::TextureFormat::k_8_8_8_8;
++  const xenos::TextureFormat tex_fmt =
++      is_rgba16f ? xenos::TextureFormat::k_16_16_16_16_FLOAT
++                 : (is_rgb10a2 ? xenos::TextureFormat::k_2_10_10_10
++                               : xenos::TextureFormat::k_8_8_8_8);
+   void* textures[4];
+   const uint32_t texture_count = texture_cache.Dbz3FindResolveTextures(
+       resolve_info.copy_dest_base, guest_width, guest_height, tex_fmt, false,
+@@ -7357,19 +7380,38 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+                                                   12);
+     });
+   }
+-  // O caminho antigo (buffer + copia) so serve para 1x; com MSAA e preciso imageStore.
+-  for (uint32_t i = 0; i < texture_count; ++i) {
+-    if (samples > 1 && !texture_cache.Dbz3TextureHasStorage(textures[i])) {
+-      return Dbz3ColorFail(7, resolve_info);
++  if (is_rgb10a2) {
++    if (samples != 1 || source_is_integer || !REXCVAR_GET(dbz3_direct_resolve_draw) ||
++        !Dbz3DrawCopyInit()) {
++      return false;
+     }
+-    // 0091: abaixo de 1x o retangulo tem de cobrir a textura toda no host (senao o resto dela
+-    // ficaria com outro conteudo que o da carga da memoria; nos tamanhos do BL cobre sempre).
+-    if (texture_cache.Dbz3TextureWidth(textures[i]) > width ||
+-        texture_cache.Dbz3TextureHeight(textures[i]) > height) {
+-      return Dbz3ColorFail(8, resolve_info, [&] {
+-        return fmt::format(" textura {}x{} no host", texture_cache.Dbz3TextureWidth(textures[i]),
+-                           texture_cache.Dbz3TextureHeight(textures[i]));
+-      });
++    for (uint32_t i = 0; i < texture_count; ++i) {
++      if (!texture_cache.Dbz3TextureIsRenderable(textures[i])) {
++        return Dbz3ColorFail(7, resolve_info);
++      }
++      if (texture_cache.Dbz3TextureWidth(textures[i]) > width ||
++          texture_cache.Dbz3TextureHeight(textures[i]) > height) {
++        return Dbz3ColorFail(8, resolve_info, [&] {
++          return fmt::format(" textura {}x{} no host", texture_cache.Dbz3TextureWidth(textures[i]),
++                             texture_cache.Dbz3TextureHeight(textures[i]));
++        });
++      }
++    }
++  } else {
++    // O caminho antigo (buffer + copia) so serve para 1x; com MSAA e preciso imageStore.
++    for (uint32_t i = 0; i < texture_count; ++i) {
++      if (samples > 1 && !texture_cache.Dbz3TextureHasStorage(textures[i])) {
++        return Dbz3ColorFail(7, resolve_info);
++      }
++      // 0091: abaixo de 1x o retangulo tem de cobrir a textura toda no host (senao o resto dela
++      // ficaria com outro conteudo que o da carga da memoria; nos tamanhos do BL cobre sempre).
++      if (texture_cache.Dbz3TextureWidth(textures[i]) > width ||
++          texture_cache.Dbz3TextureHeight(textures[i]) > height) {
++        return Dbz3ColorFail(8, resolve_info, [&] {
++          return fmt::format(" textura {}x{} no host", texture_cache.Dbz3TextureWidth(textures[i]),
++                             texture_cache.Dbz3TextureHeight(textures[i]));
++        });
++      }
+     }
+   }
+ 
+@@ -7418,6 +7460,13 @@ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveIn
+     void* texture = textures[i];
+     const uint32_t tex_height = std::min(height, texture_cache.Dbz3TextureHeight(texture));
+     const uint32_t tex_width = std::min(width, texture_cache.Dbz3TextureWidth(texture));
++    if (is_rgb10a2) {
++      if (Dbz3DrawCopyToTexture(rt.GetDescriptorSetTransferSource(), texture_cache, texture,
++                                tex_width, tex_height, swap_rb, true, rgb10a2_from_7e3)) {
++        any = true;
++      }
++      continue;
++    }
+     if (texture_cache.Dbz3TextureHasStorage(texture)) {
+       const uint32_t variant = (samples > 1 ? 2u : 0u) + (source_is_integer ? 1u : 0u);
+       if (Dbz3StoreToTexture(variant, rt.GetDescriptorSetTransferSource(), texture_cache, texture,
+@@ -7573,10 +7622,13 @@ struct State {
+   bool ok = false;
+   VkRenderPass render_pass[2] = {};       // 0/1: R8G8B8A8_UNORM
+   VkRenderPass render_pass_r32f[2] = {};  // 0: R32_SFLOAT DONT_CARE, 1: R32_SFLOAT LOAD (quadrants)
++  VkRenderPass render_pass_a2b10g10r10 = VK_NULL_HANDLE;
+   VkPipelineLayout layout = VK_NULL_HANDLE;
+   VkPipelineLayout depth_layout = VK_NULL_HANDLE;
+   VkPipeline pipeline[2] = {};
+   VkPipeline pipeline_r32f = VK_NULL_HANDLE;
++  VkPipeline pipeline_a2b10g10r10[2] = {};
++  VkPipeline pipeline_a2b10g10r10_7e3[2] = {};
+   VkDescriptorPool pool = VK_NULL_HANDLE;
+   VkDescriptorSet sets[kSetRing] = {};
+   uint32_t next_set = 0;
+@@ -7604,6 +7656,40 @@ layout(set = 0, binding = 0) uniform texture2D src;
+ layout(location = 0) out vec4 color;
+ void main() { color = texelFetch(src, ivec2(gl_FragCoord.xy), 0).bgra; }
+ )";
++const char* kFragmentSource7e3ToRgb10a2 = R"(#version 450
++#extension GL_EXT_samplerless_texture_functions : require
++layout(set = 0, binding = 0) uniform texture2D src;
++layout(location = 0) out vec4 color;
++float f32_to_7e3_unorm(float v) {
++  uint u = floatBitsToUint(clamp(v, 0.0, 31.875));
++  uint denorm = ((u & 0x7FFFFFu) | 0x800000u) >> min(125u - (u >> 23u), 24u);
++  uint norm = u - (124u << 23u);
++  uint b = (u < 0x3E800000u) ? denorm : norm;
++  uint e = ((b + 0x7FFFu + ((b >> 16u) & 1u)) >> 16u) & 0x3FFu;
++  return float(e) / 1023.0;
++}
++void main() {
++  vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy), 0);
++  color = vec4(f32_to_7e3_unorm(c.r), f32_to_7e3_unorm(c.g), f32_to_7e3_unorm(c.b), clamp(c.a, 0.0, 1.0));
++}
++)";
++const char* kFragmentSource7e3ToRgb10a2SwapRB = R"(#version 450
++#extension GL_EXT_samplerless_texture_functions : require
++layout(set = 0, binding = 0) uniform texture2D src;
++layout(location = 0) out vec4 color;
++float f32_to_7e3_unorm(float v) {
++  uint u = floatBitsToUint(clamp(v, 0.0, 31.875));
++  uint denorm = ((u & 0x7FFFFFu) | 0x800000u) >> min(125u - (u >> 23u), 24u);
++  uint norm = u - (124u << 23u);
++  uint b = (u < 0x3E800000u) ? denorm : norm;
++  uint e = ((b + 0x7FFFu + ((b >> 16u) & 1u)) >> 16u) & 0x3FFu;
++  return float(e) / 1023.0;
++}
++void main() {
++  vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy), 0);
++  color = vec4(f32_to_7e3_unorm(c.b), f32_to_7e3_unorm(c.g), f32_to_7e3_unorm(c.r), clamp(c.a, 0.0, 1.0));
++}
++)";
+ const char* kFragmentSourceDepthR32F = R"(#version 450
+ #extension GL_EXT_samplerless_texture_functions : require
+ layout(set = 0, binding = 0) uniform texture2D src_depth;
+@@ -7621,6 +7707,31 @@ void Fail(uint32_t why) {
+                 why, g_state.fail[why]);
+   }
+ }
++
++void Shutdown(const ui::vulkan::VulkanDevice::Functions& dfn, VkDevice device) {
++  for (VkRenderPass& rp : g_state.render_pass) {
++    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device, rp);
++  }
++  for (VkRenderPass& rp : g_state.render_pass_r32f) {
++    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device, rp);
++  }
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
++                                         g_state.render_pass_a2b10g10r10);
++  for (VkPipeline& p : g_state.pipeline) {
++    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, p);
++  }
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, g_state.pipeline_r32f);
++  for (VkPipeline& p : g_state.pipeline_a2b10g10r10) {
++    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, p);
++  }
++  for (VkPipeline& p : g_state.pipeline_a2b10g10r10_7e3) {
++    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, p);
++  }
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout, device, g_state.layout);
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout, device, g_state.depth_layout);
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyDescriptorPool, device, g_state.pool);
++  g_state = {};
++}
+ }  // namespace dbz3_draw_copy
+ 
+ bool VulkanRenderTargetCache::Dbz3DrawCopyInit() {
+@@ -7661,19 +7772,22 @@ bool VulkanRenderTargetCache::Dbz3DrawCopyInit() {
+     REXGPU_ERROR("dbz3: copia por desenho: vkCreatePipelineLayout falhou");
+     return false;
+   }
+-  VkShaderModule modules[4] = {};
+-  const VkShaderStageFlagBits stages[4] = {VK_SHADER_STAGE_VERTEX_BIT,
+-                                           VK_SHADER_STAGE_FRAGMENT_BIT,
+-                                           VK_SHADER_STAGE_FRAGMENT_BIT,
+-                                           VK_SHADER_STAGE_FRAGMENT_BIT};
+-  const char* sources[4] = {dc::kVertexSource, dc::kFragmentSource, dc::kFragmentSourceSwapRB,
+-                            dc::kFragmentSourceDepthR32F};
++  VkShaderModule modules[6] = {};
++  const VkShaderStageFlagBits stages[6] = {
++      VK_SHADER_STAGE_VERTEX_BIT,   VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_FRAGMENT_BIT,
++      VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_FRAGMENT_BIT};
++  const char* sources[6] = {dc::kVertexSource,
++                            dc::kFragmentSource,
++                            dc::kFragmentSourceSwapRB,
++                            dc::kFragmentSourceDepthR32F,
++                            dc::kFragmentSource7e3ToRgb10a2,
++                            dc::kFragmentSource7e3ToRgb10a2SwapRB};
+   auto destroy_modules = [&] {
+     for (VkShaderModule m : modules) {
+       if (m != VK_NULL_HANDLE) dfn.vkDestroyShaderModule(device, m, nullptr);
+     }
+   };
+-  for (uint32_t i = 0; i < 4; ++i) {
++  for (uint32_t i = 0; i < 6; ++i) {
+     std::vector<uint32_t> spirv;
+     std::string error;
+     if (!command_processor_.CompileGlslToSpirv(stages[i], sources[i], spirv, error)) {
+@@ -7872,6 +7986,96 @@ bool VulkanRenderTargetCache::Dbz3DrawCopyInit() {
+       return false;
+     }
+   }
++  {
++    VkAttachmentDescription att = {};
++    att.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
++    att.samples = VK_SAMPLE_COUNT_1_BIT;
++    att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
++    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
++    att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
++    att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
++    att.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++    att.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++    VkAttachmentReference cref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
++    VkSubpassDescription sp = {};
++    sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
++    sp.colorAttachmentCount = 1;
++    sp.pColorAttachments = &cref;
++    VkRenderPassCreateInfo rpi = {};
++    rpi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
++    rpi.attachmentCount = 1;
++    rpi.pAttachments = &att;
++    rpi.subpassCount = 1;
++    rpi.pSubpasses = &sp;
++    if (dfn.vkCreateRenderPass(device, &rpi, nullptr, &st.render_pass_a2b10g10r10) == VK_SUCCESS) {
++      for (uint32_t f = 0; f < 2; ++f) {
++        VkPipelineShaderStageCreateInfo si[2] = {};
++        si[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
++        si[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
++        si[0].module = modules[0];
++        si[0].pName = "main";
++        si[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
++        si[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
++        si[1].module = modules[f ? 2 : 1];
++        si[1].pName = "main";
++        VkPipelineVertexInputStateCreateInfo vi = {
++            VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
++        VkPipelineInputAssemblyStateCreateInfo ia = {
++            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
++        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
++        VkPipelineViewportStateCreateInfo vp = {
++            VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
++        vp.viewportCount = 1;
++        vp.scissorCount = 1;
++        VkPipelineRasterizationStateCreateInfo rs = {
++            VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
++        rs.polygonMode = VK_POLYGON_MODE_FILL;
++        rs.cullMode = VK_CULL_MODE_NONE;
++        rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
++        rs.lineWidth = 1.0f;
++        VkPipelineMultisampleStateCreateInfo ms = {
++            VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
++        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
++        VkPipelineColorBlendAttachmentState ba = {};
++        ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
++                            VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
++        VkPipelineColorBlendStateCreateInfo bl = {
++            VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
++        bl.attachmentCount = 1;
++        bl.pAttachments = &ba;
++        const VkDynamicState dyn_states[2] = {VK_DYNAMIC_STATE_VIEWPORT,
++                                              VK_DYNAMIC_STATE_SCISSOR};
++        VkPipelineDynamicStateCreateInfo dyn = {
++            VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
++        dyn.dynamicStateCount = 2;
++        dyn.pDynamicStates = dyn_states;
++        VkGraphicsPipelineCreateInfo pi = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
++        pi.stageCount = 2;
++        pi.pStages = si;
++        pi.pVertexInputState = &vi;
++        pi.pInputAssemblyState = &ia;
++        pi.pViewportState = &vp;
++        pi.pRasterizationState = &rs;
++        pi.pMultisampleState = &ms;
++        pi.pColorBlendState = &bl;
++        pi.pDynamicState = &dyn;
++        pi.layout = st.layout;
++        pi.renderPass = st.render_pass_a2b10g10r10;
++        pi.subpass = 0;
++        if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr,
++                                          &st.pipeline_a2b10g10r10[f]) != VK_SUCCESS) {
++          st.pipeline_a2b10g10r10[f] = VK_NULL_HANDLE;
++        }
++        si[1].module = modules[f ? 5 : 4];
++        if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr,
++                                          &st.pipeline_a2b10g10r10_7e3[f]) != VK_SUCCESS) {
++          st.pipeline_a2b10g10r10_7e3[f] = VK_NULL_HANDLE;
++        }
++      }
++    } else {
++      st.render_pass_a2b10g10r10 = VK_NULL_HANDLE;
++    }
++  }
+   destroy_modules();
+   st.ok = true;
+   REXGPU_INFO("dbz3: copia por desenho para a textura ativa (atalho resolve -> textura sem buffer)");
+@@ -7903,7 +8107,8 @@ VkDescriptorSet VulkanRenderTargetCache::Dbz3DrawCopyTextureSet(VkImageView view
+ bool VulkanRenderTargetCache::Dbz3DrawCopyToTexture(VkDescriptorSet source_set,
+                                                     VulkanTextureCache& texture_cache,
+                                                     void* texture, uint32_t width,
+-                                                    uint32_t height, bool bgra) {
++                                                    uint32_t height, bool bgra,
++                                                    bool is_rgb10a2, bool pack_7e3) {
+   namespace dc = dbz3_draw_copy;
+   if (source_set == VK_NULL_HANDLE || !width || !height || !Dbz3DrawCopyInit()) {
+     dc::Fail(0);
+@@ -7915,11 +8120,19 @@ bool VulkanRenderTargetCache::Dbz3DrawCopyToTexture(VkDescriptorSet source_set,
+     return false;
+   }
+   const uint32_t f = bgra ? 1 : 0;
++  VkRenderPass target_rp = is_rgb10a2 ? st.render_pass_a2b10g10r10 : st.render_pass[0];
++  VkPipeline target_pipe =
++      is_rgb10a2 ? (pack_7e3 ? st.pipeline_a2b10g10r10_7e3[f] : st.pipeline_a2b10g10r10[f])
++                 : st.pipeline[f];
++  if (target_rp == VK_NULL_HANDLE || target_pipe == VK_NULL_HANDLE) {
++    dc::Fail(2);
++    return false;
++  }
+   // Both render_pass[0] and render_pass[1] are identical R8G8B8A8_UNORM single-attachment
+   // passes; reuse a persistent VkFramebuffer cached on the texture to avoid creating/destroying
+   // ~25 framebuffers every frame.
+   VkFramebuffer framebuffer =
+-      texture_cache.Dbz3GetDrawCopyFramebuffer(texture, st.render_pass[0], width, height);
++      texture_cache.Dbz3GetDrawCopyFramebuffer(texture, target_rp, width, height);
+   if (framebuffer == VK_NULL_HANDLE) {
+     dc::Fail(2);
+     return false;
+@@ -7931,12 +8144,12 @@ bool VulkanRenderTargetCache::Dbz3DrawCopyToTexture(VkDescriptorSet source_set,
+   DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
+   VkRenderPassBeginInfo begin_info = {};
+   begin_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+-  begin_info.renderPass = st.render_pass[0];
++  begin_info.renderPass = target_rp;
+   begin_info.framebuffer = framebuffer;
+   begin_info.renderArea = {{0, 0}, {width, height}};
+   command_buffer.CmdVkBeginRenderPass(&begin_info, VK_SUBPASS_CONTENTS_INLINE);
+   // Pipeline externo: o processador volta a ligar o pipeline, o layout e os sets do jogo.
+-  command_processor_.BindExternalGraphicsPipeline(st.pipeline[f]);
++  command_processor_.BindExternalGraphicsPipeline(target_pipe);
+   VkViewport viewport = {0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
+   command_processor_.SetViewport(viewport);
+   command_processor_.SetScissor(VkRect2D{{0, 0}, {width, height}});
+@@ -8022,14 +8235,6 @@ bool VulkanRenderTargetCache::SwordManTryResolveF32ToTexture(
+   const uint32_t height = resolve_info.height_div_8 * 8;
+   const uint32_t guest_width = resolve_info.dbz3_guest_width;
+   const uint32_t guest_height = resolve_info.dbz3_guest_height;
+-  // Dark Souls 1 copies the 1280x720 frontbuffer A <-> B via shared_memory_ (memexport);
+-  // never skip the memory resolve on 1280x720 frontbuffers.
+-  // Only the memory-skipping path is unsafe there: with skip_memory = false the guest memory is
+-  // resolved normally first, so filling the existing texture directly (no re-upload/untile of the
+-  // 1280x720 buffers - 4 per frame in Dark Souls II) is safe for both games.
+-  if (skip_memory && guest_width == 1280 && guest_height == 720) {
+-    return false;
+-  }
+   if (width < 8 || height < 8 || guest_width < 8 || guest_height < 8 ||
+       uint32_t(resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32) * 32 !=
+           ((guest_width + 31) & ~31u) ||
+@@ -8142,20 +8347,12 @@ bool VulkanRenderTargetCache::Dbz3TryResolveDepthToTexture(
+   const uint32_t height = resolve_info.height_div_8 * 8;
+   const uint32_t guest_width = resolve_info.dbz3_guest_width;
+   const uint32_t guest_height = resolve_info.dbz3_guest_height;
+-  // Dark Souls 1 copies the 1280x720 frontbuffer A <-> B via shared_memory_ (memexport);
+-  // never skip the memory resolve on 1280x720 frontbuffers.
+-  // Only the memory-skipping path is unsafe there: with skip_memory = false the guest memory is
+-  // resolved normally first, so filling the existing texture directly (no re-upload/untile of the
+-  // 1280x720 buffers - 4 per frame in Dark Souls II) is safe for both games.
+-  if (skip_memory && guest_width == 1280 && guest_height == 720) {
+-    return false;
+-  }
+   const uint32_t dest_pitch =
+       uint32_t(resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32) * 32;
+-  const bool is_subquadrant_float =
+-      depth_is_float && width >= 8 && height >= 8 && guest_width >= 8 && guest_height >= 8 &&
++  const bool is_subquadrant =
++      width >= 8 && height >= 8 && guest_width >= 8 && guest_height >= 8 &&
+       dest_pitch > ((guest_width + 31) & ~31u) && resolve_info.souls_orig_dest_base != 0;
+-  if (!is_subquadrant_float &&
++  if (!is_subquadrant &&
+       (width < 8 || height < 8 || guest_width < 8 || guest_height < 8 ||
+        dest_pitch != ((guest_width + 31) & ~31u) ||
+        resolve_info.copy_dest_base != resolve_info.copy_dest_extent_start)) {
+@@ -8181,15 +8378,17 @@ bool VulkanRenderTargetCache::Dbz3TryResolveDepthToTexture(
+   };
+   Target targets[8];
+   uint32_t target_count = 0;
+-  if (is_subquadrant_float) {
+-    // Sub-quadrant float depth resolve (e.g. Dark Souls 1's 4x 1024x1024 shadow map cascades
+-    // into a single 2048x2048 k_24_8_FLOAT texture). Find the parent texture by pitch x pitch.
++  if (is_subquadrant) {
++    // Sub-quadrant depth resolve (e.g. DS1's 4x 1024x1024 k_24_8_FLOAT or DS2's 4x 800x800
++    // k_24_8 shadow map cascades into a single 2048x2048 / 1600x1600 atlas texture).
+     const uint32_t parent_h =
+         std::max<uint32_t>(resolve_info.souls_orig_dest_height, dest_pitch);
++    const xenos::TextureFormat sub_tf =
++        depth_is_float ? xenos::TextureFormat::k_24_8_FLOAT : xenos::TextureFormat::k_24_8;
+     void* found[4];
+     const uint32_t n = texture_cache.Dbz3FindResolveTextures(
+-        resolve_info.souls_orig_dest_base, dest_pitch, parent_h,
+-        xenos::TextureFormat::k_24_8_FLOAT, true, xenos::Endian::kNone, found, 4);
++        resolve_info.souls_orig_dest_base, dest_pitch, parent_h, sub_tf, true,
++        xenos::Endian::kNone, found, 4);
+     for (uint32_t k = 0; k < n && target_count < 8; ++k) {
+       const uint32_t tw = texture_cache.Dbz3TextureWidth(found[k]);
+       const uint32_t th = texture_cache.Dbz3TextureHeight(found[k]);
+@@ -8312,11 +8511,11 @@ bool VulkanRenderTargetCache::Dbz3TryResolveDepthToTexture(
+   DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
+   for (uint32_t i = 0; i < target_count; ++i) {
+     const uint32_t tex_height =
+-        is_subquadrant_float ? height
+-                             : std::min(height, texture_cache.Dbz3TextureHeight(targets[i].texture));
++        is_subquadrant ? height
++                       : std::min(height, texture_cache.Dbz3TextureHeight(targets[i].texture));
+     const uint32_t tex_width =
+-        is_subquadrant_float ? width
+-                             : std::min(width, texture_cache.Dbz3TextureWidth(targets[i].texture));
++        is_subquadrant ? width
++                       : std::min(width, texture_cache.Dbz3TextureWidth(targets[i].texture));
+     if (targets[i].mode == 0 && REXCVAR_GET(dbz3_direct_resolve_draw) &&
+         texture_cache.Dbz3TextureIsRenderable(targets[i].texture) &&
+         Dbz3DrawCopyDepthToTexture(rt.GetDescriptorSetTransferSource(), texture_cache,
+diff --git a/src/graphics/vulkan/texture_cache.cpp b/src/graphics/vulkan/texture_cache.cpp
+index 8fb40de..0e6c03d 100644
+--- a/src/graphics/vulkan/texture_cache.cpp
++++ b/src/graphics/vulkan/texture_cache.cpp
+@@ -1640,6 +1640,14 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+       // so Adreno/Turnip keeps full UBWC compression on 1024x1024 shadow maps.
+       image_create_info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+       dbz3_renderable = true;
++    } else if (key.format == xenos::TextureFormat::k_2_10_10_10 &&
++               formats[0] == VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
++               formats[1] == VK_FORMAT_UNDEFINED &&
++               color_ok(VK_FORMAT_A2B10G10R10_UNORM_PACK32)) {
++      // Render-target attachment copy for k_2_10_10_10 textures (e.g. DS2 1280x720 HDR/lighting
++      // buffers): avoids STORAGE_BIT to preserve Mali AFBC and converts from A8B8G8R8 RT in-pass.
++      image_create_info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++      dbz3_renderable = true;
+     }
+   }
+ 
+@@ -2689,6 +2697,13 @@ void* VulkanTextureCache::Dbz3FindResolveTexture(uint32_t base, uint32_t width,
+     }
+     return texture;
+   }
++  if (format == xenos::TextureFormat::k_2_10_10_10) {
++    if (host_format_pair.format_unsigned.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
++        host_format_pair.format_unsigned.load_shader != kLoadShaderIndex32bpb) {
++      return nullptr;
++    }
++    return texture;
++  }
+   if (host_format_pair.format_unsigned.format != VK_FORMAT_R8G8B8A8_UNORM ||
+       host_format_pair.format_unsigned.load_shader != kLoadShaderIndex32bpb) {
+     return nullptr;
+@@ -2902,7 +2917,9 @@ VkImageView VulkanTextureCache::VulkanTexture::Dbz3GetAttachmentView(bool bgra)
+                       key().format == xenos::TextureFormat::k_24_8_FLOAT ||
+                       key().format == xenos::TextureFormat::k_32_FLOAT)
+                          ? VK_FORMAT_R32_SFLOAT
+-                         : (bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM);
++                         : (key().format == xenos::TextureFormat::k_2_10_10_10
++                                ? VK_FORMAT_A2B10G10R10_UNORM_PACK32
++                                : (bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM));
+   view_info.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                           VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
+   view_info.subresourceRange = ui::vulkan::util::InitializeSubresourceRange();
+@@ -3070,7 +3087,11 @@ bool VulkanTextureCache::Dbz3TextureIsRenderable(void* texture_opaque) const {
+   // 0074: nao precisa de STORAGE (o pos do BL usa texturas sem ele).
+   // 0091: abaixo de 1x as texturas de dados resolvidos (scaled_resolve, do tamanho menor)
+   // tambem; com escala 2x/3x nao (os resolves vao para o buffer com escala).
+-  return t.dbz3_renderable() && t.key().format == xenos::TextureFormat::k_8_8_8_8 &&
++  return t.dbz3_renderable() &&
++         (t.key().format == xenos::TextureFormat::k_8_8_8_8 ||
++          t.key().format == xenos::TextureFormat::k_24_8 ||
++          t.key().format == xenos::TextureFormat::k_24_8_FLOAT ||
++          t.key().format == xenos::TextureFormat::k_2_10_10_10) &&
+          (!t.key().scaled_resolve || IsDrawResolutionDownscaled());
+ }
+ 
+diff --git a/src/kernel/xam/xam_info.cpp b/src/kernel/xam/xam_info.cpp
+index 1fda053..67003a5 100644
+--- a/src/kernel/xam/xam_info.cpp
++++ b/src/kernel/xam/xam_info.cpp
+@@ -9,12 +9,14 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <rex/cvar.h>
+ #include <rex/kernel/xam/module.h>
+ #include <rex/kernel/xam/private.h>
+ #include <rex/logging.h>
+ #include <rex/hook.h>
+ #include <rex/types.h>
+ #include <rex/string.h>
++#include <rex/system/flags.h>
+ #include <rex/system/kernel_state.h>
+ #include <rex/system/user_module.h>
+ #include <rex/system/xenumerator.h>
+@@ -183,19 +185,11 @@ u32 XGetGameRegion_entry() {
+ }
+ 
+ u32 XGetLanguage_entry() {
+-  auto desired_language = XLanguage::kEnglish;
+-
+-  // Switch the language based on game region.
+-  // TODO(benvanik): pull from xex header.
+-  uint32_t game_region = XEX_REGION_NTSCU;
+-  if (game_region & XEX_REGION_NTSCU) {
+-    desired_language = XLanguage::kEnglish;
+-  } else if (game_region & XEX_REGION_NTSCJ) {
+-    desired_language = XLanguage::kJapanese;
++  const uint32_t lang = REXCVAR_GET(user_language);
++  if (lang >= uint32_t(XLanguage::kEnglish) && lang < uint32_t(XLanguage::kMaxLanguages)) {
++    return lang;
+   }
+-  // Add more overrides?
+-
+-  return uint32_t(desired_language);
++  return uint32_t(XLanguage::kEnglish);
+ }
+ 
+ u32 XamGetCurrentTitleId_entry() {

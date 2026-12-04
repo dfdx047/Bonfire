@@ -45,6 +45,23 @@ enum class FrameGenMode(val value: String) {
 
 enum class GraphicsPreset { MINIMUM, LIGHT, BALANCED, HIGH, ULTRA }
 
+enum class GameLanguage(val xboxId: Int) {
+    AUTO(0),
+    ENGLISH(1),
+    JAPANESE(2),
+    GERMAN(3),
+    FRENCH(4),
+    SPANISH(5),
+    ITALIAN(6),
+    PORTUGUESE(9),
+    POLISH(11),
+    RUSSIAN(12);
+
+    companion object {
+        fun fromXboxId(id: Int?): GameLanguage = entries.firstOrNull { it.xboxId == id } ?: AUTO
+    }
+}
+
 /**
  * Opcoes de runtime de Dark Souls 1 ou Dark Souls II gravadas em ds1.toml / ds2.toml
  * (lidas por rex::cvar::LoadConfig). Mantem paridade com os ports de Xbox 360 (Zandatsu / Dragon Fury).
@@ -65,6 +82,8 @@ data class GameConfig(
     val volume: Int = 100,                      // 0..100
     val vibration: Boolean = true,
     val deadzone: Double = 0.05,                // 0..0.5
+    val gameLanguage: GameLanguage = GameLanguage.AUTO,
+    val ptbrPackEnabled: Boolean = false,
     // Depuracao e otimizacoes GPU Xenos
     val verboseLog: Boolean = false,
     val perfLogging: Boolean = false,
@@ -145,6 +164,15 @@ data class GameConfig(
         return if (lang == "pt" || lang == "es") lang else "en"
     }
 
+    private fun resolvedXboxLanguageId(): Int {
+        if (gameLanguage != GameLanguage.AUTO) return gameLanguage.xboxId
+        return when (overlayLanguage()) {
+            "pt" -> 9
+            "es" -> 5
+            else -> 1
+        }
+    }
+
     fun toToml(game: SoulsGame): Map<String, Any> {
         val opt = !safeGpu
         val adreno = DriverRepository.isAdreno()
@@ -175,6 +203,9 @@ data class GameConfig(
             "debug_overlay" to showFps,
             "debug_overlay_detail" to fpsDetail,
             "debug_overlay_language" to overlayLanguage(),
+            "user_language" to resolvedXboxLanguageId(),
+            "souls_game_language" to gameLanguage.xboxId,
+            "souls_ptbr_pack" to ptbrPackEnabled,
             "present_letterbox" to (aspect != "stretch"),
             "souls_aspect" to aspect,
             "souls_volume" to volume.coerceIn(0, 100),
@@ -194,7 +225,7 @@ data class GameConfig(
             "adrenotools_turbo_reassert_seconds" to 5,
             "dbz3_direct_resolve_texture" to if (opt) directResolve.coerceIn(0, 1) else 0,
             "dbz3_direct_resolve_skip_memory" to (opt && directResolveFast),
-            "swordman_skip_memory_turnip" to (opt && directResolveFast),
+            "swordman_skip_memory_turnip" to false,
             "dbz3_rt_direct" to (opt && rtDirect),
             "dbz3_rt_direct_drop_transfers" to (opt && rtDirect),
             "dbz3_rt_keep_dc" to true,
@@ -306,6 +337,8 @@ data class GameConfig(
                 volume = i("souls_volume", 100).coerceIn(0, 100),
                 vibration = b("vibration", true),
                 deadzone = d("left_stick_deadzone_percentage", 0.05).coerceIn(0.0, 0.5),
+                gameLanguage = GameLanguage.fromXboxId(m["souls_game_language"]?.toIntOrNull()),
+                ptbrPackEnabled = b("souls_ptbr_pack", false),
                 verboseLog = s("log_level", "info") == "debug",
                 perfLogging = b("dbz3_perf_logging", false),
                 safeGpu = b("souls_safe_gpu", false),

@@ -39,9 +39,12 @@ e geração de quadros.
 <p align="center">
   <img src="docs/images/launcher.jpg" width="24%" alt="Launcher">
   <img src="docs/images/launcher_settings.jpg" width="24%" alt="Configurações do launcher">
+  <img src="docs/images/launcher_ptbr_overlay.jpg" width="24%" alt="Seletor de idioma e overlay PT-BR/dublagem">
 </p>
 
 <p align="center">
+  <img src="docs/images/ds1_ptbr_overlay.jpg" width="49%" alt="DS1 rodando com overlay de tradução + dublagem PT-BR">
+  <img src="docs/images/ds2_poco_720p_v045.jpg" width="49%" alt="DS2 SotFS a 720p no Poco X6 Pro (v0.4.5)">
   <img src="docs/images/ds1_poco_720p.jpg" width="49%" alt="DS1 a 720p no Poco X6 Pro, controles na tela">
   <img src="docs/images/ds2_poco_720p.jpg" width="49%" alt="DS2 SotFS a 720p no Poco X6 Pro, esticado">
   <img src="docs/images/ds1_poco_540p_fsr.jpg" width="49%" alt="DS1 a 540p com FSR 1 + FXAA">
@@ -55,8 +58,9 @@ e geração de quadros.
 
 - **Código nativo, sem emulação de CPU**: recompilação estática (PowerPC → C++23 → ARM64) dos executáveis dos dois jogos.
 - **Um launcher para os dois jogos** ("Fogueira"), em português, inglês e espanhol: importação dos jogos (pasta, ISO,
-  XEX e instalador da DLC do DS2), configurações por jogo, backup/restauração de saves, conquistas, música no
-  launcher e navegação completa por controle.
+  XEX e instalador do Disco 2 / DLC do DS2), seletor de idioma por jogo, **overlay à parte para tradução e dublagem**
+  (importe ZIP ou pasta sem alterar os arquivos originais do jogo), configurações por jogo, backup/restauração de
+  saves, conquistas, música no launcher e navegação completa por controle.
 - **Controles na tela** feitos para estes jogos (ataque, defesa, aparar, esquiva, Estus, mira), um layout minimalista
   que troca sozinho entre menus e combate, e editor de posição e tamanho dentro do jogo.
 - **Resolução**: 360p / 540p / 720p (abaixo de 720p o jogo renderiza a 50 % / 75 %), 1440p e 4K.
@@ -81,16 +85,16 @@ e geração de quadros.
 
 ## Instalação
 
-1. Baixe o `Bonfire-v0.4.3.apk` em [Releases](https://github.com/dfdx047/Bonfire/releases) e instale.
-2. Abra o **Bonfire**, vá em **Jogos** e importe cada jogo (pasta ou ISO). A DLC do DS2 é importada na mesma tela.
+1. Baixe o `Bonfire-v0.4.5.apk` em [Releases](https://github.com/dfdx047/Bonfire/releases) e instale.
+2. Abra o **Bonfire**, vá em **Jogos** e importe cada jogo (pasta ou ISO). O Disco 2 / DLC do DS2 e pacotes opcionais de tradução/dublagem são importados na mesma tela.
 3. Escolha um perfil em **Gráficos** (o launcher sugere um para a sua GPU) e toque em **Iniciar**.
 
 > [!NOTE]
-> A 0.4.3 muda o nome do pacote para `com.dfdx047.bonfire`. Ela instala **ao lado** das versões de teste antigas, e
-> os arquivos dos jogos agora ficam em `Android/data/com.dfdx047.bonfire/files`. Mova ou importe de novo as pastas
-> dos jogos e os saves uma vez.
+> O `Bonfire-v0.4.5.apk` instala **direto por cima** da `v0.4.3`+ (`com.dfdx047.bonfire`), preservando saves e jogos.
+> Se estiver vindo de builds antigas (`com.dfdx047.darksouls`), mova ou importe uma vez para
+> `Android/data/com.dfdx047.bonfire/files`.
 
-## Desempenho (v0.4.3)
+## Desempenho (v0.4.5)
 
 Medido dentro do jogo (mundo 3D, câmera em movimento) com o benchmark embutido: FPS médio em 5 s e tempo de GPU por quadro.
 
@@ -102,11 +106,11 @@ Medido dentro do jogo (mundo 3D, câmera em movimento) com o benchmark embutido:
 |---|---|---:|---:|---|
 | 360p (50 %) | bilinear | **30,0** | 14,5 | estável |
 | 540p (75 %) | CAS / bilinear / FSR / FXAA / FXAA Extreme / esticar | **30,0** | 18,4–18,6 | estável, sem artefatos |
-| 720p (100 %) | CAS / FSR / FXAA / esticar | **30,0** | 24–27 | estável |
+| 720p (100 %) | CAS / FSR / FXAA / esticar | **30,0** | 24–27 | estável (também validado com overlay PT-BR + dublagem) |
 | 720p + ZeroFG ReallyZero | CAS | 27,7 → **~55 na tela** | 21–27 | 0 quadros gerados perdidos |
 | 720p + ZeroFG Zero | CAS | 26,4 → **~52 na tela** | 25 | |
-| 1440p (2x) | FSR + FXAA | — | — | **fecha ao carregar o mundo** |
-| 4K (3x) | FSR | 15,2 | 63 | limitado pela GPU |
+| 1440p (2x) | CAS / FSR | estável | — | **crash corrigido na v0.4.5** (validado 2x em jogo) |
+| 4K (3x) | CAS / FSR | 15,0 | 64 | limitado pela GPU, **0 crashes** |
 | 720p modo seguro de GPU | CAS | 10,6 | 67 | só para depuração |
 
 **DS2 SotFS** (Things Betwixt)
@@ -115,12 +119,15 @@ Medido dentro do jogo (mundo 3D, câmera em movimento) com o benchmark embutido:
 |---|---|---:|---:|---|
 | 360p (50 %) | 30 / 60 | 29,6 / **39,3** | 23–25 | |
 | 540p (75 %) | 30 / 60 / ilimitado | 22,5–29,5 | 31–35 | limitado pela GPU |
-| 720p (100 %) | 30 / 60 | **27–28** | 34 | era 23 FPS / 41,5 ms antes da correção de texturas da 0.4.3 |
-| 1440p (2x) | 30 / 60 | 7,3–7,8 | 132 | lado esquerdo da imagem cortado |
-| 4K (3x) | 30 | — | — | **fecha ao carregar o mundo** |
+| 720p (100 %) | 30 / 60 | **31,2 média (31,9 med)** | 31–32 | era 27–28 FPS na 0.4.3 (atalho `7e3` = 0,00 ms em cargas de textura) |
+| 1440p (2x) | 30 | 7,8 | 128 | **0 crashes**; lado esquerdo da imagem cortado |
+| 4K (3x) | 30 | 7,8 | 128 | **crash corrigido na v0.4.5** (entra no gameplay, limitado pela GPU) |
 
-O áudio teve **0 underruns** em todos os testes. Neste celular o DS2 a 720p é limitado pela GPU (~34 ms) e pela
-thread principal da CPU (~26 ms por quadro); 720p60 ainda precisa de trabalho (veja o roadmap).
+O áudio teve **0 underruns** em todos os testes. Na Mali-G615 o DS2 a 720p nativo fica em ~31–32 FPS (32,1 ms/quadro); ative o **ZeroFG** para 60 FPS na tela.
+
+### Snapdragon 8s Gen 4 / Adreno 825 (Poco F7 e Xiaomi `25097RP43G`, driver do sistema)
+
+Logs da comunidade confirmam **DS1** e **DS2** rodando em **1440p (2x) / 30 FPS** no driver do sistema Qualcomm sem crashes. Em Adreno 825, use o **driver do sistema** (builds experimentais do Turnip a8xx podem causar `VK_ERROR_DEVICE_LOST`).
 
 ### Anbernic RG Cube (Unisoc T820, Mali-G57 MC4, Android 13) e Xiaomi Mi A3 (Adreno 610)
 
@@ -131,19 +138,19 @@ preta vertical e a faixa preta na borda direita sumiram. O DS1 roda a 26–31 FP
 
 **Feito**
 - [x] Recompilação estática do DS1 e do DS2 SotFS para ARM64, os dois jogos chegando ao gameplay.
-- [x] Launcher unificado, 3 idiomas, importação dos jogos, instalador da DLC do DS2, backup de saves, conquistas.
+- [x] Launcher unificado, 3 idiomas, importação dos jogos, instalador do Disco 2 / DLC do DS2, backup de saves, conquistas.
+- [x] Seletor de idioma por jogo e overlay VFS à parte para mods de tradução e dublagem (DS1 e DS2).
 - [x] Controles na tela para estes jogos, suporte a controle, menu lateral dentro do jogo.
 - [x] Gerenciador de drivers Vulkan (Turnip / PanVK / sistema) com volta automática.
 - [x] Resolução abaixo de 1x (360p / 540p), CAS, FSR 1, FXAA.
 - [x] Geração de quadros ZeroFG v1.1.0 com backend de compatibilidade para Mali / Qualcomm.
-- [x] Otimizações para Mali Valhall (fp16, R11G11B10, MSAA 2x → 1x, correções de driver).
+- [x] Otimizações para Mali Valhall (fp16, R11G11B10, MSAA 2x → 1x, atalho `7e3`, correções de driver).
 - [x] Listra preta / faixa na borda direita a 540p e 360p corrigidas na Mali e na Adreno.
+- [x] Crashes em 1440p / 4K ao carregar o mundo corrigidos na Mali (DS1 e DS2).
 
 **Próximos passos**
-- [ ] **DS2 a 720p60 em celulares intermediários-topo** (classe Poco X6 Pro): tirar os resolves de memória que sobram
-      (~11 ms), atalho resolve → textura para os alvos R11G11B10 e D24S8, os dois passes 1280x720 mais pesados e o
-      tempo de CPU da thread principal.
-- [ ] Corrigir o fechamento a 1440p / 4K na Mali (buffer grande de resolve escalado sem sparse binding).
+- [ ] **DS2 a 720p60 em celulares intermediários-topo** (classe Poco X6 Pro): reduzir ainda mais o custo de draw calls / iluminação diferida na GPU e CPU.
+- [ ] Suporte nativo ao executável **Dark Souls: Prepare To Die Edition** (`default.xex`) junto com o DS1 base.
 - [ ] Corrigir o lado esquerdo cortado no DS2 a 1440p e os detalhes restantes (barra verde no DS1 a 360p, borda escura no DS1 a 720p).
 - [ ] AFRC por hardware na Mali Valhall v10+ (G615 / G715 / G720).
 - [ ] Testes em mais aparelhos (Snapdragon 8 Gen 2/3/Elite, Exynos/Xclipse, Tensor).

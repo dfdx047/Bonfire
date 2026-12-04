@@ -6,6 +6,8 @@
 #include <string>
 
 #include <rex/cvar.h>
+#include <rex/filesystem/devices/host_path_device.h>
+#include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
 #include <rex/runtime.h>
@@ -21,6 +23,10 @@ void SoulsNotifyAchievementUnlocked(uint32_t id, uint32_t image_id, uint32_t sco
 #endif
 
 // Base comum para Dark Souls 1 (ds1) e Dark Souls II (ds2) no ReXGlue Android.
+REXCVAR_DEFINE_BOOL(souls_ptbr_pack, false, "Souls",
+                    "Monta o pacote opcional de traducao/dublagem PT-BR sobre game: sem "
+                    "substituir os arquivos originais do jogo");
+
 class SoulsApp : public rex::ReXApp {
  public:
   SoulsApp(rex::ui::WindowedAppContext& ctx,
@@ -103,7 +109,33 @@ class SoulsApp : public rex::ReXApp {
           };
           check_dir(game_data_root() / "dlc");
           check_dir(user_data_root() / "dlc");
+#if defined(__ANDROID__)
+          check_dir(rex::GetAndroidAppDirectory() / "user_data" / app_id_ / "dlc");
+#endif
         }
+#if defined(__ANDROID__)
+        // Non-destructive PT-BR translation/dubbing overlay: mounted on top of game:
+        // from <appDir>/mods/<game>/ptbr without modifying the original game files.
+        if (REXCVAR_GET(souls_ptbr_pack)) {
+          if (auto* fs = runtime()->file_system()) {
+            const auto mod_dir = rex::GetAndroidAppDirectory() / "mods" / app_id_ / "ptbr";
+            std::error_code ec;
+            if (std::filesystem::is_directory(mod_dir, ec) &&
+                std::filesystem::directory_iterator(mod_dir, ec) !=
+                    std::filesystem::directory_iterator()) {
+              std::string game_mount;
+              if (fs->FindSymbolicLink("game:", game_mount)) {
+                auto overlay = std::make_unique<rex::filesystem::HostPathDevice>(
+                    game_mount, mod_dir, /*read_only=*/true);
+                if (overlay->Initialize() && fs->RegisterOverlayDevice(std::move(overlay))) {
+                  REXLOG_INFO("souls({}): pacote PT-BR/dublagem montado em overlay sobre {} ({})",
+                              app_id_, game_mount, mod_dir.string());
+                }
+              }
+            }
+          }
+        }
+#endif
 #if defined(__ANDROID__)
         ach_listener_ = ks->achievements().RegisterNotificationCallback(
             [](const rex::system::AchievementEvent& ev) {

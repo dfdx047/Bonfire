@@ -38,9 +38,12 @@ made for phones and handhelds, touch controls built for these games, gamepad sup
 <p align="center">
   <img src="docs/images/launcher.jpg" width="24%" alt="Launcher">
   <img src="docs/images/launcher_settings.jpg" width="24%" alt="Launcher settings">
+  <img src="docs/images/launcher_ptbr_overlay.jpg" width="24%" alt="Language selector and translation/dubbing overlay">
 </p>
 
 <p align="center">
+  <img src="docs/images/ds1_ptbr_overlay.jpg" width="49%" alt="DS1 running with PT-BR translation + dubbing overlay">
+  <img src="docs/images/ds2_poco_720p_v045.jpg" width="49%" alt="DS2 SotFS at 720p on the Poco X6 Pro (v0.4.5)">
   <img src="docs/images/ds1_poco_720p.jpg" width="49%" alt="DS1 at 720p on the Poco X6 Pro, touch controls">
   <img src="docs/images/ds2_poco_720p.jpg" width="49%" alt="DS2 SotFS at 720p on the Poco X6 Pro, stretched">
   <img src="docs/images/ds1_poco_540p_fsr.jpg" width="49%" alt="DS1 at 540p with FSR 1 + FXAA">
@@ -54,8 +57,9 @@ made for phones and handhelds, touch controls built for these games, gamepad sup
 
 - **Native code, no CPU emulation**: static recompilation (PowerPC → C++23 → ARM64) of both games' executables.
 - **One launcher for both games** ("Fogueira"), in English, Portuguese and Spanish: game import (folder, ISO, XEX
-  and the DS2 DLC installer), per-game settings, saves backup/restore, achievements, launcher music and full gamepad
-  navigation.
+  and the DS2 Disc 2 / DLC installer), per-game language selector, **non-destructive translation & dubbing overlay**
+  (import ZIP or folder without touching original game files), per-game settings, saves backup/restore, achievements,
+  launcher music and full gamepad navigation.
 - **Touch controls** made for these games (attack, guard, parry, roll, Estus, lock-on), a minimalist layout that
   switches automatically between menus and combat, and an in-game editor for position and size.
 - **Resolution**: 360p / 540p / 720p (below 720p the game renders at 50 % / 75 %), 1440p and 4K.
@@ -80,16 +84,16 @@ made for phones and handhelds, touch controls built for these games, gamepad sup
 
 ## Installing
 
-1. Download `Bonfire-v0.4.3.apk` from [Releases](https://github.com/dfdx047/Bonfire/releases) and install it.
-2. Open **Bonfire**, go to **Games** and import each game (folder or ISO). DS2's DLC can be imported from the same screen.
+1. Download `Bonfire-v0.4.5.apk` from [Releases](https://github.com/dfdx047/Bonfire/releases) and install it.
+2. Open **Bonfire**, go to **Games** and import each game (folder or ISO). DS2's Disc 2 / DLC and optional translation/dubbing packs can be imported from the same screen.
 3. Pick a preset in **Settings** (the launcher suggests one for your GPU) and press **Start**.
 
 > [!NOTE]
-> 0.4.3 changes the package name to `com.dfdx047.bonfire`. It installs **next to** older test builds instead of
-> over them, and the game files now live in `Android/data/com.dfdx047.bonfire/files`. Move or re-import your game
-> folders and saves once.
+> `Bonfire-v0.4.5.apk` installs **directly over** `v0.4.3`+ (`com.dfdx047.bonfire`) without losing saves or game files.
+> If upgrading from older test builds (`com.dfdx047.darksouls`), move or re-import your game folders and saves once into
+> `Android/data/com.dfdx047.bonfire/files`.
 
-## Performance (v0.4.3)
+## Performance (v0.4.5)
 
 Measured in-game (3D world, camera moving) with the built-in benchmark: average FPS over 5 s and the GPU time per frame.
 
@@ -101,11 +105,11 @@ Measured in-game (3D world, camera moving) with the built-in benchmark: average 
 |---|---|---:|---:|---|
 | 360p (50 %) | bilinear | **30.0** | 14.5 | stable |
 | 540p (75 %) | CAS / bilinear / FSR / FXAA / FXAA Extreme / stretch | **30.0** | 18.4–18.6 | stable, no artifacts |
-| 720p (100 %) | CAS / FSR / FXAA / stretch | **30.0** | 24–27 | stable |
+| 720p (100 %) | CAS / FSR / FXAA / stretch | **30.0** | 24–27 | stable (also tested with PT-BR + dubbing overlay) |
 | 720p + ZeroFG ReallyZero | CAS | 27.7 → **~55 on screen** | 21–27 | 0 dropped generated frames |
 | 720p + ZeroFG Zero | CAS | 26.4 → **~52 on screen** | 25 | |
-| 1440p (2x) | FSR + FXAA | — | — | **crashes when loading the world** |
-| 4K (3x) | FSR | 15.2 | 63 | GPU-bound |
+| 1440p (2x) | CAS / FSR | stable | — | **crash fixed in v0.4.5** (validated 2x in-game) |
+| 4K (3x) | CAS / FSR | 15.0 | 64 | GPU-bound, **0 crashes** |
 | 720p safe GPU mode | CAS | 10.6 | 67 | debug mode only |
 
 **DS2 SotFS** (Things Betwixt)
@@ -114,12 +118,15 @@ Measured in-game (3D world, camera moving) with the built-in benchmark: average 
 |---|---|---:|---:|---|
 | 360p (50 %) | 30 / 60 | 29.6 / **39.3** | 23–25 | |
 | 540p (75 %) | 30 / 60 / unlimited | 22.5–29.5 | 31–35 | GPU-bound |
-| 720p (100 %) | 30 / 60 | **27–28** | 34 | was 23 FPS / 41.5 ms before the 0.4.3 texture fix |
-| 1440p (2x) | 30 / 60 | 7.3–7.8 | 132 | left side of the image is cut |
-| 4K (3x) | 30 | — | — | **crashes when loading the world** |
+| 720p (100 %) | 30 / 60 | **31.2 avg (31.9 med)** | 31–32 | up from 27–28 FPS in 0.4.3 (`7e3` shortcut = 0.00 ms texture uploads) |
+| 1440p (2x) | 30 | 7.8 | 128 | **0 crashes**; left side of the image is cut |
+| 4K (3x) | 30 | 7.8 | 128 | **crash fixed in v0.4.5** (boots into gameplay, GPU-bound) |
 
-Audio had **0 underruns** in every run. On this phone DS2 at 720p is limited by both the GPU (~34 ms) and the main
-CPU thread (~26 ms per frame); 720p60 needs more work (see the roadmap).
+Audio had **0 underruns** in every run. On Mali-G615, DS2 at 720p sits around ~31–32 FPS natively (32.1 ms/frame); enable **ZeroFG** for 60 FPS on screen.
+
+### Snapdragon 8s Gen 4 / Adreno 825 (Poco F7 & Xiaomi `25097RP43G`, system driver)
+
+Community logs confirm **DS1** and **DS2** running at **1440p (2x) / 30 FPS** on the Qualcomm system driver with zero crashes. Use the **system driver** on Adreno 825 (experimental Turnip a8xx builds can hit `VK_ERROR_DEVICE_LOST`).
 
 ### Anbernic RG Cube (Unisoc T820, Mali-G57 MC4, Android 13) and Xiaomi Mi A3 (Adreno 610)
 
@@ -130,18 +137,19 @@ stripe and the black bar on the right edge are gone. DS1 runs at 26–31 FPS on 
 
 **Done**
 - [x] Static recompilation of DS1 and DS2 SotFS for ARM64, both games booting to gameplay.
-- [x] Unified launcher, 3 languages, game import, DS2 DLC installer, saves backup, achievements.
+- [x] Unified launcher, 3 languages, game import, DS2 Disc 2 / DLC installer, saves backup, achievements.
+- [x] Per-game language selector and non-destructive VFS overlay for translation & dubbing mods (DS1 & DS2).
 - [x] Touch controls for these games, controller support, in-game side menu.
 - [x] Vulkan driver manager (Turnip / PanVK / system) with automatic fallback.
 - [x] Resolution below 1x (360p / 540p), CAS, FSR 1, FXAA.
 - [x] ZeroFG v1.1.0 frame generation with a Mali / Qualcomm compatibility backend.
-- [x] Mali Valhall optimizations (fp16, R11G11B10, MSAA 2x → 1x, driver quirks).
+- [x] Mali Valhall optimizations (fp16, R11G11B10, MSAA 2x → 1x, `7e3` shortcut, driver quirks).
 - [x] Black stripe / right-edge bar at 540p and 360p fixed on Mali and Adreno.
+- [x] 1440p / 4K world-loading crashes fixed on Mali (DS1 & DS2).
 
 **Next**
-- [ ] **DS2 720p60 on upper-mid phones** (Poco X6 Pro class): remove the remaining memory resolves (~11 ms), the
-      resolve → texture shortcut for R11G11B10 and D24S8 targets, the two heaviest 1280x720 passes, and main-thread CPU time.
-- [ ] Fix the crash at 1440p / 4K on Mali (large scaled-resolve buffer without sparse binding).
+- [ ] **DS2 720p60 on upper-mid phones** (Poco X6 Pro class): further reduce draw-call / deferred-lighting GPU and CPU cost.
+- [ ] Native support for **Dark Souls: Prepare To Die Edition** (`default.xex`) alongside DS1 base.
 - [ ] Fix the cut left side at DS2 1440p and the small leftovers (green bar at DS1 360p, dark edge at DS1 720p).
 - [ ] Hardware AFRC on Mali Valhall v10+ (G615 / G715 / G720).
 - [ ] Wider device testing (Snapdragon 8 Gen 2/3/Elite, Exynos/Xclipse, Tensor).

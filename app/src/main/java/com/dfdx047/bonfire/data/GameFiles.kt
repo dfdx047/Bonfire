@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 enum class InstallStatus { MISSING, READY, PARTIAL }
 
@@ -24,6 +25,22 @@ data class GameInstallInfo(
     val totalBytes: Long = 0L,
 ) {
     val ready: Boolean get() = status == InstallStatus.READY
+}
+
+data class Ds2DlcInfo(
+    val pendingCount: Int,
+    val installedCount: Int,
+    val packageCount: Int,
+    val totalBytes: Long,
+) {
+    val ready: Boolean get() = pendingCount > 0 || installedCount > 0
+}
+
+data class PtbrPackInfo(
+    val fileCount: Int,
+    val totalBytes: Long,
+) {
+    val installed: Boolean get() = fileCount > 0
 }
 
 /**
@@ -178,17 +195,285 @@ object GameFiles {
         return inspect(game)
     }
 
+    fun inspectDs2Dlc(): Ds2DlcInfo {
+        val pendingDirs = listOf(AppPaths.ds2DlcDir(), AppPaths.legacyDs2DlcDir())
+        val installedDirs = listOf(AppPaths.ds2InstalledDlcDir(), AppPaths.legacyDs2InstalledDlcDir())
+        val pending = pendingDirs.flatMap { dir ->
+            dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }.orEmpty()
+        }
+        val installed = installedDirs.flatMap { dir ->
+            dir.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty()
+        }
+        val names = LinkedHashSet<String>()
+        pending.forEach { names += it.name }
+        installed.forEach { names += it.name }
+        val bytes = pending.sumOf { it.length() } + installed.sumOf { entry ->
+            if (entry.isDirectory) {
+                entry.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            } else {
+                entry.length()
+            }
+        }
+        return Ds2DlcInfo(
+            pendingCount = pending.size,
+            installedCount = installed.size,
+            packageCount = names.size,
+            totalBytes = bytes,
+        )
+    }
+
+    fun isStfsMagic(b: ByteArray, offset: Int = 0): Boolean {
+        if (offset < 0 || offset + 4 > b.size) return false
+        val tag = String(b, offset, 4, Charsets.US_ASCII)
+        return tag == "CON " || tag == "LIVE" || tag == "PIRS"
+    }
+
+    /**
+     * Importa pacotes STFS (Compatibility Pack / DLCs) do Disco 2 do Dark Souls II:
+     * aceita tanto um pacote STFS avulso quanto a ISO inteira do Disco 2 (XISO/Redump).
+     */
+    fun importDs2Dlc(
+        context: Context,
+        uri: Uri,
+        onProgress: (String, Float?) -> Unit = { _, _ -> },
+    ): Ds2DlcInfo {
+        onProgress("Verificando arquivo do Disco 2 / DLC…", null)
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: error("Não foi possível abrir o arquivo selecionado.")
+        val dlcDir = AppPaths.ds2DlcDir().apply { mkdirs() }
+        pfd.use {
+            FileInputStream(it.fileDescriptor).channel.use { ch ->
+                val magicBuf = ByteBuffer.allocate(4)
+                val readN = ch.read(magicBuf, 0L)
+                if (readN == 4 && isStfsMagic(magicBuf.array(), 0)) {
+                    val rawName = DocumentFile.fromSingleUri(context, uri)?.name
+                        ?.substringAfterLast('/')
+                        ?.substringAfterLast('\\')
+                        ?.trim()
+                        .orEmpty()
+                    val safeName = if (rawName.isBlank() || rawName == "." || rawName == "..") {
+                        "ds2_dlc_${System.currentTimeMillis()}"
+                    } else {
+                        rawName
+                    }
+                    val totalSize = ch.size().coerceAtLeast(1L)
+                    val dst = File(dlcDir, safeName)
+                    onProgress(safeName, 0f)
+                    copyRange(ch, 0L, ch.size(), dst) { copied ->
+                        onProgress(safeName, (copied.toFloat() / totalSize).coerceIn(0f, 1f))
+                    }
+                    AppLog.i("import", "DS2 DLC STFS copiado: $safeName (${dst.length()} B)")
+                    return inspectDs2Dlc()
+                }
+
+                val disc = Xdvdfs.open(ch)
+                    ?: error("Arquivo não reconhecido como pacote STFS (CON/LIVE/PIRS) nem disco Xbox 360 (ISO).")
+                val stfsHeader = ByteBuffer.allocate(4)
+                val packages = disc.files.filter { entry ->
+                    if (entry.size < 4 ||
+                        entry.path.startsWith("\$SystemUpdate", ignoreCase = true) ||
+                        entry.path.equals("default.xex", ignoreCase = true)
+                    ) {
+                        return@filter false
+                    }
+                    stfsHeader.clear()
+                    ch.read(stfsHeader, entry.offset) == 4 && isStfsMagic(stfsHeader.array(), 0)
+                }
+                if (packages.isEmpty()) {
+                    error("Nenhum pacote STFS (Compatibility Pack / DLC) encontrado nesta ISO.")
+                }
+
+                val totalBytes = packages.sumOf { p -> p.size }.coerceAtLeast(1L)
+                var done = 0L
+                for (pkg in packages) {
+                    val base = pkg.path.substringAfterLast('/').substringAfterLast('\\').trim()
+                    val safeName = if (base.isBlank() || base == "." || base == "..") {
+                        "ds2_dlc_${System.currentTimeMillis()}"
+                    } else {
+                        base
+                    }
+                    val dst = File(dlcDir, safeName)
+                    onProgress(safeName, (done.toFloat() / totalBytes).coerceIn(0f, 1f))
+                    copyRange(ch, pkg.offset, pkg.size, dst) { copied ->
+                        onProgress(safeName, ((done + copied).toFloat() / totalBytes).coerceIn(0f, 1f))
+                    }
+                    done += pkg.size
+                    AppLog.i("import", "DS2 Disco 2 extraído: ${pkg.path} -> $safeName (${pkg.size} B)")
+                }
+            }
+        }
+        return inspectDs2Dlc()
+    }
+
     fun clearFiles(game: SoulsGame) {
         IsoSource.clear(game)
         AppPaths.gameDir(game).deleteRecursively()
         AppLog.i("import", "Arquivos removidos para ${game.id}")
     }
 
-    private fun copyRange(src: FileChannel, offset: Long, length: Long, dst: File) {
+    fun inspectPtbrPack(game: SoulsGame): PtbrPackInfo {
+        val dir = AppPaths.ptbrPackDir(game)
+        if (!dir.isDirectory) return PtbrPackInfo(0, 0L)
+        var count = 0
+        var bytes = 0L
+        dir.walkTopDown().forEach { f ->
+            if (f.isFile && !f.name.startsWith(".")) {
+                count++
+                bytes += f.length()
+            }
+        }
+        return PtbrPackInfo(count, bytes)
+    }
+
+    fun clearPtbrPack(game: SoulsGame) {
+        AppPaths.ptbrPackDir(game).deleteRecursively()
+        AppLog.i("import", "Pacote PT-BR/dublagem removido para ${game.id}")
+    }
+
+    fun importPtbrPackZip(
+        ctx: Context,
+        game: SoulsGame,
+        uri: Uri,
+        onProgress: (detail: String, progress: Float?) -> Unit = { _, _ -> },
+    ): PtbrPackInfo {
+        val dstRoot = AppPaths.ptbrPackDir(game).apply { mkdirs() }
+        val buf = ByteArray(128 * 1024)
+        var imported = 0
+        ctx.contentResolver.openInputStream(uri)?.use { raw ->
+            ZipInputStream(raw).use { zin ->
+                while (true) {
+                    val entry = zin.nextEntry ?: break
+                    val norm = entry.name.replace('\\', '/').trimStart('/')
+                    if (entry.isDirectory || norm.isEmpty() || norm.contains("..") ||
+                        norm.startsWith("__MACOSX/")
+                    ) {
+                        zin.closeEntry()
+                        continue
+                    }
+                    val baseName = norm.substringAfterLast('/')
+                    // Protege o executavel original compilado estaticamente (nunca sobrescrever default.xex).
+                    if (baseName.equals("default.xex", ignoreCase = true)) {
+                        zin.closeEntry()
+                        continue
+                    }
+                    val out = File(dstRoot, norm)
+                    out.parentFile?.mkdirs()
+                    FileOutputStream(out).use { fos ->
+                        while (true) {
+                            val n = zin.read(buf)
+                            if (n <= 0) break
+                            fos.write(buf, 0, n)
+                        }
+                    }
+                    zin.closeEntry()
+                    imported++
+                    if (imported % 8 == 1) onProgress("PT-BR: $baseName", null)
+                }
+            }
+        } ?: error("Nao foi possivel abrir o arquivo ZIP.")
+        normalizePtbrPackRoot(dstRoot)
+        AppLog.i("import", "Pacote PT-BR/dublagem ZIP importado para ${game.id}: $imported arquivos")
+        return inspectPtbrPack(game)
+    }
+
+    fun importPtbrPackFolder(
+        ctx: Context,
+        game: SoulsGame,
+        treeUri: Uri,
+        onProgress: (detail: String, progress: Float?) -> Unit = { _, _ -> },
+    ): PtbrPackInfo {
+        val src = DocumentFile.fromTreeUri(ctx, treeUri)
+            ?: error("Nao foi possivel abrir a pasta selecionada.")
+        val dstRoot = AppPaths.ptbrPackDir(game).apply { mkdirs() }
+        val buf = ByteArray(128 * 1024)
+        var imported = 0
+        fun copyTree(doc: DocumentFile, target: File) {
+            for (child in doc.listFiles()) {
+                val name = child.name ?: continue
+                if (child.isDirectory) {
+                    val sub = File(target, name).apply { mkdirs() }
+                    copyTree(child, sub)
+                } else {
+                    if (name.equals("default.xex", ignoreCase = true)) continue
+                    val out = File(target, name)
+                    out.parentFile?.mkdirs()
+                    ctx.contentResolver.openInputStream(child.uri)?.use { input ->
+                        FileOutputStream(out).use { fos ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    imported++
+                    if (imported % 8 == 1) onProgress("PT-BR: $name", null)
+                }
+            }
+        }
+        copyTree(src, dstRoot)
+        normalizePtbrPackRoot(dstRoot)
+        AppLog.i("import", "Pacote PT-BR/dublagem (pasta) importado para ${game.id}: $imported arquivos")
+        return inspectPtbrPack(game)
+    }
+
+    /**
+     * Promove automaticamente pastas wrapper de pacotes da comunidade (ex.: Central de Traducoes,
+     * onde ha 1 ou 2 subpastas externas junto com Leia-me.txt / SENHA.txt / .url) para a raiz
+     * do overlay `mods/<jogo>/ptbr/`, para que `dvdbnd0.bdt`, `moveu/`, `movna/`, `sound/`,
+     * `movie/`, `msg/`, etc. fiquem alinhados com `game:\`.
+     */
+    private fun normalizePtbrPackRoot(dstRoot: File) {
+        val knownPayloadDirs = setOf(
+            "sound", "movie", "moveu", "movna", "movjp", "menu", "msg",
+            "font", "param", "map", "event", "chr", "obj", "parts", "sfx"
+        )
+        fun hasDirectPayload(dir: File): Boolean {
+            val entries = dir.listFiles() ?: return false
+            return entries.any { f ->
+                val n = f.name.lowercase()
+                (f.isDirectory && n in knownPayloadDirs) ||
+                    (f.isFile && (n.endsWith(".bdt") || n.endsWith(".bhd5") ||
+                        n.endsWith(".bhd") || n.endsWith(".fsb") || n.endsWith(".fev") ||
+                        n.endsWith(".fmg") || n.endsWith(".bnd") || n.endsWith(".wmv")))
+            }
+        }
+        if (hasDirectPayload(dstRoot)) return
+
+        fun findPayloadDir(dir: File, depth: Int): File? {
+            if (depth > 4) return null
+            val subdirs = dir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+            for (sub in subdirs) {
+                if (hasDirectPayload(sub)) return sub
+            }
+            for (sub in subdirs) {
+                findPayloadDir(sub, depth + 1)?.let { return it }
+            }
+            return null
+        }
+
+        val payloadDir = findPayloadDir(dstRoot, 0) ?: return
+        val staging = File(dstRoot.parentFile, "${dstRoot.name}._promote_${System.currentTimeMillis()}")
+        if (!payloadDir.renameTo(staging)) return
+        dstRoot.listFiles()?.forEach { it.deleteRecursively() }
+        staging.listFiles()?.forEach { child ->
+            child.renameTo(File(dstRoot, child.name))
+        }
+        staging.deleteRecursively()
+    }
+
+    private fun copyRange(
+        src: FileChannel,
+        offset: Long,
+        length: Long,
+        dst: File,
+        onBytesCopied: (Long) -> Unit = {},
+    ) {
         dst.parentFile?.mkdirs()
         FileOutputStream(dst).channel.use { out ->
             var pos = offset
             var left = length
+            var copied = 0L
             val buf = ByteBuffer.allocateDirect(4 shl 20)
             while (left > 0) {
                 buf.clear()
@@ -199,6 +484,8 @@ object GameFiles {
                 while (buf.hasRemaining()) out.write(buf)
                 pos += n
                 left -= n
+                copied += n
+                onBytesCopied(copied)
             }
         }
     }

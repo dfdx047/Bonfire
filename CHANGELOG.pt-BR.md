@@ -2,6 +2,40 @@
 
 [English](CHANGELOG.md) · **Português** · [Español](CHANGELOG.es.md)
 
+## v0.4.5 (04/12/2026) — correção de crashes em 1440p/4K, overlay de tradução/dublagem e DS2 720p mais rápido
+
+**Download:** `Bonfire-v0.4.5.apk` (Android 11+, ARM 64 bits). **Instala direto por cima do `Bonfire-v0.4.3.apk`** (mesmo pacote `com.dfdx047.bonfire` e mesma assinatura — não precisa desinstalar, seus saves e jogos são preservados).
+
+<p align="center">
+  <img src="docs/images/ds1_ptbr_overlay.jpg" width="49%" alt="DS1 rodando com overlay de tradução + dublagem PT-BR">
+  <img src="docs/images/ds2_poco_720p_v045.jpg" width="49%" alt="DS2 SotFS a 720p no Poco X6 Pro (v0.4.5)">
+</p>
+<p align="center">
+  <img src="docs/images/launcher_ptbr_overlay.jpg" width="26%" alt="Seletor de idioma e overlay PT-BR/dublagem à parte no Launcher">
+</p>
+
+### Correções
+- **Crashes em 1440p e 4K corrigidos na Mali (DS1 e DS2)**: corrigido o fechamento ao carregar o mundo em 2x / 3x na Mali (além de um null-check em `pixel_shader` para passes depth-only). Validado em 5 testes consecutivos no Poco X6 Pro (`DS1 1440p` x2, `DS1 4K`, `DS2 1440p`, `DS2 4K`) com zero crashes.
+- **Backtrace nativo nos logs**: falhas nativas agora gravam sinal e pilha de chamadas completa no log.
+- **Correção para Turnip (Adreno 7xx/8xx)**: desativado `swordman_skip_memory_turnip` por padrão para manter a escrita na memória do guest nos resolves no Turnip (evitando `VK_ERROR_DEVICE_LOST` / falhas de GPU no Turnip).
+- **Layout do seletor de Idioma corrigido** na aba **Jogos**, evitando que textos longos espremam o rótulo.
+
+### Novos recursos
+- **Overlay de tradução e dublagem PT-BR à parte (DS1 e DS2)**: nova camada de overlay no VFS (`mods/<jogo>/ptbr`) montada sobre `game:` sem alterar nem substituir os arquivos originais do disco ou os outros idiomas (`default.xex` é sempre protegido). Importe qualquer mod de tradução/dublagem de Xbox 360 via **Importar ZIP** ou **Importar pasta** (pastas aninhadas da comunidade, como Central de Traduções, são alinhadas automaticamente) e ative/desative quando quiser na aba **Jogos**. Validado ao vivo no Poco X6 Pro com Dark Souls 1 Tradução + Dublagem PT-BR v1.3.
+- **Seletor de idioma do jogo** por título em **Jogos** (`Automático`, `Português`, `English`, `Español`, `Français`, `Deutsch`, `Italiano`, `Polski`, `Русский`, `日本語`).
+- **Botão de importação do Disco 2 / DLC do DS2** direto na aba **Jogos** (importa o Compatibility Pack / pacotes STFS sem copiar arquivos manualmente).
+
+### Desempenho
+- **DS2 a 720p no Poco X6 Pro (Mali-G615)**: atalho `7e3 → A2B10G10R10` zerou os reenvios de textura em 720p (`0,00 ms`, iluminação limpa) e o `dbz3_render_into_texture` passou a ativar nos quads de pós-processamento do DS2. No Poco X6 Pro subiu de **27–28 FPS → 31,2 FPS de média (31,9 FPS mediana, 32,1 ms)**.
+- **Adreno 825 (Snapdragon 8s Gen 4)**: DS1 e DS2 validados em **1440p / 30 FPS** com o driver do sistema Qualcomm (evite o `Turnip_v27.0.0-R3` experimental em a8xx devido a `VK_ERROR_DEVICE_LOST` no KGSL).
+
+### Problemas conhecidos
+- DS2 a 1440p: o lado esquerdo da imagem sai cortado.
+- DS1 a 360p: pequena barra verde no canto inferior esquerdo. DS1 a 720p: faixa escura fina na borda direita.
+- DS2 a 720p nativo na Mali-G615 fica em ~31–32 FPS; ative o **ZeroFG** em Gráficos para 60 FPS na tela.
+
+---
+
 ## v0.4.3 (03/12/2026) — primeira versão pública como Bonfire
 
 **Download:** `Bonfire-v0.4.3.apk` (Android 11+, ARM 64 bits). Testada no Poco X6 Pro (Mali-G615), no Anbernic RG

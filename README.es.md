@@ -39,9 +39,12 @@ y generación de fotogramas.
 <p align="center">
   <img src="docs/images/launcher.jpg" width="24%" alt="Launcher">
   <img src="docs/images/launcher_settings.jpg" width="24%" alt="Ajustes del launcher">
+  <img src="docs/images/launcher_ptbr_overlay.jpg" width="24%" alt="Selector de idioma y overlay de traducción/doblaje">
 </p>
 
 <p align="center">
+  <img src="docs/images/ds1_ptbr_overlay.jpg" width="49%" alt="DS1 ejecutándose con overlay de traducción + doblaje PT-BR">
+  <img src="docs/images/ds2_poco_720p_v045.jpg" width="49%" alt="DS2 SotFS a 720p en el Poco X6 Pro (v0.4.5)">
   <img src="docs/images/ds1_poco_720p.jpg" width="49%" alt="DS1 a 720p en el Poco X6 Pro, controles táctiles">
   <img src="docs/images/ds2_poco_720p.jpg" width="49%" alt="DS2 SotFS a 720p en el Poco X6 Pro, estirado">
   <img src="docs/images/ds1_poco_540p_fsr.jpg" width="49%" alt="DS1 a 540p con FSR 1 + FXAA">
@@ -55,8 +58,9 @@ y generación de fotogramas.
 
 - **Código nativo, sin emulación de CPU**: recompilación estática (PowerPC → C++23 → ARM64) de los ejecutables de ambos juegos.
 - **Un launcher para los dos juegos** ("Fogueira"), en español, inglés y portugués: importación de juegos (carpeta,
-  ISO, XEX e instalador del DLC de DS2), ajustes por juego, copia/restauración de partidas, logros, música en el
-  launcher y navegación completa con mando.
+  ISO, XEX e instalador del Disco 2 / DLC de DS2), selector de idioma por juego, **overlay no destructivo para
+  traducción y doblaje** (importa ZIP o carpeta sin tocar los archivos originales), ajustes por juego,
+  copia/restauración de partidas, logros, música en el launcher y navegación completa con mando.
 - **Controles táctiles** pensados para estos juegos (ataque, defensa, parry, esquiva, Estus, fijar objetivo), un
   diseño minimalista que cambia solo entre menús y combate, y un editor de posición y tamaño dentro del juego.
 - **Resolución**: 360p / 540p / 720p (por debajo de 720p el juego renderiza al 50 % / 75 %), 1440p y 4K.
@@ -81,16 +85,16 @@ y generación de fotogramas.
 
 ## Instalación
 
-1. Descarga `Bonfire-v0.4.3.apk` desde [Releases](https://github.com/dfdx047/Bonfire/releases) e instálalo.
-2. Abre **Bonfire**, ve a **Juegos** e importa cada juego (carpeta o ISO). El DLC de DS2 se importa en la misma pantalla.
+1. Descarga `Bonfire-v0.4.5.apk` desde [Releases](https://github.com/dfdx047/Bonfire/releases) e instálalo.
+2. Abre **Bonfire**, ve a **Juegos** e importa cada juego (carpeta o ISO). El Disco 2 / DLC de DS2 y los paquetes opcionales de traducción/doblaje se importan en la misma pantalla.
 3. Elige un perfil en **Gráficos** (el launcher sugiere uno para tu GPU) y pulsa **Iniciar**.
 
 > [!NOTE]
-> La 0.4.3 cambia el nombre del paquete a `com.dfdx047.bonfire`. Se instala **junto a** las versiones de prueba
-> anteriores, y los archivos de los juegos ahora están en `Android/data/com.dfdx047.bonfire/files`. Mueve o vuelve a
-> importar las carpetas de los juegos y las partidas una vez.
+> `Bonfire-v0.4.5.apk` se instala **directamente encima** de `v0.4.3`+ (`com.dfdx047.bonfire`), conservando partidas y juegos.
+> Si actualizas desde versiones antiguas (`com.dfdx047.darksouls`), mueve o importa una vez tus archivos a
+> `Android/data/com.dfdx047.bonfire/files`.
 
-## Rendimiento (v0.4.3)
+## Rendimiento (v0.4.5)
 
 Medido dentro del juego (mundo 3D, cámara en movimiento) con el benchmark integrado: FPS medio en 5 s y tiempo de GPU por fotograma.
 
@@ -102,11 +106,11 @@ Medido dentro del juego (mundo 3D, cámara en movimiento) con el benchmark integ
 |---|---|---:|---:|---|
 | 360p (50 %) | bilinear | **30,0** | 14,5 | estable |
 | 540p (75 %) | CAS / bilinear / FSR / FXAA / FXAA Extreme / estirado | **30,0** | 18,4–18,6 | estable, sin artefactos |
-| 720p (100 %) | CAS / FSR / FXAA / estirado | **30,0** | 24–27 | estable |
+| 720p (100 %) | CAS / FSR / FXAA / estirado | **30,0** | 24–27 | estable (también validado con overlay PT-BR + doblaje) |
 | 720p + ZeroFG ReallyZero | CAS | 27,7 → **~55 en pantalla** | 21–27 | 0 fotogramas generados perdidos |
 | 720p + ZeroFG Zero | CAS | 26,4 → **~52 en pantalla** | 25 | |
-| 1440p (2x) | FSR + FXAA | — | — | **se cierra al cargar el mundo** |
-| 4K (3x) | FSR | 15,2 | 63 | limitado por la GPU |
+| 1440p (2x) | CAS / FSR | estable | — | **cierre corregido en v0.4.5** (validado 2x en juego) |
+| 4K (3x) | CAS / FSR | 15,0 | 64 | limitado por la GPU, **0 cierres** |
 | 720p modo GPU seguro | CAS | 10,6 | 67 | solo para depuración |
 
 **DS2 SotFS** (Things Betwixt)
@@ -115,12 +119,15 @@ Medido dentro del juego (mundo 3D, cámara en movimiento) con el benchmark integ
 |---|---|---:|---:|---|
 | 360p (50 %) | 30 / 60 | 29,6 / **39,3** | 23–25 | |
 | 540p (75 %) | 30 / 60 / ilimitado | 22,5–29,5 | 31–35 | limitado por la GPU |
-| 720p (100 %) | 30 / 60 | **27–28** | 34 | antes 23 FPS / 41,5 ms, sin la corrección de texturas de la 0.4.3 |
-| 1440p (2x) | 30 / 60 | 7,3–7,8 | 132 | el lado izquierdo de la imagen sale cortado |
-| 4K (3x) | 30 | — | — | **se cierra al cargar el mundo** |
+| 720p (100 %) | 30 / 60 | **31,2 media (31,9 med)** | 31–32 | antes 27–28 FPS en 0.4.3 (atajo `7e3` = 0,00 ms en subidas de textura) |
+| 1440p (2x) | 30 | 7,8 | 128 | **0 cierres**; el lado izquierdo de la imagen sale cortado |
+| 4K (3x) | 30 | 7,8 | 128 | **cierre corregido en v0.4.5** (entra al gameplay, limitado por la GPU) |
 
-El audio tuvo **0 underruns** en todas las pruebas. En este móvil DS2 a 720p está limitado por la GPU (~34 ms) y por
-el hilo principal de la CPU (~26 ms por fotograma); 720p60 aún necesita trabajo (ver la hoja de ruta).
+El audio tuvo **0 underruns** en todas las pruebas. En Mali-G615, DS2 a 720p nativo ronda ~31–32 FPS (32,1 ms/fotograma); activa **ZeroFG** para 60 FPS en pantalla.
+
+### Snapdragon 8s Gen 4 / Adreno 825 (Poco F7 y Xiaomi `25097RP43G`, driver del sistema)
+
+Los logs de la comunidad confirman **DS1** y **DS2** a **1440p (2x) / 30 FPS** con el driver del sistema Qualcomm sin cierres. En Adreno 825 usa el **driver del sistema** (los builds experimentales de Turnip a8xx pueden causar `VK_ERROR_DEVICE_LOST`).
 
 ### Anbernic RG Cube (Unisoc T820, Mali-G57 MC4, Android 13) y Xiaomi Mi A3 (Adreno 610)
 
@@ -131,19 +138,19 @@ vertical y la barra negra del borde derecho desaparecieron. DS1 va a 26–31 FPS
 
 **Hecho**
 - [x] Recompilación estática de DS1 y DS2 SotFS para ARM64, ambos juegos llegan al gameplay.
-- [x] Launcher unificado, 3 idiomas, importación de juegos, instalador del DLC de DS2, copia de partidas, logros.
+- [x] Launcher unificado, 3 idiomas, importación de juegos, instalador del Disco 2 / DLC de DS2, copia de partidas, logros.
+- [x] Selector de idioma por juego y overlay VFS no destructivo para mods de traducción y doblaje (DS1 y DS2).
 - [x] Controles táctiles para estos juegos, soporte de mando, menú lateral dentro del juego.
 - [x] Gestor de drivers Vulkan (Turnip / PanVK / sistema) con vuelta automática.
 - [x] Resolución por debajo de 1x (360p / 540p), CAS, FSR 1, FXAA.
 - [x] Generación de fotogramas ZeroFG v1.1.0 con backend de compatibilidad para Mali / Qualcomm.
-- [x] Optimizaciones para Mali Valhall (fp16, R11G11B10, MSAA 2x → 1x, correcciones de driver).
+- [x] Optimizaciones para Mali Valhall (fp16, R11G11B10, MSAA 2x → 1x, atajo `7e3`, correcciones de driver).
 - [x] Franja negra / barra en el borde derecho a 540p y 360p corregidas en Mali y Adreno.
+- [x] Cierres a 1440p / 4K al cargar el mundo corregidos en Mali (DS1 y DS2).
 
 **Siguiente**
-- [ ] **DS2 a 720p60 en móviles de gama media-alta** (clase Poco X6 Pro): quitar los resolves de memoria que quedan
-      (~11 ms), atajo resolve → textura para los destinos R11G11B10 y D24S8, las dos pasadas 1280x720 más pesadas y el
-      tiempo de CPU del hilo principal.
-- [ ] Corregir el cierre a 1440p / 4K en Mali (buffer grande de resolve escalado sin sparse binding).
+- [ ] **DS2 a 720p60 en móviles de gama media-alta** (clase Poco X6 Pro): reducir aún más el coste de draw calls / iluminación diferida en GPU y CPU.
+- [ ] Soporte nativo para el ejecutable **Dark Souls: Prepare To Die Edition** (`default.xex`) junto al DS1 base.
 - [ ] Corregir el lado izquierdo cortado en DS2 a 1440p y los detalles restantes (barra verde en DS1 a 360p, borde oscuro en DS1 a 720p).
 - [ ] AFRC por hardware en Mali Valhall v10+ (G615 / G715 / G720).
 - [ ] Pruebas en más dispositivos (Snapdragon 8 Gen 2/3/Elite, Exynos/Xclipse, Tensor).

@@ -46,8 +46,8 @@ android {
         applicationId = "com.dfdx047.bonfire"
         minSdk = 30
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.4.3"
+        versionCode = 12
+        versionName = "0.4.5"
 
         buildConfigField("boolean", "NATIVE_READY", (!uiOnly).toString())
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())

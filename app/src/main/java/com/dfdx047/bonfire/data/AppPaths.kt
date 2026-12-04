@@ -43,6 +43,14 @@ object AppPaths {
     }
     fun userToml(game: SoulsGame): File = File(appDir, game.tomlName)
     fun userDataDir(game: SoulsGame): File = File(appDir, "user_data/${game.userDataName}")
+    fun runtimeUserDataDir(game: SoulsGame): File = File(appDir, game.id)
+    fun ds2DlcDir(): File = File(runtimeUserDataDir(SoulsGame.DS2), "dlc")
+    fun ds2InstalledDlcDir(): File =
+        File(runtimeUserDataDir(SoulsGame.DS2), "0000000000000000/${SoulsGame.DS2.titleIdHex}/00000002")
+    fun legacyDs2DlcDir(): File = File(userDataDir(SoulsGame.DS2), "dlc")
+    fun legacyDs2InstalledDlcDir(): File =
+        File(userDataDir(SoulsGame.DS2), "0000000000000000/${SoulsGame.DS2.titleIdHex}/00000002")
+    fun ptbrPackDir(game: SoulsGame): File = File(appDir, "mods/${game.id}/ptbr")
     fun lastRunLog(game: SoulsGame): File = File(logsDir, "${game.id}_last.log")
 
     val logsDir: File get() = File(appDir, "logs")

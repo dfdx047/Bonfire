@@ -56,11 +56,15 @@
     <string name="games_source_folder">Arquivos na pasta interna do app</string>
     <string name="games_import_iso">Importar ISO</string>
     <string name="games_import_folder">Importar pasta</string>
+    <string name="games_import_ds2_dlc">Importar Disco 2 / DLC</string>
     <string name="games_verify">Verificar</string>
     <string name="games_clear_files">Remover arquivos</string>
     <string name="games_clear_confirm_title">Remover arquivos de %1$s?</string>
     <string name="games_clear_confirm_text">Remove os arquivos importados do disco (seus saves e configurações continuam salvos).</string>
-    <string name="games_ds2_disc_note">Dark Souls II: Scholar of the First Sin (Xbox 360) usa 2 discos (Disco 1: jogo principal; Disco 2: expansões/conteúdo). Importe o Disco 1 ou a pasta combinada.</string>
+    <string name="games_ds2_disc_note">Dark Souls II: Scholar of the First Sin (Xbox 360) usa 2 discos: importe o Disco 1 em “Importar ISO” ou “Importar pasta”, e importe a ISO do Disco 2 (ou o arquivo do Compatibility Pack / DLC) em “Importar Disco 2 / DLC”.</string>
+    <string name="games_ds2_dlc_ready">Disco 2 / DLC pronto: %1$d pacote(s) (%2$s)</string>
+    <string name="games_ds2_dlc_missing">Compatibility Pack (Disco 2) não importado — obrigatório para passar da tela inicial.</string>
+    <string name="games_ds2_dlc_import_ok">Disco 2 / DLC importado (%1$d pacote(s)). Ao abrir o jogo, será instalado automaticamente.</string>
     <string name="games_path_label">Pasta de dados: %1$s</string>
     <string name="games_busy_importing">Importando %1$s…</string>
     <string name="games_busy_verifying">Verificando arquivos…</string>
@@ -68,6 +72,25 @@
     <string name="games_import_fail">Falha na importação: %1$s</string>
     <string name="games_verified_ok">Verificação concluída: arquivos íntegros.</string>
     <string name="games_verified_missing">Verificação concluída: faltam arquivos obrigatórios.</string>
+    <string name="games_lang_title">Idioma do jogo</string>
+    <string name="games_lang_sub">Define o idioma informado ao jogo pelo console virtual (Xbox 360).</string>
+    <string name="games_lang_label">Idioma</string>
+    <string name="games_lang_auto">Automático (seguir launcher)</string>
+    <string name="games_lang_pt_mod">Português (PT-BR — requer tradução)</string>
+    <string name="games_lang_note_ds2">Dark Souls II já inclui Português (Brasil) oficial nos arquivos do disco.</string>
+    <string name="games_lang_note_ds1">O disco USA de Dark Souls 1 traz apenas inglês, francês e espanhol oficiais (sem PT-BR nativo). Se não houver tradução aplicada nos arquivos do jogo, ele abre em inglês.</string>
+    <string name="games_ptbr_pack_title">Tradução e dublagem PT-BR (à parte)</string>
+    <string name="games_ptbr_pack_sub">Carregado em camada separada (overlay), sem substituir os idiomas nem os arquivos originais do disco.</string>
+    <string name="games_ptbr_pack_status_ready">Pacote instalado à parte: %1$d arquivo(s) (%2$s)</string>
+    <string name="games_ptbr_pack_status_empty">Nenhum pacote PT-BR/dublagem importado (o jogo usa os arquivos originais).</string>
+    <string name="games_ptbr_pack_toggle">Ativar pacote PT-BR / dublagem</string>
+    <string name="games_ptbr_pack_toggle_sub">Desative a qualquer momento para voltar ao áudio e idioma originais.</string>
+    <string name="games_ptbr_import_zip">Importar ZIP</string>
+    <string name="games_ptbr_import_folder">Importar pasta</string>
+    <string name="games_ptbr_clear">Remover pacote</string>
+    <string name="games_ptbr_import_ok">Pacote PT-BR/dublagem importado à parte (%1$d arquivo(s)) e ativado.</string>
+    <string name="games_ptbr_cleared">Pacote PT-BR/dublagem removido. Os arquivos originais do jogo continuam intactos.</string>
+    <string name="games_ptbr_pack_path">Pasta do overlay (à parte): %1$s</string>
 
     <!-- Gráficos e Desempenho -->
     <string name="preset_title">Perfil gráfico</string>
