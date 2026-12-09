@@ -4,8 +4,20 @@ project(ds1_pc_recomp LANGUAGES CXX C)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(DFDRECOMP_ROOT "/home/dfdx047/AndroidStudioProjects/DFDRecomp")
-set(DXVK2_NATIVE_INC "/home/dfdx047/AndroidStudioProjects/ProjectSwordMan/PC Version/build/lab/pc/dxvk2/include/native")
+# Dependencias externas (sem caminhos absolutos):
+#   DFDRECOMP_ROOT    checkout do DFDRecomp (padrao: projeto irmao ../../DFDRecomp)
+#   DXVK_NATIVE_INC   cabecalhos nativos D3D9/COM do DXVK 2.7.1 (padrao: external/dxvk2/include/native,
+#                     criado por pc/ports/dxvk2_android/build.sh)
+get_filename_component(_DS1_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(DFDRECOMP_ROOT "${_DS1_REPO_ROOT}/../DFDRecomp" CACHE PATH "Checkout do DFDRecomp")
+set(DXVK_NATIVE_INC "${_DS1_REPO_ROOT}/external/dxvk2/include/native" CACHE PATH "include/native do DXVK 2.7.1")
+get_filename_component(DFDRECOMP_ROOT "${DFDRECOMP_ROOT}" ABSOLUTE)
+foreach(_req "${DFDRECOMP_ROOT}/runtime/include" "${DXVK_NATIVE_INC}/directx")
+    if(NOT EXISTS "${_req}")
+        message(FATAL_ERROR "Dependencia ausente: ${_req} (ajuste -DDFDRECOMP_ROOT / -DDXVK_NATIVE_INC "
+                            "ou rode bash pc/ports/dxvk2_android/build.sh)")
+    endif()
+endforeach()
 
 set(DFD_RT_SOURCES
     "${DFDRECOMP_ROOT}/runtime/src/memory.cpp"
@@ -86,8 +98,8 @@ if(ANDROID)
     target_include_directories(ds1pc PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime"
         "${DFDRECOMP_ROOT}/runtime/include"
-        "${DXVK2_NATIVE_INC}/directx"
-        "${DXVK2_NATIVE_INC}/windows"
+        "${DXVK_NATIVE_INC}/directx"
+        "${DXVK_NATIVE_INC}/windows"
         "${CMAKE_CURRENT_SOURCE_DIR}/../external/adrenotools/include"
     )
     target_link_libraries(ds1pc PRIVATE
@@ -108,8 +120,8 @@ else()
     target_include_directories(ds1_pc_host PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime"
         "${DFDRECOMP_ROOT}/runtime/include"
-        "${DXVK2_NATIVE_INC}/directx"
-        "${DXVK2_NATIVE_INC}/windows"
+        "${DXVK_NATIVE_INC}/directx"
+        "${DXVK_NATIVE_INC}/windows"
     )
     target_link_libraries(ds1_pc_host PRIVATE
         ds1_gen

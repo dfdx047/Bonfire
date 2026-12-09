@@ -2,16 +2,14 @@
 # Build libds1pc -> APK -> instala no RG Cube -> abre jogo -> LOAD GAME slot 1 -> screenshot + log
 # Uso: pc/tools/rgcube_iter.sh [nome_screenshot] [--no-build]
 set -e
-ROOT=/home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid
-DEV="adb -s RGCUBE13528869"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DEV="adb -s ${DEVICE:-RGCUBE13528869}"
 SHOT=${1:-rgcube_iter}
 LOG=/sdcard/Android/data/com.dfdx047.bonfire/files/logs/ds1_pc_last.log
 cd "$ROOT"
 if [ "$2" != "--no-build" ]; then
-  cmake --build pc/build/android-arm64 -j"$(nproc)"
-  /home/dfdx047/Android/Sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded \
-    -o app/src/main/jniLibs/arm64-v8a/libds1pc.so pc/build/android-arm64/libds1pc.so
-  ./gradlew :app:assembleDebug --quiet
+  # libds1pc.so e libdxvk_android.so sao compiladas e empacotadas pela flag do Gradle (sem app/src/main/jniLibs)
+  ./gradlew :app:assembleDebug -Pds.buildDs1Pc=true -Pds.buildDs2=true --quiet
   mkdir -p APK/teste
   cp app/build/outputs/apk/debug/app-debug.apk APK/teste/DarkSoulsAndroid-PC-test.apk
   $DEV install -r APK/teste/DarkSoulsAndroid-PC-test.apk

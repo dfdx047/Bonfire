@@ -36,6 +36,11 @@ val buildDs1 = !uiOnly && (project.findProperty("ds.buildDs1") as String?) != "f
 val buildDs2 = !uiOnly && (project.findProperty("ds.buildDs2") as String?) == "true" &&
     rootProject.file("generated/ds2/sources.cmake").isFile
 val march = (project.findProperty("ds.march") as String?) ?: "armv8-a"
+// DS1 PC (DFDRecomp + DXVK): -Pds.buildDs1Pc=true compila pc/ (CMake proprio) e empacota libds1pc.so +
+// libdxvk_android.so a partir de app/build/generated/ds1pc-jniLibs. Sem a flag o APK nao leva o DS1 PC.
+val buildDs1Pc = (project.findProperty("ds.buildDs1Pc") as String?) == "true" &&
+    rootProject.file("pc/generated/dfd_gen_table.cpp").isFile
+val ds1PcJniDir = layout.buildDirectory.dir("generated/ds1pc-jniLibs")
 
 android {
     namespace = "com.dfdx047.bonfire"
@@ -52,6 +57,7 @@ android {
         buildConfigField("boolean", "NATIVE_READY", (!uiOnly).toString())
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())
         buildConfigField("boolean", "HAS_DS2", buildDs2.toString())
+        buildConfigField("boolean", "HAS_DS1_PC", buildDs1Pc.toString())
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -95,6 +101,7 @@ android {
 
     sourceSets {
         getByName("main") {
+            if (buildDs1Pc) jniLibs.srcDir(ds1PcJniDir)
             // Classes Java do SDL3 (SDLActivity) sempre compiladas quando o SDK existe
             if (rootProject.file("external/rexglue-sdk/thirdparty/sdl3/android-project/app/src/main/java").isDirectory) {
                 java.srcDir("../external/rexglue-sdk/thirdparty/sdl3/android-project/app/src/main/java")
@@ -120,7 +127,12 @@ android {
     }
 
     buildTypes {
+        // PcGameActivity: exportada so no debug (automacao via adb "am start"); no release fica privada.
+        getByName("debug") {
+            manifestPlaceholders["pcGameExported"] = "true"
+        }
         getByName("release") {
+            manifestPlaceholders["pcGameExported"] = "false"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -171,4 +183,53 @@ tasks.configureEach {
     ) {
         outputs.upToDateWhen { false }
     }
+}
+
+// ---- DS1 PC: build nativo separado (pc/CMakeLists.txt + DXVK 2.7.1) ----
+if (buildDs1Pc) {
+    val pcBuildDir = rootProject.file("pc/build/android-arm64")
+    val dxvkLib = rootProject.file("pc/build/dxvk2-mali/build/libdxvk_android.so")
+    val buildDxvkAndroid = tasks.register<Exec>("buildDxvkAndroid") {
+        description = "Compila libdxvk_android.so (pc/ports/dxvk2_android/build.sh)"
+        onlyIf { !dxvkLib.isFile }
+        workingDir = rootProject.projectDir
+        environment("ANDROID_NDK", android.ndkDirectory.absolutePath)
+        commandLine("bash", "pc/ports/dxvk2_android/build.sh")
+    }
+    val configureDs1Pc = tasks.register<Exec>("configureDs1PcNative") {
+        dependsOn(buildDxvkAndroid)
+        onlyIf { !File(pcBuildDir, "build.ninja").isFile }
+        workingDir = rootProject.projectDir
+        commandLine(
+            cmakeDir?.let { "$it/bin/cmake" } ?: "cmake",
+            "-S", "pc", "-B", pcBuildDir.absolutePath, "-G", "Ninja",
+            "-DCMAKE_TOOLCHAIN_FILE=${android.ndkDirectory.absolutePath}/build/cmake/android.toolchain.cmake",
+            "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_static",
+            "-DCMAKE_BUILD_TYPE=Release",
+        )
+    }
+    val buildDs1PcNative = tasks.register<Exec>("buildDs1PcNative") {
+        dependsOn(configureDs1Pc)
+        workingDir = rootProject.projectDir
+        commandLine(
+            cmakeDir?.let { "$it/bin/cmake" } ?: "cmake",
+            "--build", pcBuildDir.absolutePath, "-j", Runtime.getRuntime().availableProcessors().toString(),
+        )
+    }
+    val stripDs1PcLibs = tasks.register("stripDs1PcLibs") {
+        dependsOn(buildDs1PcNative)
+        val outDir = ds1PcJniDir.map { it.dir("arm64-v8a") }
+        inputs.files(File(pcBuildDir, "libds1pc.so"), dxvkLib)
+        outputs.dir(outDir)
+        doLast {
+            val strip = File(android.ndkDirectory, "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip")
+            val dst = outDir.get().asFile.apply { mkdirs() }
+            for (src in listOf(File(pcBuildDir, "libds1pc.so"), dxvkLib)) {
+                val p = ProcessBuilder(strip.absolutePath, "--strip-unneeded", "-o",
+                    File(dst, src.name).absolutePath, src.absolutePath).inheritIO().start()
+                check(p.waitFor() == 0) { "llvm-strip falhou para ${src.name}" }
+            }
+        }
+    }
+    tasks.named("preBuild") { dependsOn(stripDs1PcLibs) }
 }
