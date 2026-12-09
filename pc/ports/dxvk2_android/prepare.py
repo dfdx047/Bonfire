@@ -315,6 +315,11 @@ replace(DEVINFO, "ENABLE_EXT_FEATURE(khrMaintenance5, maintenance5, true)",
         "ENABLE_EXT_FEATURE(khrMaintenance5, maintenance5, false)")
 replace(DEVINFO, "ENABLE_EXT(khrPipelineLibrary, true)",
         "ENABLE_EXT(khrPipelineLibrary, false)")
+# VK_EXT_full_screen_exclusive e so de Win32: o driver Qualcomm (Adreno 8xx, 0.891) anuncia a extensao de
+# dispositivo, mas vkGetPhysicalDeviceSurfacePresentModes2EXT fica nulo no Android -> SIGSEGV pc=0 em
+# Presenter::getSupportedPresentModes ao criar a swapchain. Nunca habilitar no Android.
+replace(DEVINFO, "      ENABLE_EXT(extFullScreenExclusive, false),\n",
+        "      /* extFullScreenExclusive: desativado no Android (Bonfire) */\n")
 
 (args.output / "buildenv.h").write_text('#pragma once\n\n#define DXVK_TARGET "aarch64"\n#define DXVK_COMPILER "clang"\n'
                                         '#define DXVK_COMPILER_VERSION __clang_version__\n')
