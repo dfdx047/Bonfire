@@ -1,0 +1,32 @@
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 0c1fdaf..c6e160f 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -5571,6 +5571,27 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+                          active_vertex_shader(), active_pixel_shader());
+   }
+   auto draw_fail = [&](const char* stage) {
++    // Bonfire (P2): configure_pipeline falha quase sempre por pipeline ainda compilando em segundo
++    // plano (souls_async_no_placeholder). Um ERROR por draw chegava a 9 mil linhas/s de I/O na
++    // thread da GPU; agora sai no maximo um resumo por segundo com a contagem.
++    if (std::strcmp(stage, "configure_pipeline") == 0) {
++      static std::atomic<uint64_t> skipped{0};
++      static std::atomic<int64_t> last_ns{0};
++      const uint64_t n = skipped.fetch_add(1, std::memory_order_relaxed) + 1;
++      const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                              std::chrono::steady_clock::now().time_since_epoch())
++                              .count();
++      int64_t prev = last_ns.load(std::memory_order_relaxed);
++      if (now - prev >= 1000000000LL &&
++          last_ns.compare_exchange_strong(prev, now, std::memory_order_relaxed)) {
++        skipped.fetch_sub(n, std::memory_order_relaxed);
++        REXGPU_WARN("Vulkan IssueDraw: {} draw(s) pulados em configure_pipeline no ultimo "
++                    "segundo (pipeline compilando; ultimo prim_type={}, edram_mode={})",
++                    n, uint32_t(prim_type),
++                    uint32_t(regs.Get<reg::RB_MODECONTROL>().edram_mode));
++      }
++      DBZ3_DRAW_RET(false);
++    }
+     auto vgt_draw_initiator = regs.Get<reg::VGT_DRAW_INITIATOR>();
+     REXGPU_ERROR(
+         "Vulkan IssueDraw failed at {} "
