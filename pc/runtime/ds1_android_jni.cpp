@@ -98,8 +98,10 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     std::fprintf(stderr, "=== Dark Souls 1 PC (DFDRecomp ARM64) ===\nEXE=%s\nDIR=%s\n%dx%d@%d\n",
                  exe_path.c_str(), game_dir.c_str(), width, height, fpsCap);
 
+    if (const char* dbg = std::getenv("DS1_PC_DEBUG"); dbg && dbg[0] == '1') ds1::g_ds1_debug = true;
     ds1::set_game_root_dir(game_dir);
     ds1::load_graphics_config_from_ini(game_dir + "/DarkSouls.ini");
+    if (const char* vs = std::getenv("DS1_PC_VSYNC"); vs && vs[0]) ds1::graphics_config().vsync = (vs[0] == '1');
     if (width >= 320) ds1::graphics_config().width = width;
     if (height >= 240) ds1::graphics_config().height = height;
     if (fpsCap >= 15) ds1::graphics_config().fps_cap = fpsCap;

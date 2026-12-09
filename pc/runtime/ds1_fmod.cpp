@@ -43,7 +43,7 @@ void fmod_vtable_stub(X86Context& ctx, uint8_t* base, uint32_t method_id) {
     };
     static int log_cnt = 0;
     if (log_cnt < 25) {
-        std::fprintf(stderr, "[DS1-FMOD-VT] #%d slot=%u EIP=0x%08X\n", ++log_cnt, method_id, ctx.eip_atual);
+        DS1_DLOG("[DS1-FMOD-VT] #%d slot=%u EIP=0x%08X\n", ++log_cnt, method_id, ctx.eip_atual);
     }
     uint32_t nargs = (method_id < 48) ? kFmodArgs[method_id] : 1;
     if (method_id == 7 || method_id == 8) { // getSystemObject / getMusicSystem
@@ -96,7 +96,7 @@ void fmod_EventSystem_Create(X86Context& ctx, uint8_t* base) {
     ensure_fmod_dummy(base);
     uint32_t out_ptr = arg(ctx, base, 0);
     if (out_ptr) wr32(base, out_ptr, g_fmod_eventsys_obj);
-    std::fprintf(stderr, "[DS1-FMOD] FMOD_EventSystem_Create -> 0x%08X (FMOD_OK)\n", g_fmod_eventsys_obj);
+    DS1_DLOG("[DS1-FMOD] FMOD_EventSystem_Create -> 0x%08X (FMOD_OK)\n", g_fmod_eventsys_obj);
     ret_stdcall(ctx, 1, 0);
 }
 

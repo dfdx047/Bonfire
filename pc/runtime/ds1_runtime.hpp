@@ -1,4 +1,7 @@
 #pragma once
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "dfd/rt/context.hpp"
 #include "dfd/rt/runtime.hpp"
@@ -79,11 +82,16 @@ uint32_t alloc_com_vtable(uint8_t* base, uint32_t num_methods, ComHandlerFn hand
 uint32_t alloc_com_object(uint8_t* base, uint32_t vtable_va, uint32_t extra_bytes = 0);
 bool dispatch_com_thunk(X86Context& ctx, uint8_t* base, uint32_t target_va);
 
+// Logs de diagnostico [DS1-...] (DS1_PC_DEBUG=1 / "Log de depuracao" no launcher). Erros sempre saem.
+extern bool g_ds1_debug;
+#define DS1_DLOG(...) do { if (::ds1::g_ds1_debug) std::fprintf(stderr, __VA_ARGS__); } while (0)
+
 // Configuracoes graficas sincronizadas com DarkSouls.ini e Launcher
 struct Ds1GraphicsConfig {
     int width = 1280;
     int height = 720;
-    int fps_cap = 60;
+    int fps_cap = 60;          // limite de FPS do launcher (DS1_PC_FPS_CAP), nao vem do INI
+    int refresh_rate = 60;     // RefreshRate do modo de tela cheia (DarkSouls.ini)
     bool unlock_fps = true;
     bool antialiasing = false;
     bool motion_blur = false;
@@ -92,7 +100,12 @@ struct Ds1GraphicsConfig {
 };
 Ds1GraphicsConfig& graphics_config();
 void load_graphics_config_from_ini(const std::string& ini_path);
-void save_graphics_config_to_ini(const std::string& ini_path);
+// Substitui so a secao `section` do INI (semantica de WritePrivateProfileSectionW), mantendo o resto.
+void ini_replace_section(const std::string& ini_path, const std::string& section,
+                         const std::vector<std::pair<std::string, std::string>>& entries);
+// Le uma chave do INI; devolve false se nao existir.
+bool ini_get_value(const std::string& ini_path, const std::string& section, const std::string& key,
+                   std::string& out);
 
 // Registro de todos os subsistemas HLE do DS1 PC
 void register_ds1_win32_apis();

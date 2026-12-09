@@ -26,8 +26,10 @@ void ds1_trap_handler(dfd::rt::X86Context& ctx, uint32_t eip, const char* text) 
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string exe_path = "/home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/pc_source/DARKSOULS.exe";
-    std::string game_dir = "/home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/pc_source";
+    // Uso: ds1_pc_host [DARKSOULS.exe] [pasta_do_jogo]. Padrao: DS1_PC_SOURCE ou ./pc_source (raiz do repo).
+    const char* env_src = std::getenv("DS1_PC_SOURCE");
+    std::string game_dir = (env_src && *env_src) ? env_src : "pc_source";
+    std::string exe_path = game_dir + "/DARKSOULS.exe";
     if (argc >= 2) exe_path = argv[1];
     if (argc >= 3) game_dir = argv[2];
 

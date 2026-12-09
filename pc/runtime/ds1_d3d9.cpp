@@ -6,10 +6,10 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #include <adrenotools/driver.h>
-#define D3DLOGI(fmt, ...) do { __android_log_print(ANDROID_LOG_INFO,  "DS1PC", fmt, ##__VA_ARGS__); std::fprintf(stderr, "[DS1-D3D9] " fmt "\n", ##__VA_ARGS__); } while(0)
+#define D3DLOGI(fmt, ...) do { if (!::ds1::g_ds1_debug) break; __android_log_print(ANDROID_LOG_INFO,  "DS1PC", fmt, ##__VA_ARGS__); std::fprintf(stderr, "[DS1-D3D9] " fmt "\n", ##__VA_ARGS__); } while(0)
 #define D3DLOGE(fmt, ...) do { __android_log_print(ANDROID_LOG_ERROR, "DS1PC", fmt, ##__VA_ARGS__); std::fprintf(stderr, "[DS1-D3D9-ERR] " fmt "\n", ##__VA_ARGS__); } while(0)
 #else
-#define D3DLOGI(fmt, ...) std::fprintf(stderr, "[DS1-D3D9] " fmt "\n", ##__VA_ARGS__)
+#define D3DLOGI(fmt, ...) DS1_DLOG("[DS1-D3D9] " fmt "\n", ##__VA_ARGS__)
 #define D3DLOGE(fmt, ...) std::fprintf(stderr, "[DS1-D3D9-ERR] " fmt "\n", ##__VA_ARGS__)
 #endif
 
@@ -161,8 +161,10 @@ void ensure_dxvk_loaded() {
 #ifdef __ANDROID__
     const char* candidates[] = { "libdxvk_android.so", nullptr };
 #else
+    // Build host (Linux): DS1_DXVK_D3D9_LIB aponta para uma libdxvk_d3d9.so nativa; senao usa o loader padrao.
+    const char* env_lib = std::getenv("DS1_DXVK_D3D9_LIB");
     const char* candidates[] = {
-        "/home/dfdx047/AndroidStudioProjects/ProjectSwordMan/PC Version/build/lab/pc/dxvk-native-build/src/d3d9/libdxvk_d3d9.so",
+        (env_lib && *env_lib) ? env_lib : "libdxvk_d3d9.so",
         "libdxvk_d3d9.so",
         nullptr
     };
@@ -283,7 +285,7 @@ D3DPRESENT_PARAMETERS convert_pp(uint8_t* base, uint32_t pp_va) {
         if (cnt >= 1 && cnt <= 3) pp.BackBufferCount = cnt;
         pp.EnableAutoDepthStencil = rd32(base, pp_va + 36) ? TRUE : FALSE;
         uint32_t dsfmt = rd32(base, pp_va + 40);
-        std::fprintf(stderr, "[DS1-PP] guest PresentationInterval=0x%X SwapEffect=%u Windowed=%u RefreshHz=%u\n",
+        DS1_DLOG("[DS1-PP] guest PresentationInterval=0x%X SwapEffect=%u Windowed=%u RefreshHz=%u\n",
                      rd32(base, pp_va + 52), rd32(base, pp_va + 24), rd32(base, pp_va + 32), rd32(base, pp_va + 48));
         if (dsfmt != 0) pp.AutoDepthStencilFormat = static_cast<D3DFORMAT>(dsfmt);
         // Grava de volta o tamanho efetivo para o jogo ficar sincronizado
@@ -740,7 +742,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
                 uint32_t dc = g_draw_calls.exchange(0);
                 uint32_t cl = g_clears.exchange(0);
                 if (g_fps_frames) {
-                    std::fprintf(stderr, "[DS1-TIMING] avg present=%.2fms cpu(work)=%.2fms\n",
+                    DS1_DLOG("[DS1-TIMING] avg present=%.2fms cpu(work)=%.2fms\n",
                                  s_present_ms / g_fps_frames, s_work_ms / g_fps_frames);
                 }
                 s_present_ms = 0.0; s_work_ms = 0.0;
@@ -773,7 +775,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             IDirect3DTexture9* htex = nullptr;
             if (dev) hr = dev->CreateTexture(w, h, lv, usage, host_fmt, static_cast<D3DPOOL>(pool), &htex, nullptr);
             if (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) {
-                std::fprintf(stderr, "[DS1-RT-TEX] CreateTexture(%ux%u lv=%u fmt=0x%X usage=0x%X pool=%u) -> hr=0x%08X\n",
+                DS1_DLOG("[DS1-RT-TEX] CreateTexture(%ux%u lv=%u fmt=0x%X usage=0x%X pool=%u) -> hr=0x%08X\n",
                              w, h, lv, fmt, usage, pool, static_cast<uint32_t>(hr));
             }
             if (FAILED(hr) && dev) {

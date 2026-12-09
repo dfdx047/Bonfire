@@ -23,6 +23,8 @@ namespace fs = std::filesystem;
 
 namespace ds1 {
 
+bool g_ds1_debug = false;
+
 namespace {
 
 std::string g_game_root_dir = ".";
@@ -151,7 +153,7 @@ void k32_GetModuleFileNameW(X86Context& ctx, uint8_t* base) {
 
 void k32_LoadLibraryA(X86Context& ctx, uint8_t* base) {
     std::string n = read_cstr(base, arg(ctx, base, 0));
-    std::fprintf(stderr, "[DS1-K32] LoadLibraryA(\"%s\")\n", n.c_str());
+    DS1_DLOG("[DS1-K32] LoadLibraryA(\"%s\")\n", n.c_str());
     std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (n.find("kernel32") != std::string::npos) { ret_stdcall(ctx, 1, 0x76000000u); return; }
     if (n.find("user32") != std::string::npos)   { ret_stdcall(ctx, 1, 0x75000000u); return; }
@@ -162,7 +164,7 @@ void k32_LoadLibraryA(X86Context& ctx, uint8_t* base) {
 
 void k32_LoadLibraryW(X86Context& ctx, uint8_t* base) {
     std::string n = read_wstr(base, arg(ctx, base, 0));
-    std::fprintf(stderr, "[DS1-K32] LoadLibraryW(\"%s\")\n", n.c_str());
+    DS1_DLOG("[DS1-K32] LoadLibraryW(\"%s\")\n", n.c_str());
     std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (n.find("kernel32") != std::string::npos) { ret_stdcall(ctx, 1, 0x76000000u); return; }
     if (n.find("user32") != std::string::npos)   { ret_stdcall(ctx, 1, 0x75000000u); return; }
@@ -216,7 +218,7 @@ void k32_GetProcAddress(X86Context& ctx, uint8_t* base) {
     if (fname == "FlsGetValue")   { ret_stdcall(ctx, 2, rd32(base, g_k32_proc_vt + 16)); return; }
     if (fname == "FlsSetValue")   { ret_stdcall(ctx, 2, rd32(base, g_k32_proc_vt + 20)); return; }
     if (fname == "IsProcessorFeaturePresent") { ret_stdcall(ctx, 2, rd32(base, g_k32_proc_vt + 24)); return; }
-    std::fprintf(stderr, "[DS1-K32] GetProcAddress(0x%08X, \"%s\") -> 0\n", mod, fname.c_str());
+    DS1_DLOG("[DS1-K32] GetProcAddress(0x%08X, \"%s\") -> 0\n", mod, fname.c_str());
     ret_stdcall(ctx, 2, 0);
 }
 
@@ -600,12 +602,16 @@ void k32_GetFullPathNameW(X86Context& ctx, uint8_t* base) {
 void k32_GetTempPathW(X86Context& ctx, uint8_t* base) {
     uint32_t cap = arg(ctx, base, 0);
     uint32_t buf = arg(ctx, base, 1);
-    uint32_t len = write_wstr(base, buf, cap, g_game_root_dir + "/tmp/");
+    // Caminho no estilo do guest: resolve_game_path() mapeia C:\tmp\ para <jogo>/tmp/. Devolver o caminho
+    // absoluto do host fazia o jogo criar <jogo>/home/.../pc_source/tmp (raiz prefixada duas vezes).
+    std::error_code ec;
+    fs::create_directories(g_game_root_dir + "/tmp", ec);
+    uint32_t len = write_wstr(base, buf, cap, "C:\\tmp\\");
     ret_stdcall(ctx, 2, len);
 }
 void k32_GetTempFileNameW(X86Context& ctx, uint8_t* base) {
     uint32_t out = arg(ctx, base, 3);
-    write_wstr(base, out, 260, g_game_root_dir + "/tmp/ds1_tmp.bin");
+    write_wstr(base, out, 260, "C:\\tmp\\ds1_tmp.bin");
     ret_stdcall(ctx, 4, 1);
 }
 void k32_GetDriveTypeW(X86Context& ctx, uint8_t*) { ret_stdcall(ctx, 1, 3); } // DRIVE_FIXED
@@ -719,19 +725,25 @@ void k32_GetPrivateProfileIntW(X86Context& ctx, uint8_t* base) {
     std::string key = read_wstr(base, arg(ctx, base, 1));
     int32_t def_val = static_cast<int32_t>(arg(ctx, base, 2));
     std::string file = read_wstr(base, arg(ctx, base, 3));
-    std::fprintf(stderr, "[DS1-INI] GetPrivateProfileIntW([%s] %s, def=%d, file=%s)\n",
+    DS1_DLOG("[DS1-INI] GetPrivateProfileIntW([%s] %s, def=%d, file=%s)\n",
                  sec.c_str(), key.c_str(), def_val, file.c_str());
 
     int32_t val = def_val;
     if (key == "WindowMode") val = 1;
     else if (sec == "DisplaySettingFullScreen" && key == "Width") val = std::max(800, g_gfx_cfg.width);
-    else if (sec == "DisplaySettingFullScreen" && key == "Height") val = std::max(600, g_gfx_cfg.height);
+    else if (sec == "DisplaySettingFullScreen" && key == "Height") val = std::max(450, g_gfx_cfg.height);
     else if (key == "Width") val = g_gfx_cfg.width;
     else if (key == "Height") val = g_gfx_cfg.height;
     else if (key == "Fullscreen") val = g_gfx_cfg.fullscreen ? 1 : 0;
     else if (key == "Antialiasing") val = g_gfx_cfg.antialiasing ? 1 : 0;
     else if (key == "Blur") val = g_gfx_cfg.motion_blur ? 1 : 0;
-    else if (key == "RefreshRate") val = g_gfx_cfg.fps_cap;
+    else if (key == "RefreshRate") val = g_gfx_cfg.refresh_rate;
+    else {
+        // Chaves que o launcher nao controla: valor real do DarkSouls.ini, se existir.
+        std::string s;
+        if (ini_get_value(g_game_root_dir + "/DarkSouls.ini", sec, key, s) && !s.empty())
+            val = static_cast<int32_t>(std::strtol(s.c_str(), nullptr, 10));
+    }
     ret_stdcall(ctx, 4, static_cast<uint32_t>(val));
 }
 
@@ -741,24 +753,28 @@ void k32_WritePrivateProfileSectionW(X86Context& ctx, uint8_t* base) {
     std::string file = read_wstr(base, arg(ctx, base, 2));
     // Section string e lista de "Key=Val\0Key2=Val2\0\0" em UTF-16LE
     if (str_va) {
+        std::vector<std::pair<std::string, std::string>> entries;
         uint32_t cur = str_va;
         while (rd16(base, cur) != 0) {
             std::string line = read_wstr(base, cur);
             cur += static_cast<uint32_t>(line.size() + 1) * 2u;
             auto eq = line.find('=');
-            if (eq != std::string::npos) {
-                std::string k = line.substr(0, eq);
-                int v = std::atoi(line.substr(eq + 1).c_str());
-                if (k == "Width" && v >= 320 && sec != "DisplaySettingFullScreen") g_gfx_cfg.width = v;
-                else if (k == "Height" && v >= 240 && sec != "DisplaySettingFullScreen") g_gfx_cfg.height = v;
-                else if (k == "Fullscreen") g_gfx_cfg.fullscreen = (v != 0);
-                else if (k == "Antialiasing") g_gfx_cfg.antialiasing = (v != 0);
-                else if (k == "Blur") g_gfx_cfg.motion_blur = (v != 0);
-            }
+            if (eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq);
+            std::string sv = line.substr(eq + 1);
+            entries.emplace_back(k, sv);
+            int v = std::atoi(sv.c_str());
+            if (k == "Width" && v >= 320 && sec != "DisplaySettingFullScreen") g_gfx_cfg.width = v;
+            else if (k == "Height" && v >= 240 && sec != "DisplaySettingFullScreen") g_gfx_cfg.height = v;
+            else if (k == "Fullscreen") g_gfx_cfg.fullscreen = (v != 0);
+            else if (k == "Antialiasing") g_gfx_cfg.antialiasing = (v != 0);
+            else if (k == "Blur") g_gfx_cfg.motion_blur = (v != 0);
+            else if (k == "RefreshRate" && v >= 30) g_gfx_cfg.refresh_rate = v;
         }
-        save_graphics_config_to_ini(g_game_root_dir + "/DarkSouls.ini");
+        // Semantica Win32: substitui so esta secao; o launcher le o arquivo e reflete a mudanca.
+        ini_replace_section(g_game_root_dir + "/DarkSouls.ini", sec, entries);
     }
-    std::fprintf(stderr, "[DS1-INI] WritePrivateProfileSectionW([%s], file=%s) -> synced %dx%d AA=%d Blur=%d\n",
+    DS1_DLOG("[DS1-INI] WritePrivateProfileSectionW([%s], file=%s) -> synced %dx%d AA=%d Blur=%d\n",
                  sec.c_str(), file.c_str(), g_gfx_cfg.width, g_gfx_cfg.height,
                  g_gfx_cfg.antialiasing ? 1 : 0, g_gfx_cfg.motion_blur ? 1 : 0);
     ret_stdcall(ctx, 3, 1);
@@ -788,13 +804,13 @@ void k32_OutputDebugStringA_ds1(X86Context& ctx, uint8_t* base) {
     uint32_t ret1 = rd32(base, ctx.esp + 8);
     uint32_t ret2 = rd32(base, ctx.esp + 12);
     uint32_t ret3 = rd32(base, ctx.esp + 16);
-    std::fprintf(stderr, "[DS1-OUTDBG] (ret=0x%08X ebp=0x%08X st=%08X,%08X,%08X) %s\n",
+    DS1_DLOG("[DS1-OUTDBG] (ret=0x%08X ebp=0x%08X st=%08X,%08X,%08X) %s\n",
                  ret0, ctx.ebp, ret1, ret2, ret3, s.c_str());
     ret_stdcall(ctx, 1, 0);
 }
 void k32_OutputDebugStringW(X86Context& ctx, uint8_t* base) {
     std::string s = read_wstr(base, arg(ctx, base, 0));
-    if (!s.empty()) std::fprintf(stderr, "[DS1-DBG] %s", s.c_str());
+    if (!s.empty()) DS1_DLOG("[DS1-DBG] %s", s.c_str());
     ret_stdcall(ctx, 1, 0);
 }
 void k32_MulDiv(X86Context& ctx, uint8_t* base) {
@@ -825,7 +841,7 @@ void u32_RegisterClassExW(X86Context& ctx, uint8_t* base) {
     uint32_t wc = arg(ctx, base, 0);
     if (wc) {
         g_wndproc_va = rd32(base, wc + 8u); // WNDCLASSEXW::lpfnWndProc
-        std::fprintf(stderr, "[DS1-U32] RegisterClassExW lpfnWndProc=0x%08X\n", g_wndproc_va);
+        DS1_DLOG("[DS1-U32] RegisterClassExW lpfnWndProc=0x%08X\n", g_wndproc_va);
     }
     ret_stdcall(ctx, 1, 0xC001);
 }
@@ -873,7 +889,7 @@ void u32_PeekMessageW(X86Context& ctx, uint8_t* base) {
     static int cnt = 0;
     if (++cnt == 1 || cnt == 60 || cnt == 120) {
         auto& rt = dfd::rt::Runtime::instance();
-        std::fprintf(stderr, "[DS1-U32] PeekMessageW #%d EIP=0x%08X traps=%llu missing=%llu\n",
+        DS1_DLOG("[DS1-U32] PeekMessageW #%d EIP=0x%08X traps=%llu missing=%llu\n",
                      cnt, ctx.eip_atual,
                      static_cast<unsigned long long>(rt.trap_count()),
                      static_cast<unsigned long long>(rt.missing_api_count()));
@@ -1083,7 +1099,7 @@ void dinput8_Create(X86Context& ctx, uint8_t* base) {
     uint32_t out = arg(ctx, base, 3);
     uint32_t obj = alloc_com_object(base, g_vt_dinput8, 16);
     if (out) wr32(base, out, obj);
-    std::fprintf(stderr, "[DS1-DINPUT8] DirectInput8Create -> 0x%08X (DI_OK)\n", obj);
+    DS1_DLOG("[DS1-DINPUT8] DirectInput8Create -> 0x%08X (DI_OK)\n", obj);
     ret_stdcall(ctx, 5, 0);
 }
 
@@ -1107,7 +1123,7 @@ Ds1GamepadState g_pad;
 void ds1_xinput_GetState(X86Context& ctx, uint8_t* base) {
     static int xcnt = 0;
     if (++xcnt == 1 || xcnt == 120) {
-        std::fprintf(stderr, "[DS1-XINPUT] #%d tid=%u EIP=0x%08X\n", xcnt, dfd::rt::KernelState::current_thread_id(), ctx.eip_atual);
+        DS1_DLOG("[DS1-XINPUT] #%d tid=%u EIP=0x%08X\n", xcnt, dfd::rt::KernelState::current_thread_id(), ctx.eip_atual);
     }
     uint32_t idx = arg(ctx, base, 0);
     uint32_t ptr = arg(ctx, base, 1);
@@ -1136,7 +1152,7 @@ void ds1_k32_QueryPerformanceCounter(X86Context& ctx, uint8_t* base) {
     static std::unordered_map<uint32_t, uint32_t> hist;
     static auto t0 = std::chrono::steady_clock::now();
     static uint32_t total = 0;
-    if (dfd::rt::KernelState::current_thread_id() == 1) {
+    if (g_ds1_debug && dfd::rt::KernelState::current_thread_id() == 1) {
         std::lock_guard<std::mutex> lk(prof_mtx);
         ++hist[rd32(base, ctx.esp + 0x10u)];
         ++total;
@@ -1155,14 +1171,14 @@ void ds1_k32_QueryPerformanceCounter(X86Context& ctx, uint8_t* base) {
 
 void ds1_k32_Sleep(X86Context& ctx, uint8_t* base) {
     uint32_t ms = arg(ctx, base, 0);
-    if (dfd::rt::KernelState::current_thread_id() == 1) {
+    if (g_ds1_debug && dfd::rt::KernelState::current_thread_id() == 1) {
         static uint32_t main_sleeps = 0;
         if ((++main_sleeps % 300) == 1) {
             std::fprintf(stderr, "[DS1-MAIN-SLEEP] ms=%u ret=0x%08X ret2=0x%08X n=%u\n", ms, rd32(base, ctx.esp), rd32(base, ctx.esp + 4), main_sleeps);
         }
     }
     static thread_local int tl_sleeps = 0;
-    if (++tl_sleeps == 200) {
+    if (g_ds1_debug && ++tl_sleeps == 200) {
         std::fprintf(stderr, "[DS1-SLEEP-200] tid=%u ms=%u EIP=0x%08X stack:",
                      dfd::rt::KernelState::current_thread_id(), ms, ctx.eip_atual);
         for (uint32_t off = 0; off < 0x100u; off += 4u) {
@@ -1232,6 +1248,8 @@ const std::string& get_game_root_dir() { return g_game_root_dir; }
 std::string resolve_game_path(const std::string& win_path) {
     std::string p = win_path;
     std::replace(p.begin(), p.end(), '\\', '/');
+    // Caminho do host ja resolvido (ex.: devolvido por outra API): nao prefixar a raiz de novo.
+    if (!g_game_root_dir.empty() && g_game_root_dir != "." && p.rfind(g_game_root_dir + "/", 0) == 0) return p;
     if (p.size() >= 2 && p[1] == ':') p = p.substr(2);
     while (!p.empty() && p[0] == '/') p.erase(p.begin());
     if (p.rfind("./", 0) == 0) p = p.substr(2);
@@ -1314,26 +1332,76 @@ void load_graphics_config_from_ini(const std::string& ini_path) {
         } else if (k == "Fullscreen") g_gfx_cfg.fullscreen = (v != 0);
         else if (k == "Antialiasing") g_gfx_cfg.antialiasing = (v != 0);
         else if (k == "Blur") g_gfx_cfg.motion_blur = (v != 0);
-        else if (k == "RefreshRate" && v >= 30) g_gfx_cfg.fps_cap = v;
+        else if (k == "RefreshRate" && v >= 30) g_gfx_cfg.refresh_rate = v;
     }
 }
 
-void save_graphics_config_to_ini(const std::string& ini_path) {
-    std::ofstream f(ini_path);
-    if (!f) return;
-    f << "[DisplaySetting]\n";
-    f << "WindowMode=1\n";
-    f << "[DisplaySettingWindow]\n";
-    f << "Width=" << g_gfx_cfg.width << "\n";
-    f << "Height=" << g_gfx_cfg.height << "\n";
-    f << "[DisplaySettingFullScreen]\n";
-    f << "Width=" << std::max(800, g_gfx_cfg.width) << "\n";
-    f << "Height=" << std::max(600, g_gfx_cfg.height) << "\n";
-    f << "ColorDepth=32\n";
-    f << "RefreshRate=" << g_gfx_cfg.fps_cap << "\n";
-    f << "[DisplaySettingFilter]\n";
-    f << "Antialiasing=" << (g_gfx_cfg.antialiasing ? 1 : 0) << "\n";
-    f << "Blur=" << (g_gfx_cfg.motion_blur ? 1 : 0) << "\n";
+namespace {
+struct IniSection {
+    std::string name;
+    std::vector<std::string> lines;  // linhas cruas (inclui comentarios/linhas vazias)
+};
+
+std::vector<IniSection> ini_parse(const std::string& path) {
+    std::vector<IniSection> out(1);  // secao 0: linhas antes do primeiro [cabecalho]
+    std::ifstream f(path);
+    std::string line;
+    while (f && std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+            out.push_back({line.substr(1, line.size() - 2), {}});
+        } else {
+            out.back().lines.push_back(line);
+        }
+    }
+    return out;
+}
+
+bool ieq(const std::string& a, const std::string& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+        return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+    });
+}
+} // namespace
+
+bool ini_get_value(const std::string& ini_path, const std::string& section, const std::string& key,
+                   std::string& out) {
+    for (const auto& s : ini_parse(ini_path)) {
+        if (!ieq(s.name, section)) continue;
+        for (const auto& l : s.lines) {
+            auto eq = l.find('=');
+            if (eq != std::string::npos && ieq(l.substr(0, eq), key)) {
+                out = l.substr(eq + 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void ini_replace_section(const std::string& ini_path, const std::string& section,
+                         const std::vector<std::pair<std::string, std::string>>& entries) {
+    auto secs = ini_parse(ini_path);
+    std::vector<std::string> body;
+    for (const auto& [k, v] : entries) body.push_back(k + "=" + v);
+    bool found = false;
+    for (auto& s : secs) {
+        if (!s.name.empty() && ieq(s.name, section)) {
+            s.lines = body;
+            found = true;
+        }
+    }
+    if (!found) secs.push_back({section, body});
+    const std::string tmp = ini_path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        if (!f) return;
+        for (size_t i = 0; i < secs.size(); ++i) {
+            if (i > 0) f << "[" << secs[i].name << "]\r\n";
+            for (const auto& l : secs[i].lines) f << l << "\r\n";
+        }
+    }
+    std::rename(tmp.c_str(), ini_path.c_str());
 }
 
 void update_gamepad_state(uint16_t buttons, uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
