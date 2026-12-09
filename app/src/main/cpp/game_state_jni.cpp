@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <rex/audio/audio_system.h>
 #include <rex/audio/downmix.h>
 #include <rex/cvar.h>
+#include <rex/logging/macros.h>
 #include <rex/memory.h>
 #include <rex/perf/frame_rate.h>
 #include <rex/runtime.h>
@@ -27,6 +29,17 @@ int SoulsPinThreads(uint64_t mask, const std::string& prefixes);
 extern "C" JNIEXPORT void JNICALL
 Java_com_dfdx047_bonfire_game_NativeGameState_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
   const bool want = (paused == JNI_TRUE);
+  // Bonfire (P3): marca no log o intervalo em que o menu lateral pausou o jogo, para que paradas de
+  // 20-60 s com o menu aberto nao sejam confundidas com travamentos nas janelas de perf.
+  static std::chrono::steady_clock::time_point paused_at{};
+  const bool was = g_souls_pause.load(std::memory_order_acquire);
+  if (want && !was) {
+    paused_at = std::chrono::steady_clock::now();
+    REXLOG_INFO("bonfire: jogo pausado (menu lateral aberto); janelas de perf ate a retomada nao contam");
+  } else if (!want && was) {
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - paused_at).count();
+    REXLOG_INFO("bonfire: jogo retomado apos {:.1f}s de pausa (menu lateral)", s);
+  }
   auto* rt = rex::Runtime::instance();
   auto* audio = rt ? static_cast<rex::audio::AudioSystem*>(rt->audio_system()) : nullptr;
   {
