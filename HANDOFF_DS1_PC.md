@@ -57,13 +57,17 @@ que já roda a versão Xbox 360). Metas:
 ## 5. Fluxo de build/teste
 ```bash
 cd /home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid
-cmake --build pc/build/android-arm64 -j$(nproc)
-~/Android/Sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip \
-  -o app/src/main/jniLibs/arm64-v8a/libds1pc.so pc/build/android-arm64/libds1pc.so
-./gradlew :app:assembleDebug --quiet
-cp app/build/outputs/apk/debug/app-debug.apk APK/teste/DarkSoulsAndroid-PC-test.apk
-adb -s 192.168.1.136:5555 install -r APK/teste/DarkSoulsAndroid-PC-test.apk
+# DXVK (só se pc/build/dxvk2-mali não existir; o Gradle chama sozinho): bash pc/ports/dxvk2_android/build.sh
+TMPDIR=$PWD/build/tmp ./gradlew :app:assembleDebug -Pds.buildDs2=true -Pds.buildDs1Pc=true --quiet
+cp app/build/outputs/apk/debug/app-debug.apk APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
+adb -s <aparelho> install -r APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
 ```
+- O Gradle compila `libds1pc.so` (cmake em `pc/build/android-arm64`), aplica strip e empacota de
+  `app/build/generated/ds1pc-jniLibs`. Não existe mais `app/src/main/jniLibs`.
+- Teste rápido até o mundo (1920x1080: Odin 3, RP5): `DEV=<ip:porta> ENV="K=V;..." bash build/lab/odin_world.sh <nome>`.
+  `ENV` (só debug) vira `setenv`, por exemplo `DS1_PC_DEBUG=1` ou `DS1_PC_FORCE_DXT_EMU=1`. FPS: linhas `[DS1-PERF]` em `logs/ds1_pc_last.log`.
+- Drivers: DXVK 2.7 exige Vulkan 1.3. No Snapdragon, usar Turnip: o driver Qualcomm corrompe depth.
+  Turnip T30 no Adreno 830 e R2/R3 no Adreno 6xx (`tools/drivers/`).
 - Script legado RG Cube: `pc/tools/rgcube_iter.sh <nome>` (resultados em `logs/<nome>.png` e `logs/<nome>.log`).
 
 ## 6. Status atual (2026-12-06)

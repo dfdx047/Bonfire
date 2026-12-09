@@ -2,6 +2,17 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Plano mestre, Fase 0/1 (2026-12-09, branch dev/bonfire-0.5)
+
+- Relatório: `reports/00-git-adb-issues-logs.md` (bancada, 6 issues × 19 logs, padrões P1–P8, bloqueios).
+- DS1 PC: build reproduzível (`-Pds.buildDs1Pc=true`), launcher completo, INI mesclado e logs de debug opcionais.
+- DS1 PC no Odin 3: crash FSE corrigido (`5d501c8`), 60 FPS no mundo. Driver Qualcomm corrompe depth → Turnip T30 limpo (`aeaadd4`).
+- RP5: driver de sistema Vulkan 1.1 → aviso em vez de SIGABRT (`b87edef`). Com Turnip R2, 48 FPS.
+- Issues: #7/#9 validação de Title ID (`ca69ea9`), #8 ripple (`e4db63f`) + log de pausa P3 (`8f65024`), #10 spam P2 (patch 0210, `b1cc7bd`).
+- Nenhuma issue respondida (falta validar nos aparelhos dos relatos).
+- Pendentes: Mi A3/RG Cube offline; Poco precisa aprovar instalação USB; decisão de licença GPL (Fases 2 e 5);
+  P5/P6 no Mali; otimização de CPU por draw; Fases 2–6.
+
 ## Atualização — Port DS1 PC (DFDRecomp + DXVK, 2026-12-05)
 
 > **APK atualizado:** [DarkSoulsAndroid-PC-test.apk](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/APK/teste/DarkSoulsAndroid-PC-test.apk) (194 MB).
