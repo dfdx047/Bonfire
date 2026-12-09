@@ -177,4 +177,8 @@ Notas técnicas (portugués): [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md)
 - Ports Dragon Fury / Dragon Burst / Zandatsu — base Android y trabajo de Mali reutilizados aquí.
 - AMD FidelityFX (CAS, FSR 1), ZeroFG, libadrenotools, Mesa Turnip y PanVK.
 
+## Licencia
+
+Bonfire se distribuye bajo la **GNU General Public License v3.0** ([LICENSE](LICENSE)). El ReXGlue SDK (BSD-3-Clause, derivado de Xenia), DXVK (zlib) y los demás componentes de terceros conservan sus propias licencias. El código adaptado de ds2-sotfs-recomp / ds3-recomp (GPL-3.0) y de gow3_android_daedalus_fork / tlou-remastered-android (GPL-2.0-or-later) se usa bajo GPL-3.0. No se incluye ningún archivo de los juegos: necesitas tu propia copia.
+
 Hecho por **dfdx047** · [Ko-fi](https://ko-fi.com/dfdx047) · [YouTube](https://www.youtube.com/@DFDX47) · [Discord](https://discord.gg/nXSANX9V6k)
