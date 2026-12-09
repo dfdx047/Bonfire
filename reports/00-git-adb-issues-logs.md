@@ -25,7 +25,7 @@ Data: 2026-12-09 · Branch: `dev/bonfire-0.5` · Base: `main` (0.4.5 publicada)
 | Aparelho | Endereço | SoC / GPU / driver | Livre | Estado |
 |---|---|---|---|---|
 | AYN Odin 3 | `192.168.1.247:5555` | SD 8 Elite / Adreno 830 / Qualcomm 0.891.7 | 36 GB | Online. DS1 PC instalado (3,3 GB de dados) |
-| Retroid Pocket 5 | `192.168.1.89:5555` | SD865 / Adreno 650 | 8,9 GB | Online, ainda não usado |
+| Retroid Pocket 5 | `192.168.1.89:5555` | SD865 / Adreno 650 (Vulkan 1.1 no sistema) | 5,7 GB | Online. Bonfire de teste + dados do DS1 PC + Turnip R2 ativo |
 | Poco X6 Pro (2311DRK48G) | `192.168.1.212:5555` | Dimensity 8300 / Mali-G615 | 49 GB | Online. `INSTALL_FAILED_USER_RESTRICTED`: o HyperOS exige aprovar a instalação via USB **no aparelho** |
 | Xiaomi Mi A3 | `192.168.1.136:5555` | SD665 / Adreno 610 (Turnip R3) | — | **Offline.** Persistência `persist.adb.tcp.port 5555` pendente (precisa do aparelho ligado) |
 | RG Cube | `RGCUBE13528869` (USB) | Unisoc T820 / Mali-G57 | — | **Offline** |
@@ -52,8 +52,15 @@ Alvos de validação do plano: Mi A3 e RG Cube. Os dois estão desconectados, po
 | `invariantPosition + useD32forD24 + supportDFFormats=False` | Padrão diferente, fundo cinza |
 | `d3d9.useD32forD24 = True` só | Muito pior (tela inteira com ruído) |
 
-  - Conclusão: o problema está no tratamento de depth e shadow maps desse driver (no Mi A3 com Turnip a imagem era limpa).
-  - Próximos passos: comparar no Retroid Pocket 5 (Adreno 650, driver Qualcomm) e testar Turnip no Adreno 830, se houver build com suporte a a8xx.
+  - Conclusão: o problema está no tratamento de depth e shadow maps do driver Qualcomm.
+  - **Resolvido com Turnip:** no Odin 3, Turnip T30 (`tools/drivers/t30_unpacked`, Mesa 26.3) dá imagem limpa a 60 FPS, `cpu(work)` 11,5–12,5 ms.
+  - `b87edef`+1: o DS1 PC avisa usuários Snapdragon com driver do sistema para ativar o Turnip. O driver do Odin 3 voltou ao do sistema depois do teste.
+
+### Retroid Pocket 5 (SD865 / Adreno 650)
+
+- Driver do sistema só tem Vulkan 1.1 (`hardware.vulkan.version=0x401000`). O DXVK 2.7 exige 1.3, então o processo abortava com `DxvkError`.
+  - Corrigido em `b87edef`: aviso `pc_err_vulkan13` em vez do crash.
+- Com Turnip 27.0.0-R2: imagem limpa, Undead Asylum a **48–49 FPS** com `cpu(work)` ~20,5 ms (limite de CPU).
 - **Relançamento rápido:** com `force-stop` e relançamento em menos de 1 s, 1 de 5 boots ficou com tela preta sem nenhum Present (o processo `:game` antigo ainda não tinha morrido). Com 3 s de espera, 5 de 5 boots funcionaram. Investigar se o PcGameActivity deve esperar o processo anterior terminar.
 
 ## 4. Issues abertas × logs (19 pacotes analisados)
