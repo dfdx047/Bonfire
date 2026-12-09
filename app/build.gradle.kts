@@ -38,6 +38,8 @@ val buildDs2 = !uiOnly && (project.findProperty("ds.buildDs2") as String?) == "t
 val march = (project.findProperty("ds.march") as String?) ?: "armv8-a"
 // DS1 PC (DFDRecomp + DXVK): -Pds.buildDs1Pc=true compila pc/ (CMake proprio) e empacota libds1pc.so +
 // libdxvk_android.so a partir de app/build/generated/ds1pc-jniLibs. Sem a flag o APK nao leva o DS1 PC.
+// DXVK do DS1 PC: "1" = dxvk-native 1.9.2b (Vulkan 1.1, padrao), "2" = DXVK 2.7.1 (Vulkan 1.3 + maintenance5).
+val dxvkVariant = (project.findProperty("ds.dxvk") as String?) ?: "1"
 val buildDs1Pc = (project.findProperty("ds.buildDs1Pc") as String?) == "true" &&
     rootProject.file("pc/generated/dfd_gen_table.cpp").isFile
 val ds1PcJniDir = layout.buildDirectory.dir("generated/ds1pc-jniLibs")
@@ -58,6 +60,8 @@ android {
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())
         buildConfigField("boolean", "HAS_DS2", buildDs2.toString())
         buildConfigField("boolean", "HAS_DS1_PC", buildDs1Pc.toString())
+        // Versao Vulkan minima (formato VK_MAKE_API_VERSION) que o DXVK empacotado exige.
+        buildConfigField("int", "DS1_PC_MIN_VULKAN", if (dxvkVariant == "2") "0x403000" else "0x401000")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -188,13 +192,18 @@ tasks.configureEach {
 // ---- DS1 PC: build nativo separado (pc/CMakeLists.txt + DXVK 2.7.1) ----
 if (buildDs1Pc) {
     val pcBuildDir = rootProject.file("pc/build/android-arm64")
-    val dxvkLib = rootProject.file("pc/build/dxvk2-mali/build/libdxvk_android.so")
+    // -Pds.dxvk=1 (padrao): dxvk-native 1.9.2b, Vulkan 1.1, roda em Mali sem maintenance5 (RG Cube) e no Mi A3.
+    // -Pds.dxvk=2: DXVK 2.7.1, exige Vulkan 1.3 + VK_KHR_maintenance5.
+    val dxvkPort = if (dxvkVariant == "2") "dxvk2_android" else "dxvk_android"
+    val dxvkLib = rootProject.file(
+        if (dxvkVariant == "2") "pc/build/dxvk2-mali/build/libdxvk_android.so" else "pc/build/dxvk1/build/libdxvk_android.so",
+    )
     val buildDxvkAndroid = tasks.register<Exec>("buildDxvkAndroid") {
-        description = "Compila libdxvk_android.so (pc/ports/dxvk2_android/build.sh)"
+        description = "Compila libdxvk_android.so (pc/ports/$dxvkPort/build.sh)"
         onlyIf { !dxvkLib.isFile }
         workingDir = rootProject.projectDir
         environment("ANDROID_NDK", android.ndkDirectory.absolutePath)
-        commandLine("bash", "pc/ports/dxvk2_android/build.sh")
+        commandLine("bash", "pc/ports/$dxvkPort/build.sh")
     }
     val configureDs1Pc = tasks.register<Exec>("configureDs1PcNative") {
         dependsOn(buildDxvkAndroid)

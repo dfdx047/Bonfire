@@ -151,10 +151,11 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         }
         installCustomVulkanDriver(AppPaths.appDir)
         applyTurnipAutoEnv(AppPaths.appDir)
-        if (!hasVulkan13ForDxvk()) {
-            AppLog.e("pc-game", "Driver Vulkan do sistema sem 1.3 e nenhum driver alternativo ativo: DXVK nao inicia")
+        if (!hasVulkanForDxvk()) {
+            val need = vulkanVersionName(com.dfdx047.bonfire.BuildConfig.DS1_PC_MIN_VULKAN)
+            AppLog.e("pc-game", "Driver Vulkan do sistema abaixo de $need e nenhum driver alternativo ativo: DXVK nao inicia")
             android.widget.Toast.makeText(
-                this, getString(com.dfdx047.bonfire.R.string.pc_err_vulkan13), android.widget.Toast.LENGTH_LONG,
+                this, getString(com.dfdx047.bonfire.R.string.pc_err_vulkan13, need), android.widget.Toast.LENGTH_LONG,
             ).show()
             finish()
             return
@@ -241,16 +242,20 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /**
-     * DXVK 2.7 exige Vulkan 1.3. Sem driver alternativo (Turnip) ativo, o driver do sistema precisa
-     * declarar 1.3; senao o DXVK lanca DxvkError("No adapters") e o processo aborta sem mensagem
-     * (ex.: Retroid Pocket 5 / Adreno 650 com driver 1.1, Mi A3 com 1.1.128).
+     * O DXVK empacotado exige uma versao minima de Vulkan (BuildConfig.DS1_PC_MIN_VULKAN: 1.1 no dxvk-native
+     * 1.9.2b, 1.3 no DXVK 2.7). Sem driver alternativo (Turnip) ativo, o driver do sistema precisa declarar
+     * essa versao; senao o DXVK lanca DxvkError("No adapters") e o processo aborta sem mensagem
+     * (ex.: Retroid Pocket 5 / Adreno 650 com driver 1.1 e DXVK 2.7).
      */
-    private fun hasVulkan13ForDxvk(): Boolean {
+    private fun hasVulkanForDxvk(): Boolean {
         if (Os.getenv("REX_VULKAN_DRIVER_NAME") != null) return true
         return packageManager.hasSystemFeature(
-            android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x403000,
+            android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION,
+            com.dfdx047.bonfire.BuildConfig.DS1_PC_MIN_VULKAN,
         )
     }
+
+    private fun vulkanVersionName(v: Int): String = "${(v shr 22) and 0x7F}.${(v shr 12) and 0x3FF}"
 
     // ro.hardware = "qcom" em Snapdragon (Odin 3, RP5); SOC_MANUFACTURER nao serve (Odin 3 reporta "ayn").
     private fun isQualcommSoc(): Boolean = android.os.Build.HARDWARE.contains("qcom", ignoreCase = true)

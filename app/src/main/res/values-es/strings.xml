@@ -443,7 +443,7 @@
     <string name="pc_debug_title">Registro de depuración (DS1 PC)</string>
     <string name="pc_debug_sub">Activa los registros detallados [DS1-…] en logs/ds1_pc_last.log</string>
     <string name="pc_native_failed">No se pudo iniciar Dark Souls (PC): %1$s</string>
-    <string name="pc_err_vulkan13">Dark Souls (PC) necesita Vulkan 1.3: activa un driver Turnip en la pestaña Drivers.</string>
+    <string name="pc_err_vulkan13">Dark Souls (PC) necesita Vulkan %1$s: activa un driver Turnip en la pestaña Drivers.</string>
     <string name="pc_warn_qcom_driver">Adreno: si ves bloques o sombras rotas, activa Turnip en Drivers.</string>
     <string name="pc_keyboard">Teclado</string>
     <string name="pc_title">Dark Souls (PC)</string>

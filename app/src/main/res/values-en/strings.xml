@@ -443,7 +443,7 @@
     <string name="pc_debug_title">Debug log (DS1 PC)</string>
     <string name="pc_debug_sub">Turns on the detailed [DS1-…] logs in logs/ds1_pc_last.log</string>
     <string name="pc_native_failed">Could not start Dark Souls (PC): %1$s</string>
-    <string name="pc_err_vulkan13">Dark Souls (PC) needs Vulkan 1.3: enable a Turnip driver in the Drivers tab.</string>
+    <string name="pc_err_vulkan13">Dark Souls (PC) needs Vulkan %1$s: enable a Turnip driver in the Drivers tab.</string>
     <string name="pc_warn_qcom_driver">Adreno: if you see blocks or broken shadows, enable Turnip in Drivers.</string>
     <string name="pc_keyboard">Keyboard</string>
     <string name="pc_title">Dark Souls (PC)</string>
