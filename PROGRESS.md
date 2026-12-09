@@ -2,6 +2,17 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Port DS1 PC (DFDRecomp + DXVK, 2026-12-05)
+
+> **APK atualizado:** [DarkSoulsAndroid-PC-test.apk](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/APK/teste/DarkSoulsAndroid-PC-test.apk) (194 MB).
+> **Handoff completo:** [HANDOFF_DS1_PC.md](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/HANDOFF_DS1_PC.md).
+
+- **Desbloqueio 60 FPS implementado (pendente benchmark no aparelho):**
+  - `pc/runtime/ds1_android_jni.cpp`: aplica `DS1_PC_UNLOCK_FPS` / `DS1_PC_FPS_CAP` e resolução da launcher sobre `DarkSouls.ini`.
+  - `pc/runtime/ds1_overrides.cpp`: bypass em `sub_00645560` e `sub_006455D0` (`CSFlipper`) + `dt` dinâmico por frame (`0x011E7E90` float / `0x011E7CF0` double) via override de `sub_00F91770`.
+  - `pc/runtime/ds1_d3d9.cpp`: frame pacer por `sleep_until` em `Present` e remoção do trace `[DS1-3D-TRACE]`.
+- **Estado de teste:** `adb devices -l` não detectou o Xiaomi Mi A3 (nem outro aparelho) conectado neste momento; aguardando conexão USB/ADB para instalar e medir FPS no Mi A3 e RG Cube.
+
 ## Atualização `0.4.1-test-ds1-ds2` (2026-12-02 20:28 UTC) — Otimização Mali (RG Cube) + Dark Souls II (RG Cube e Mi A3)
 
 > **APK atualizado:** `APK/teste/DarkSoulsAndroid-0.4.1-test-ds1-ds2.apk` (125 MB, `versionCode=7`, instalado nos 3 aparelhos).
@@ -321,3 +332,13 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
   correção não começou.
 - **DS2:** build desligado (`ds.buildDs2`), `generated/ds2` existe (codegen feito), arquivos fora do aparelho;
   não iniciado.
+
+## 2026-12-06 — DS1 PC (DFDRecomp + DXVK) QA e Benchmark no Xiaomi Mi A3 (`192.168.1.136:5555`)
+- **Fixes integrados e validados no aparelho (`APK/teste/DarkSoulsAndroid-PC-test.apk`):**
+  - `adrenotools` em `libds1pc.so` + `PcGameActivity.kt` (saiu da tela preta no Qualcomm `512.502.0` `BCn=NAO` usando driver Turnip customizado com `BCn=SIM`).
+  - Unlock 60 FPS (`CSFlipper` bypass + `dt` dinâmico `[0.004, 1/15]` em `sub_00F91770`, menus a **60,0 FPS**), CRT x87 `0x00ACF984` (corrigiu crash ao abrir a cela no Undead Asylum), `host_ptr` lock-free em `ds1_d3d9.cpp`.
+  - Sincronização bidirecional de 4 seções em `DarkSouls.ini` + fix `GetDesktopWindow` (`kHwndDesktop` retorna `>= 1920x1080`, eliminando crash em `640x360`).
+  - Fix de `SIGSEGV` aleatório no boot (`0x2000000032`) causado por dump diagnóstico em `steam_RunCallbacks` (`ds1_steam.cpp`).
+- **QA em gameplay (Undead Asylum):** chave coletada, cela aberta, corredor percorrido, câmera touch + analógico + `A/B/X/Y/LB/LT/RB/RT/D-pad/ST` + menu de pausa e `Quit Game` verificados visualmente. Pendente auto-troca `A·MENU` → `FULL` no modo PC.
+- **Comparação de drivers no Mi A3 (`800x450`, 3D):** `Turnip v27.0.0-R3` (`libvulkan_freedreno.so`, **12,4–13,2 FPS**, ativo no aparelho) vs `Turnip 25.1.0 T19-toasted` (`vulkan.purple.so`, `11,8–12,5 FPS`), ambos com imagem limpa; Qualcomm sistema = tela preta.
+- **Comparação de resoluções (`Turnip v27.0.0-R3`, 3D):** `800x450` (`12,4–13,2 FPS`), `1024x576` (`12,7–13,0 FPS`), `1280x720` (`10,9–12,1 FPS`), `640x360` (sem crash, faz fallback para `CreateDevice(1920x1080)` a `11,6–11,8 FPS` pois a tabela fixa do executável começa em `800x450`). Detalhes completos em [HANDOFF_DS1_PC.md](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/HANDOFF_DS1_PC.md).
