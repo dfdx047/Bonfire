@@ -15,3 +15,9 @@ keystore.properties
 *.xex
 logs/
 *.log
+pc_source/
+pc/generated/
+pc/build/
+app/src/main/jniLibs/
+/home/
+external/refs/
