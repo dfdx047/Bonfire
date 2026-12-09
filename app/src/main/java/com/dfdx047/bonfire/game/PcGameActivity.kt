@@ -159,6 +159,13 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             finish()
             return
         }
+        if (Os.getenv("REX_VULKAN_DRIVER_NAME") == null && isQualcommSoc()) {
+            // Driver Qualcomm proprietario (ex.: Adreno 830 v0.891) corrompe depth/sombras do DS1 PC;
+            // com Turnip a imagem fica limpa. Aviso so, sem bloquear.
+            android.widget.Toast.makeText(
+                this, getString(com.dfdx047.bonfire.R.string.pc_warn_qcom_driver), android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
 
         AppLog.i("pc-game", "Iniciando ${game.displayName} (${exeFile.absolutePath}) ${cfg.pcWidth}x${cfg.pcHeight}@${cfg.pcFpsCap}")
 
@@ -244,6 +251,9 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x403000,
         )
     }
+
+    // ro.hardware = "qcom" em Snapdragon (Odin 3, RP5); SOC_MANUFACTURER nao serve (Odin 3 reporta "ayn").
+    private fun isQualcommSoc(): Boolean = android.os.Build.HARDWARE.contains("qcom", ignoreCase = true)
 
     private fun applyTurnipAutoEnv(appDir: File) {
         if (Os.getenv("REX_VULKAN_DRIVER_NAME") == null) return
