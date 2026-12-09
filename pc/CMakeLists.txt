@@ -102,6 +102,8 @@ if(ANDROID)
         "${DXVK_NATIVE_INC}/windows"
         "${CMAKE_CURRENT_SOURCE_DIR}/../external/adrenotools/include"
     )
+    target_link_options(ds1pc PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/runtime/ds1pc.map")
+    set_property(TARGET ds1pc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ds1pc.map")
     target_link_libraries(ds1pc PRIVATE
         ds1_gen
         dfd_rt_ds1

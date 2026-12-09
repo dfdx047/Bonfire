@@ -1,0 +1,8 @@
+/* libds1pc.so: exporta so a interface JNI. As ~184 mil funcoes recompiladas (sub_*, __imp__sub_*) ficam
+   locais, entao as chamadas entre elas nao passam pela PLT nem podem ser interpostas. */
+{
+  global:
+    Java_*;
+  local:
+    *;
+};
