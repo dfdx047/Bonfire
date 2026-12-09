@@ -14,7 +14,7 @@ import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-enum class InstallStatus { MISSING, READY, PARTIAL }
+enum class InstallStatus { MISSING, READY, PARTIAL, WRONG_GAME }
 
 data class GameInstallInfo(
     val game: SoulsGame,
@@ -25,6 +25,8 @@ data class GameInstallInfo(
     val xexSha1Short: String? = null,
     val fileCount: Int = 0,
     val totalBytes: Long = 0L,
+    /** XEX do jogo certo, mas versao/regiao diferente da que foi recompilada (pode fechar ao abrir). */
+    val versionMismatch: Boolean = false,
 ) {
     val ready: Boolean get() = status == InstallStatus.READY
 }
@@ -92,10 +94,14 @@ object GameFiles {
 
         val validXex = ids != null
         val hasContent = if (iso != null) isoFiles != null && isoFiles.isNotEmpty() else diskFiles.size >= 2
+        val wrongTitle = ids != null && ids.first.toLong() and 0xFFFFFFFFL != game.titleId
         val status = when {
+            wrongTitle -> InstallStatus.WRONG_GAME
             validXex && hasContent -> InstallStatus.READY
             else -> InstallStatus.PARTIAL
         }
+        val known = game.knownXexSha1
+        val versionMismatch = !wrongTitle && validXex && known != null && sha != null && !known.startsWith(sha)
         return GameInstallInfo(
             game = game,
             status = status,
@@ -105,8 +111,30 @@ object GameFiles {
             xexSha1Short = sha,
             fileCount = count,
             totalBytes = bytes,
+            versionMismatch = versionMismatch,
         )
     }
+
+    /**
+     * Confere se o XEX pertence ao jogo do slot. O codigo recompilado so existe para um XEX especifico:
+     * outro jogo (ou o Disco 2 do DS2) no slot faz o jogo fechar no boot ("No function registered").
+     */
+    private fun checkXexTitle(context: Context, game: SoulsGame, titleId: Long) {
+        val title = titleId and 0xFFFFFFFFL
+        if (title == game.titleId) return
+        val hex = "%08X".format(title)
+        if (game == SoulsGame.DS2 && title == DS2_DISC2_TITLE_ID) {
+            error(context.getString(R.string.games_err_ds2_disc2))
+        }
+        val other = SoulsGame.entries.firstOrNull { !it.isPc && it.titleId == title }
+        if (other != null) {
+            error(context.getString(R.string.games_err_other_souls, other.displayName, game.displayName))
+        }
+        error(context.getString(R.string.games_err_wrong_title, hex, game.displayName, game.titleIdHex))
+    }
+
+    /** TitleID do default.xex do Disco 2 do Dark Souls II (instalador do conteudo extra). */
+    private const val DS2_DISC2_TITLE_ID = 0xFFED2000L
 
     /** Importa direto de uma imagem ISO Xbox 360 (XISO/Redump), extraindo apenas default.xex ou tudo se SAF nao persistir. */
     fun importIso(
@@ -133,6 +161,10 @@ object GameFiles {
                 val header = ByteArray(minOf(xexDst.length(), 65536L).toInt())
                 xexDst.inputStream().use { s -> s.read(header) }
                 val ids = xexIds(header) ?: error("default.xex inválido (não é XEX2).")
+                runCatching { checkXexTitle(context, game, ids.first) }.onFailure {
+                    xexDst.delete()
+                    throw it
+                }
                 AppLog.i("import", "${game.id} ISO XEX2 TitleID=%08X MediaID=%08X".format(ids.first, ids.second))
 
                 if (IsoSource.save(game, uri, totalSize)) {
@@ -179,8 +211,12 @@ object GameFiles {
             }
             if (!hasExe) error(context.getString(R.string.pc_err_no_exe))
         } else {
-            val hasXex = files.any { it.second.equals("default.xex", ignoreCase = true) }
-            if (!hasXex) error("default.xex não encontrado na pasta selecionada.")
+            val xexDoc = files.firstOrNull { it.second.equals("default.xex", ignoreCase = true) }?.first
+                ?: error("default.xex não encontrado na pasta selecionada.")
+            val header = ByteArray(65536)
+            val n = context.contentResolver.openInputStream(xexDoc.uri)?.use { it.read(header) } ?: -1
+            val ids = if (n > 0) xexIds(header.copyOf(n)) else null
+            if (ids != null) checkXexTitle(context, game, ids.first)
         }
 
         IsoSource.clear(game)

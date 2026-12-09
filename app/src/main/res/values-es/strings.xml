@@ -446,4 +446,9 @@
     <string name="pc_keyboard">Teclado</string>
     <string name="pc_title">Dark Souls (PC)</string>
     <string name="pc_keyboard_sub">Abre el teclado de Android para escribir en el juego (nombre del personaje)</string>
+    <string name="games_err_wrong_title">Este default.xex es de otro juego (Title ID %1$s). %2$s necesita el Title ID %3$s.</string>
+    <string name="games_err_other_souls">Este disco es de %1$s. Selecciona %1$s antes de importar (la ranura actual es %2$s).</string>
+    <string name="games_err_ds2_disc2">Este es el Disco 2 de Dark Souls II (contenido extra). Importa el Disco 1 como juego y usa "Importar Disco 2 / DLC" para el Disco 2.</string>
+    <string name="games_status_wrong_game">Juego incorrecto en la ranura: Title ID %1$s (se esperaba %2$s). Importa el disco correcto.</string>
+    <string name="games_status_version_mismatch">La versión/región del default.xex es distinta de la compatible: el juego puede cerrarse al abrir.</string>
 </resources>

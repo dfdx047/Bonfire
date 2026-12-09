@@ -102,8 +102,14 @@ fun GamesScreen(vm: LauncherViewModel) {
                 InstallStatus.READY -> stringResource(R.string.games_status_installed) to Level.OK
                 InstallStatus.PARTIAL -> stringResource(R.string.games_status_partial) to Level.WARN
                 InstallStatus.MISSING -> stringResource(R.string.games_status_missing) to Level.INFO
+                InstallStatus.WRONG_GAME -> stringResource(
+                    R.string.games_status_wrong_game, info?.xexTitleId ?: "?", game.titleIdHex,
+                ) to Level.ERROR
             }
             StatusLine(statusText, level)
+            if (info?.versionMismatch == true) {
+                StatusLine(stringResource(R.string.games_status_version_mismatch), Level.WARN)
+            }
 
             if (info != null && info.xexFound) {
                 Text(

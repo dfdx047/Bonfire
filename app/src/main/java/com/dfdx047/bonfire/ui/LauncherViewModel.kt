@@ -221,6 +221,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun showMessage(@androidx.annotation.StringRes res: Int, vararg args: Any) {
+        message = UiMessage(res, args.toList())
+    }
+
     fun reloadPcConfig() {
         viewModelScope.launch(Dispatchers.IO) {
             val fresh = GameConfig.load(SoulsGame.DS1_PC)

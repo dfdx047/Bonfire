@@ -178,6 +178,11 @@ fun LauncherApp(
                             SoulsGame.DS2 -> BuildConfig.HAS_DS2
                         }
                         when {
+                            info?.status == com.dfdx047.bonfire.data.InstallStatus.WRONG_GAME ->
+                                vm.showMessage(
+                                    R.string.games_status_wrong_game,
+                                    info.xexTitleId ?: "?", vm.selectedGame.titleIdHex,
+                                )
                             info == null || !info.ready -> showNotImported = true
                             !gameBuilt -> showNativeWip = true
                             else -> {
