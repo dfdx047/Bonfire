@@ -43,6 +43,7 @@ import com.dfdx047.bonfire.ui.components.SectionCard
 import com.dfdx047.bonfire.ui.components.SettingDropdown
 import com.dfdx047.bonfire.ui.components.SettingSegmented
 import com.dfdx047.bonfire.ui.components.SettingSlider
+import com.dfdx047.bonfire.ui.components.SettingSwitch
 import com.dfdx047.bonfire.ui.components.StatusLine
 import com.dfdx047.bonfire.ui.theme.BonfireColors
 import kotlin.math.roundToInt
@@ -83,6 +84,71 @@ fun PerformanceScreen(vm: LauncherViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         StatusLine(stringResource(R.string.settings_saved_note), Level.INFO)
+
+        // Bloco dedicado para configuracoes graficas da versao PC (sincronizado com DarkSouls.ini)
+        if (vm.selectedGame.isPc) {
+            SectionCard("Gráficos PC (DXVK 2.7.1 + Vulkan)", Icons.Filled.Speed, subtitle = "Sincronizado automaticamente com DarkSouls.ini dentro do jogo") {
+                val resOptions = listOf(
+                    (640 to 360) to "360p",
+                    (854 to 480) to "480p",
+                    (960 to 540) to "540p",
+                    (1280 to 720) to "720p",
+                    (1920 to 1080) to "1080p",
+                )
+                val curRes = c.pcWidth to c.pcHeight
+                SettingSegmented(
+                    title = "Resolução interna (PC)",
+                    subtitle = "Aplicada diretamente no backbuffer D3D9 e em DarkSouls.ini",
+                    options = resOptions,
+                    selected = resOptions.firstOrNull { it.first == curRes }?.first ?: (1280 to 720),
+                    onSelect = { (w, h) -> vm.updateConfig { it.copy(pcWidth = w, pcHeight = h) } },
+                )
+                SettingSegmented(
+                    title = "Limite de FPS (Nativo PC)",
+                    subtitle = "60 FPS nativo sem depender de FrameGen",
+                    options = listOf(30 to "30 FPS", 60 to "60 FPS", 120 to "Livre"),
+                    selected = c.pcFpsCap,
+                    onSelect = { cap -> vm.updateConfig { it.copy(pcFpsCap = cap, pcUnlockFps = cap > 30) } },
+                )
+                SettingSwitch(
+                    title = "Anti-Aliasing (Jogo)",
+                    subtitle = "Sincronizado com opção AA interna do Dark Souls",
+                    checked = c.pcAntialiasing,
+                    onChange = { v -> vm.updateConfig { it.copy(pcAntialiasing = v) } },
+                )
+                SettingSwitch(
+                    title = "Motion Blur (Jogo)",
+                    subtitle = "Sincronizado com opção Blur interna do Dark Souls",
+                    checked = c.pcMotionBlur,
+                    onChange = { v -> vm.updateConfig { it.copy(pcMotionBlur = v) } },
+                )
+                SettingSwitch(
+                    title = "VSync",
+                    subtitle = "Desativar pode reduzir latência em GPUs Mali/Adreno fracas",
+                    checked = c.pcVsync,
+                    onChange = { v -> vm.updateConfig { it.copy(pcVsync = v) } },
+                )
+                SettingSwitch(
+                    title = "DXVK Frame Generation (FI)",
+                    subtitle = "Interpolação Vulkan 1.3 opcional",
+                    checked = c.pcDxvkFrameGen,
+                    onChange = { v -> vm.updateConfig { it.copy(pcDxvkFrameGen = v) } },
+                )
+                SettingSwitch(
+                    title = "Shaders FP16 (RelaxedPrecision)",
+                    subtitle = "Pode acelerar GPUs Mali/Adreno antigas",
+                    checked = c.pcDxvkFp16,
+                    onChange = { v -> vm.updateConfig { it.copy(pcDxvkFp16 = v) } },
+                )
+                SettingSwitch(
+                    title = "Log de depuração PC (DFDRecomp)",
+                    subtitle = "Grava log separado em logs/ds1_pc_last.log",
+                    checked = c.pcDebugLog,
+                    onChange = { v -> vm.updateConfig { it.copy(pcDebugLog = v) } },
+                )
+            }
+            return@Column
+        }
 
         // Perfis graficos
         SectionCard(stringResource(R.string.preset_title), Icons.Filled.Tune, subtitle = stringResource(R.string.preset_sub)) {

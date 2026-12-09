@@ -31,6 +31,19 @@ object AppPaths {
     }
 
     fun gameDir(game: SoulsGame): File = File(appDir, "games/${game.dirName}")
+    fun pcExeFile(game: SoulsGame): File {
+        val dir = gameDir(game)
+        val upper = File(dir, "DARKSOULS.exe")
+        val lower = File(dir, "darksouls.exe")
+        val dataUpper = File(dir, "DATA/DARKSOULS.exe")
+        return when {
+            upper.isFile -> upper
+            lower.isFile -> lower
+            dataUpper.isFile -> dataUpper
+            else -> upper
+        }
+    }
+    fun pcIniFile(game: SoulsGame): File = File(gameDir(game), "DarkSouls.ini")
     fun xexFile(game: SoulsGame): File {
         val dir = gameDir(game)
         val upper = File(dir, "Default.xex")

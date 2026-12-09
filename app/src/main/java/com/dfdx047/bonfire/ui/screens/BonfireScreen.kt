@@ -195,7 +195,7 @@ fun BonfireScreen(
 ) {
     var focus by remember { mutableStateOf(BonfireFocus.COVERS) }
 
-    val ds1Active = selected == SoulsGame.DS1
+    val ds1Active = selected == SoulsGame.DS1 || selected == SoulsGame.DS1_PC
     val ds2Active = selected == SoulsGame.DS2
 
     // Saltozinho elastico para cima ao escolher cada jogo (mantem leve elevacao enquanto ativo)
@@ -203,7 +203,7 @@ fun BonfireScreen(
     val ds2Hop = remember { Animatable(if (ds2Active) -8f else 0f) }
 
     LaunchedEffect(selected) {
-        if (selected == SoulsGame.DS1) {
+        if (selected == SoulsGame.DS1 || selected == SoulsGame.DS1_PC) {
             ds1Hop.animateTo(-18f, tween(95, easing = FastOutSlowInEasing))
             ds1Hop.animateTo(
                 -8f,

@@ -15,15 +15,34 @@ public final class SoulsPad {
     private static final int BUTTON_MASK = 0x7FFF;
     private static final int AXIS_MASK = 0x003F;
 
+    public interface PcSink {
+        void onButton(int keycode, boolean down);
+        void onAxis(int axis, float value);
+    }
+
     private static boolean sAttached;
+    private static volatile PcSink sPcSink;
 
     private SoulsPad() {}
 
+    public static synchronized void setPcSink(PcSink sink) {
+        sPcSink = sink;
+        if (sink != null) {
+            sAttached = true;
+        } else {
+            sAttached = false;
+        }
+    }
+
     public static synchronized boolean isAttached() {
-        return sAttached;
+        return sAttached || sPcSink != null;
     }
 
     public static synchronized boolean attach() {
+        if (sPcSink != null) {
+            sAttached = true;
+            return true;
+        }
         if (sAttached) {
             return true;
         }
@@ -67,6 +86,11 @@ public final class SoulsPad {
     }
 
     public static void button(int keycode, boolean down) {
+        PcSink pc = sPcSink;
+        if (pc != null) {
+            pc.onButton(keycode, down);
+            return;
+        }
         if (!sAttached) {
             return;
         }
@@ -78,6 +102,11 @@ public final class SoulsPad {
     }
 
     public static void axis(int axis, float value) {
+        PcSink pc = sPcSink;
+        if (pc != null) {
+            pc.onAxis(axis, value);
+            return;
+        }
         if (!sAttached) {
             return;
         }

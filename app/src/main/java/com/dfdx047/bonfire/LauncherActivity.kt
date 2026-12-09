@@ -56,6 +56,7 @@ class LauncherActivity : AppCompatActivity() {
         vm.refreshSaves()
         vm.refreshAchievements()
         vm.refreshCustomSounds()
+        vm.reloadPcConfig()
     }
 
     override fun onPause() {

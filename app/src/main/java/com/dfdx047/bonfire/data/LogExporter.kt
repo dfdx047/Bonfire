@@ -41,8 +41,10 @@ object LogExporter {
             val candidates = listOf(
                 AppPaths.appLog,
                 AppPaths.userToml(SoulsGame.DS1),
+                AppPaths.userToml(SoulsGame.DS1_PC),
                 AppPaths.userToml(SoulsGame.DS2),
                 AppPaths.lastRunLog(SoulsGame.DS1),
+                AppPaths.lastRunLog(SoulsGame.DS1_PC),
                 AppPaths.lastRunLog(SoulsGame.DS2),
             )
             for (f in candidates) {

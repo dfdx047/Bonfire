@@ -16,6 +16,7 @@ enum class SoulsGame(
     val titleIdHex: String,
     val titleId: Long,
     @StringRes val titleRes: Int,
+    val isPc: Boolean = false,
 ) {
     DS1(
         id = "ds1",
@@ -25,6 +26,17 @@ enum class SoulsGame(
         titleIdHex = "4E4D083A",
         titleId = 0x4E4D083AL,
         titleRes = R.string.bonfire_ds1_title,
+        isPc = false,
+    ),
+    DS1_PC(
+        id = "ds1_pc",
+        dirName = "ds1_pc",
+        tomlName = "ds1_pc.toml",
+        userDataName = "ds1_pc",
+        titleIdHex = "000339DC", // Steam AppID 211420
+        titleId = 211420L,
+        titleRes = R.string.bonfire_ds1_title,
+        isPc = true,
     ),
     DS2(
         id = "ds2",
@@ -34,13 +46,15 @@ enum class SoulsGame(
         titleIdHex = "465307E4",
         titleId = 0x465307E4L,
         titleRes = R.string.bonfire_ds2_title,
+        isPc = false,
     );
 
-    val libName: String get() = "libgame_$id"
+    val libName: String get() = if (isPc) "libds1pc" else "libgame_$id"
 
     val displayName: String
         get() = when (this) {
             DS1 -> "Dark Souls"
+            DS1_PC -> "Dark Souls (PC)"
             DS2 -> "Dark Souls II"
         }
 

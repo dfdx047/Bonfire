@@ -53,6 +53,19 @@
             android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
 
         <activity
+            android:name=".game.PcGameActivity"
+            android:process=":game"
+            android:hardwareAccelerated="true"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:alwaysRetainTaskState="true"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <activity
             android:name=".controls.PadMapperActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"

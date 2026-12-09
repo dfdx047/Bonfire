@@ -58,11 +58,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     var ds1Config by mutableStateOf(GameConfig.load(SoulsGame.DS1))
         private set
+    var ds1PcConfig by mutableStateOf(GameConfig.load(SoulsGame.DS1_PC))
+        private set
     var ds2Config by mutableStateOf(GameConfig.load(SoulsGame.DS2))
         private set
 
     val config: GameConfig
-        get() = if (selectedGame == SoulsGame.DS1) ds1Config else ds2Config
+        get() = when (selectedGame) {
+            SoulsGame.DS1 -> ds1Config
+            SoulsGame.DS1_PC -> ds1PcConfig
+            SoulsGame.DS2 -> ds2Config
+        }
 
     var installs by mutableStateOf<Map<SoulsGame, GameInstallInfo>>(emptyMap())
         private set
@@ -205,9 +211,20 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun updateConfig(transform: (GameConfig) -> GameConfig) {
         val g = selectedGame
         val next = transform(config)
-        if (g == SoulsGame.DS1) ds1Config = next else ds2Config = next
+        when (g) {
+            SoulsGame.DS1 -> ds1Config = next
+            SoulsGame.DS1_PC -> ds1PcConfig = next
+            SoulsGame.DS2 -> ds2Config = next
+        }
         viewModelScope.launch(Dispatchers.IO) {
             GameConfig.save(g, next)
+        }
+    }
+
+    fun reloadPcConfig() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val fresh = GameConfig.load(SoulsGame.DS1_PC)
+            withContext(Dispatchers.Main) { ds1PcConfig = fresh }
         }
     }
 
@@ -215,11 +232,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val map = mapOf(
                 SoulsGame.DS1 to GameFiles.inspect(SoulsGame.DS1),
+                SoulsGame.DS1_PC to GameFiles.inspect(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to GameFiles.inspect(SoulsGame.DS2),
             )
             val dlc = GameFiles.inspectDs2Dlc()
             val packs = mapOf(
                 SoulsGame.DS1 to GameFiles.inspectPtbrPack(SoulsGame.DS1),
+                SoulsGame.DS1_PC to GameFiles.inspectPtbrPack(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to GameFiles.inspectPtbrPack(SoulsGame.DS2),
             )
             withContext(Dispatchers.Main) {
@@ -234,6 +253,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val map = mapOf(
                 SoulsGame.DS1 to SaveManager.saveFiles(SoulsGame.DS1).size,
+                SoulsGame.DS1_PC to SaveManager.saveFiles(SoulsGame.DS1_PC).size,
                 SoulsGame.DS2 to SaveManager.saveFiles(SoulsGame.DS2).size,
             )
             withContext(Dispatchers.Main) { saveCounts = map }
@@ -244,9 +264,35 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val map = mapOf(
                 SoulsGame.DS1 to Achievements.load(SoulsGame.DS1),
+                SoulsGame.DS1_PC to Achievements.load(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to Achievements.load(SoulsGame.DS2),
             )
             withContext(Dispatchers.Main) { achievements = map }
+        }
+    }
+
+    fun importPcZip(ctx: Context, uri: Uri) {
+        val game = selectedGame
+        viewModelScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) { busy = BusyState(R.string.games_busy_importing, game.displayName) }
+            try {
+                val info = GameFiles.importPcZip(ctx, game, uri) { detail, prog ->
+                    viewModelScope.launch(Dispatchers.Main) {
+                        busy = BusyState(R.string.games_busy_importing, detail, prog)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    installs = installs + (game to info)
+                    message = UiMessage(R.string.games_import_ok, listOf(game.displayName))
+                }
+            } catch (t: Throwable) {
+                AppLog.e("import", "Falha ao importar ZIP PC", t)
+                withContext(Dispatchers.Main) {
+                    message = UiMessage(R.string.games_import_fail, listOf(t.message ?: "Erro"))
+                }
+            } finally {
+                withContext(Dispatchers.Main) { busy = null }
+            }
         }
     }
 

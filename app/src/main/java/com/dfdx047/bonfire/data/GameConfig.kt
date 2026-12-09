@@ -95,6 +95,17 @@ data class GameConfig(
     val clearTo1x: Boolean = true,
     val intoTexture: Boolean = false,
     val postLite: Boolean = false,
+    // Configuracoes graficas especificas da versao PC (sincronizadas bidirecionalmente com DarkSouls.ini)
+    val pcWidth: Int = 1280,
+    val pcHeight: Int = 720,
+    val pcUnlockFps: Boolean = true,
+    val pcFpsCap: Int = 60,
+    val pcAntialiasing: Boolean = false,
+    val pcMotionBlur: Boolean = false,
+    val pcVsync: Boolean = false,
+    val pcDxvkFrameGen: Boolean = false,
+    val pcDxvkFp16: Boolean = false,
+    val pcDebugLog: Boolean = false,
 ) {
     val fpsLevel: Int get() = if (!showFps) 0 else if (fpsDetail == "simple") 1 else 2
 
@@ -277,6 +288,16 @@ data class GameConfig(
             "dbz3_bl_native_blur" to false,
             "dbz3_bl_native_glow_composite" to false,
             "occlusion_query_enable" to false,
+            "pc_width" to pcWidth.coerceIn(320, 3840),
+            "pc_height" to pcHeight.coerceIn(240, 2160),
+            "pc_unlock_fps" to pcUnlockFps,
+            "pc_fps_cap" to pcFpsCap.coerceIn(30, 120),
+            "pc_antialiasing" to pcAntialiasing,
+            "pc_motion_blur" to pcMotionBlur,
+            "pc_vsync" to pcVsync,
+            "pc_dxvk_frame_gen" to pcDxvkFrameGen,
+            "pc_dxvk_fp16" to pcDxvkFp16,
+            "pc_debug_log" to pcDebugLog,
         )
     }
 
@@ -321,7 +342,7 @@ data class GameConfig(
                 ?: 30
             val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it) }
                 ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.REALLY_ZERO else FrameGenMode.OFF
-            return GameConfig(
+            var cfg = GameConfig(
                 resolution = InternalResolution.from(scale, pct),
                 presentEffect = s("present_effect", "cas"),
                 fsrQuality = s("present_fsr_quality_mode", "auto"),
@@ -349,11 +370,91 @@ data class GameConfig(
                 clearTo1x = b("dbz3_clear_to_1x", true),
                 intoTexture = b("dbz3_render_into_texture", false),
                 postLite = b("dbz3_resolve_dedupe", false),
+                pcWidth = i("pc_width", 1280).coerceIn(320, 3840),
+                pcHeight = i("pc_height", 720).coerceIn(240, 2160),
+                pcUnlockFps = b("pc_unlock_fps", true),
+                pcFpsCap = i("pc_fps_cap", 60).coerceIn(30, 120),
+                pcAntialiasing = b("pc_antialiasing", false),
+                pcMotionBlur = b("pc_motion_blur", false),
+                pcVsync = b("pc_vsync", false),
+                pcDxvkFrameGen = b("pc_dxvk_frame_gen", false),
+                pcDxvkFp16 = b("pc_dxvk_fp16", false),
+                pcDebugLog = b("pc_debug_log", false),
             )
+            // Sincronia bidirecional: se o jogo PC modificou DarkSouls.ini mais recentemente, reflete na launcher
+            if (game.isPc) {
+                val ini = AppPaths.pcIniFile(game)
+                if (ini.isFile && ini.lastModified() >= file.lastModified()) {
+                    cfg = mergeFromPcIni(cfg, ini)
+                }
+            }
+            return cfg
+        }
+
+        private fun mergeFromPcIni(base: GameConfig, ini: File): GameConfig {
+            var w = base.pcWidth
+            var h = base.pcHeight
+            var aa = base.pcAntialiasing
+            var blur = base.pcMotionBlur
+            var fps = base.pcFpsCap
+            var sec = ""
+            var hasWinSize = false
+            runCatching {
+                ini.forEachLine { raw ->
+                    val line = raw.trim()
+                    if (line.startsWith("[") && line.endsWith("]") && line.length >= 2) {
+                        sec = line.substring(1, line.length - 1)
+                        return@forEachLine
+                    }
+                    val eq = line.indexOf('=')
+                    if (eq > 0) {
+                        val k = line.substring(0, eq).trim()
+                        val v = line.substring(eq + 1).trim().toIntOrNull() ?: return@forEachLine
+                        when (k) {
+                            "Width" -> if (v >= 320 && (sec == "DisplaySettingWindow" || (!hasWinSize && sec != "DisplaySettingFullScreen"))) {
+                                w = v
+                                if (sec == "DisplaySettingWindow") hasWinSize = true
+                            }
+                            "Height" -> if (v >= 240 && (sec == "DisplaySettingWindow" || (!hasWinSize && sec != "DisplaySettingFullScreen"))) {
+                                h = v
+                                if (sec == "DisplaySettingWindow") hasWinSize = true
+                            }
+                            "Antialiasing" -> aa = (v != 0)
+                            "Blur" -> blur = (v != 0)
+                            "RefreshRate" -> if (v >= 30) fps = v
+                        }
+                    }
+                }
+            }
+            return base.copy(pcWidth = w, pcHeight = h, pcAntialiasing = aa, pcMotionBlur = blur, pcFpsCap = fps)
+        }
+
+        private fun writePcIni(game: SoulsGame, config: GameConfig) {
+            val ini = AppPaths.pcIniFile(game)
+            ini.parentFile?.mkdirs()
+            val text = buildString {
+                appendLine("[DisplaySetting]")
+                appendLine("WindowMode=1")
+                appendLine("[DisplaySettingWindow]")
+                appendLine("Width=${config.pcWidth}")
+                appendLine("Height=${config.pcHeight}")
+                appendLine("[DisplaySettingFullScreen]")
+                appendLine("Width=${maxOf(800, config.pcWidth)}")
+                appendLine("Height=${maxOf(600, config.pcHeight)}")
+                appendLine("ColorDepth=32")
+                appendLine("RefreshRate=${config.pcFpsCap}")
+                appendLine("[DisplaySettingFilter]")
+                appendLine("Antialiasing=${if (config.pcAntialiasing) 1 else 0}")
+                appendLine("Blur=${if (config.pcMotionBlur) 1 else 0}")
+            }
+            runCatching { ini.writeText(text) }
         }
 
         fun save(game: SoulsGame, config: GameConfig) {
             TomlLite.mergeWrite(AppPaths.userToml(game), config.toToml(game))
+            if (game.isPc) {
+                writePcIni(game, config)
+            }
         }
     }
 }

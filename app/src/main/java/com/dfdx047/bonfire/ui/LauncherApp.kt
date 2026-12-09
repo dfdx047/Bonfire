@@ -174,6 +174,7 @@ fun LauncherApp(
                         val info = vm.installs[vm.selectedGame]
                         val gameBuilt = when (vm.selectedGame) {
                             SoulsGame.DS1 -> BuildConfig.HAS_DS1
+                            SoulsGame.DS1_PC -> true
                             SoulsGame.DS2 -> BuildConfig.HAS_DS2
                         }
                         when {
@@ -182,9 +183,14 @@ fun LauncherApp(
                             else -> {
                                 com.dfdx047.bonfire.data.LauncherAudio.playEnterGame(context, fadeOutMusic = true)
                                 com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
+                                val targetCls = if (vm.selectedGame.isPc) {
+                                    com.dfdx047.bonfire.game.PcGameActivity::class.java
+                                } else {
+                                    com.dfdx047.bonfire.game.GameActivity::class.java
+                                }
                                 val intent = android.content.Intent(
                                     context,
-                                    com.dfdx047.bonfire.game.GameActivity::class.java,
+                                    targetCls,
                                 ).putExtra(SoulsGame.EXTRA, vm.selectedGame.id)
                                 context.startActivity(intent)
                             }
@@ -486,6 +492,11 @@ private fun SettingsTopBar(
                 selected = selectedGame == SoulsGame.DS1,
                 onClick = { onSelectGame(SoulsGame.DS1) },
                 label = { Text("DS1", maxLines = 1) },
+            )
+            FilterChip(
+                selected = selectedGame == SoulsGame.DS1_PC,
+                onClick = { onSelectGame(SoulsGame.DS1_PC) },
+                label = { Text("DS1 PC", maxLines = 1) },
             )
             FilterChip(
                 selected = selectedGame == SoulsGame.DS2,

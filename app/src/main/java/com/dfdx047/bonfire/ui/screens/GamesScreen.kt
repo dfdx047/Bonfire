@@ -60,6 +60,9 @@ fun GamesScreen(vm: LauncherViewModel) {
     val pickIso = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importIso(context, uri)
     }
+    val pickPcZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importPcZip(context, uri)
+    }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.importFolder(context, uri)
     }
@@ -85,6 +88,7 @@ fun GamesScreen(vm: LauncherViewModel) {
                 title = stringResource(R.string.tab_games),
                 options = listOf(
                     SoulsGame.DS1 to "Dark Souls",
+                    SoulsGame.DS1_PC to "DS1 (PC)",
                     SoulsGame.DS2 to "Dark Souls II",
                 ),
                 selected = game,
@@ -134,21 +138,40 @@ fun GamesScreen(vm: LauncherViewModel) {
             }
 
             ButtonRow {
-                Button(
-                    onClick = { pickIso.launch(arrayOf("application/octet-stream", "*/*")) },
-                    enabled = vm.busy == null,
-                ) {
-                    Icon(Icons.Filled.Album, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.games_import_iso))
-                }
-                FilledTonalButton(
-                    onClick = { pickFolder.launch(null) },
-                    enabled = vm.busy == null,
-                ) {
-                    Icon(Icons.Filled.FolderOpen, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.games_import_folder))
+                if (game.isPc) {
+                    Button(
+                        onClick = { pickFolder.launch(null) },
+                        enabled = vm.busy == null,
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Importar pasta PC (DATA)")
+                    }
+                    FilledTonalButton(
+                        onClick = { pickPcZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        enabled = vm.busy == null,
+                    ) {
+                        Icon(Icons.Filled.FileOpen, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Importar .ZIP")
+                    }
+                } else {
+                    Button(
+                        onClick = { pickIso.launch(arrayOf("application/octet-stream", "*/*")) },
+                        enabled = vm.busy == null,
+                    ) {
+                        Icon(Icons.Filled.Album, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.games_import_iso))
+                    }
+                    FilledTonalButton(
+                        onClick = { pickFolder.launch(null) },
+                        enabled = vm.busy == null,
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.games_import_folder))
+                    }
                 }
                 if (game == SoulsGame.DS2) {
                     FilledTonalButton(

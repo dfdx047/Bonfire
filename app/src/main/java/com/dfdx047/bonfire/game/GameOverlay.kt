@@ -99,7 +99,7 @@ class GameOverlay(
     // - MENU -> COMB exige 2 leituras seguidas (~100 ms) para evitar piscada em transicoes de loading.
     private val autoSwitchRunnable = object : Runnable {
         override fun run() {
-            if (!menuOpen && !manualOverride && prefs.touchAutoSwitch) {
+            if (!game.isPc && !menuOpen && !manualOverride && prefs.touchAutoSwitch) {
                 when (NativeGameState.playControlState(gameIdInt)) {
                     0 -> {
                         playConfirmTicks = 0
@@ -527,7 +527,7 @@ class GameOverlay(
             LayoutKind.GAMEPLAY -> LayoutKind.MENU
             LayoutKind.MENU -> LayoutKind.FULL
             LayoutKind.FULL -> {
-                if (prefs.touchAutoSwitch) {
+                if (!game.isPc && prefs.touchAutoSwitch) {
                     manualOverride = false
                     val st = NativeGameState.playControlState(gameIdInt)
                     if (st == 1) LayoutKind.GAMEPLAY else LayoutKind.MENU

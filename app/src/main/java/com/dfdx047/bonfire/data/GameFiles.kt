@@ -70,6 +70,7 @@ object GameFiles {
     }
 
     fun inspect(game: SoulsGame): GameInstallInfo {
+        if (game.isPc) return inspectPc(game)
         val dir = AppPaths.gameDir(game)
         val xex = AppPaths.xexFile(game)
         val iso = IsoSource.current(game)
@@ -169,8 +170,16 @@ object GameFiles {
         }
         onProgress("Listando arquivos…", null)
         walk(root, "")
-        val hasXex = files.any { it.second.equals("default.xex", ignoreCase = true) }
-        if (!hasXex) error("default.xex não encontrado na pasta selecionada.")
+        if (game.isPc) {
+            val hasExe = files.any {
+                it.second.equals("DARKSOULS.exe", ignoreCase = true) ||
+                    it.second.endsWith("/DARKSOULS.exe", ignoreCase = true)
+            }
+            if (!hasExe) error("DARKSOULS.exe não encontrado na pasta selecionada.")
+        } else {
+            val hasXex = files.any { it.second.equals("default.xex", ignoreCase = true) }
+            if (!hasXex) error("default.xex não encontrado na pasta selecionada.")
+        }
 
         IsoSource.clear(game)
         val dstRoot = AppPaths.gameDir(game).apply { mkdirs() }
@@ -488,6 +497,79 @@ object GameFiles {
                 onBytesCopied(copied)
             }
         }
+    }
+
+    fun inspectPc(game: SoulsGame): GameInstallInfo {
+        val dir = AppPaths.gameDir(game)
+        val exe = AppPaths.pcExeFile(game)
+        if (!exe.isFile) {
+            return GameInstallInfo(game, InstallStatus.MISSING, fromIso = false, xexFound = false)
+        }
+        val diskFiles = dir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.toList()
+        val hasBdt = diskFiles.any { it.name.equals("dvdbnd0.bdt", ignoreCase = true) }
+        val sha = runCatching { sha1File(exe).take(12) }.getOrNull()
+        val status = if (hasBdt) InstallStatus.READY else InstallStatus.PARTIAL
+        return GameInstallInfo(
+            game = game,
+            status = status,
+            fromIso = false,
+            xexFound = true,
+            xexTitleId = "PC-211420",
+            xexSha1Short = sha,
+            fileCount = diskFiles.size,
+            totalBytes = diskFiles.sumOf { it.length() },
+        )
+    }
+
+    /** Importa a pasta DATA do Dark Souls PC a partir de um arquivo .ZIP (detecta subpasta DATA automaticamente). */
+    fun importPcZip(
+        context: Context,
+        game: SoulsGame,
+        uri: Uri,
+        onProgress: (String, Float?) -> Unit = { _, _ -> },
+    ): GameInstallInfo {
+        val dir = AppPaths.gameDir(game).apply { mkdirs() }
+        onProgress("Abrindo arquivo ZIP do jogo PC…", null)
+        context.contentResolver.openInputStream(uri)?.use { raw ->
+            ZipInputStream(raw.buffered(256 * 1024)).use { zis ->
+                val buf = ByteArray(256 * 1024)
+                var count = 0
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    val norm = entry.name.replace('\\', '/').trimStart('/')
+                    if (norm.contains("..") || entry.isDirectory) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    // Se o ZIP contem "DATA/", extrai relativo a "DATA/"
+                    val dataIdx = norm.indexOf("/DATA/", ignoreCase = true)
+                    val rel = when {
+                        dataIdx >= 0 -> norm.substring(dataIdx + 6)
+                        norm.startsWith("DATA/", ignoreCase = true) -> norm.substring(5)
+                        else -> norm
+                    }
+                    if (rel.isEmpty()) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val dst = File(dir, rel)
+                    dst.parentFile?.mkdirs()
+                    FileOutputStream(dst).use { out ->
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    zis.closeEntry()
+                    count++
+                    if (count == 1 || count % 5 == 0) {
+                        onProgress("Extraindo $rel ($count arquivos)…", null)
+                    }
+                }
+            }
+        } ?: error("Não foi possível abrir o arquivo ZIP.")
+        return inspectPc(game)
     }
 
     fun sha1File(f: File): String {
