@@ -1,4 +1,4 @@
-# 01 — DS1 PC (DFDRecomp + DXVK 2.7.1)
+# 01 — DS1 PC (DFDRecomp + DXVK)
 
 Data: 2026-12-09 · Branch `dev/bonfire-0.5`
 
@@ -14,16 +14,21 @@ Data: 2026-12-09 · Branch `dev/bonfire-0.5`
 | Aviso em vez de SIGABRT sem Vulkan 1.3; aviso de Turnip no Snapdragon | `b87edef`, `aeaadd4` |
 | Overrides nativos Vec4 add/!= + MultiByteToWideChar sem alocação | `ad6a528` |
 | Só a interface JNI exportada (−11,7 MB) | `eb568f6` |
+| DXVK padrão volta a ser o dxvk-native 1.9.2b (Vulkan 1.1); 2.7.1 fica opcional com `-Pds.dxvk=2` | `5cede4c` |
 
-## FPS (Undead Asylum, save "cn", mesma câmera)
+## FPS (Undead Asylum, save do aparelho)
 
-| Aparelho / driver | Antes | Depois |
+| Aparelho / driver | DXVK 2.7.1 | **DXVK 1.9.2b (padrão)** |
 |---|---|---|
-| Odin 3, Adreno 830, Qualcomm 0.891 | crash na swapchain | 60 FPS (limite), cpu(work) 12,5 → ~11,5 ms, mas imagem corrompida (driver) |
-| Odin 3, Turnip T30 | — | 60 FPS, imagem limpa |
-| RP5, Adreno 650, driver do sistema (Vulkan 1.1) | SIGABRT sem mensagem | aviso "precisa de Vulkan 1.3" |
-| RP5, Turnip 27 R2 | 48,6–49,3 FPS, 20,5 ms | **51,3–51,4 FPS, 17,3 ms** |
-| Mi A3, RG Cube | — | não testados (offline) |
+| RG Cube, Mali-G57 (sem maintenance5) | crash em `createBuiltInComputePipeline` | **40–42 FPS**, cpu(work) ~13 ms, imagem limpa |
+| Mi A3, Adreno 610 + Turnip R3 | 10,3 FPS, 47–56 ms | **12,8–13,0 FPS**, 46–53 ms, imagem limpa (antes: 12,4–13,2) |
+| RP5, Adreno 650 + Turnip R2 | 51,3 FPS, 17,3 ms (48,6 antes dos overrides) | 48 FPS, 17,9 ms, imagem limpa |
+| Odin 3, Adreno 830 + Qualcomm 0.891 | 60 FPS, imagem corrompida | 60 FPS, imagem corrompida (pior) |
+| Odin 3 + Turnip T30 | 60 FPS, imagem limpa | — |
+| RP5 com driver do sistema (Vulkan 1.1) | aviso "precisa de Vulkan 1.3" | aceito pela checagem (não testado no mundo) |
+
+O DXVK 2.7.1 só vale a pena no Adreno com Turnip (+6% no RP5). Um próximo passo possível é empacotar os dois e
+escolher em tempo de execução, por `maintenance5`.
 
 ## Pendente
 

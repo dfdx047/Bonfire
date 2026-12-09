@@ -37,7 +37,7 @@ que já roda a versão Xbox 360). Metas:
 | Script de iteração | `DarkSoulsAndroid/pc/tools/rgcube_iter.sh` |
 
 ### Arquivos do runtime DS1 (`pc/runtime/`)
-- `ds1_d3d9.cpp` — ponte D3D9 guest(32-bit COM) → **DXVK 2.7.1 nativo Android** (`libdxvk_android.so`). Emulação DXT→RGBA8 (Mali sem BCn), DDS loader, D3DX9.
+- `ds1_d3d9.cpp` — ponte D3D9 guest(32-bit COM) → **DXVK nativo Android** (padrão dxvk-native 1.9.2b; 2.7.1 opcional) (`libdxvk_android.so`). Emulação DXT→RGBA8 (Mali sem BCn), DDS loader, D3DX9.
 - `ds1_win32.cpp` — HLE Win32 (arquivos, INI, mensagens, teclado, DirectInput, XInput, Sleep, QPC instrumentado).
 - `ds1_overrides.cpp` — funções nativas que substituem/complementam o recomp (CRT MSVC: memcpy/memmove, atan2/exp/pow/log/sinh/cosh/tanh/fmod x87, `_cfltcvt_tab`, alvos indiretos não mapeados).
 - `ds1_steam.cpp` — stubs Steamworks offline (`steam_RunCallbacks` limpo sem dump diagnóstico).
@@ -57,7 +57,8 @@ que já roda a versão Xbox 360). Metas:
 ## 5. Fluxo de build/teste
 ```bash
 cd /home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid
-# DXVK (só se pc/build/dxvk2-mali não existir; o Gradle chama sozinho): bash pc/ports/dxvk2_android/build.sh
+# DXVK: padrão dxvk-native 1.9.2b (pc/ports/dxvk_android -> pc/build/dxvk1); -Pds.dxvk=2 usa o 2.7.1 (dxvk2_android).
+# O Gradle chama o build.sh se a lib não existir.
 TMPDIR=$PWD/build/tmp ./gradlew :app:assembleDebug -Pds.buildDs2=true -Pds.buildDs1Pc=true --quiet
 cp app/build/outputs/apk/debug/app-debug.apk APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
 adb -s <aparelho> install -r APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
