@@ -151,6 +151,14 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         }
         installCustomVulkanDriver(AppPaths.appDir)
         applyTurnipAutoEnv(AppPaths.appDir)
+        if (!hasVulkan13ForDxvk()) {
+            AppLog.e("pc-game", "Driver Vulkan do sistema sem 1.3 e nenhum driver alternativo ativo: DXVK nao inicia")
+            android.widget.Toast.makeText(
+                this, getString(com.dfdx047.bonfire.R.string.pc_err_vulkan13), android.widget.Toast.LENGTH_LONG,
+            ).show()
+            finish()
+            return
+        }
 
         AppLog.i("pc-game", "Iniciando ${game.displayName} (${exeFile.absolutePath}) ${cfg.pcWidth}x${cfg.pcHeight}@${cfg.pcFpsCap}")
 
@@ -223,6 +231,18 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             Log.e(TAG, "Erro ao preparar driver alternativo", e)
             internalDriverDir.deleteRecursively()
         }
+    }
+
+    /**
+     * DXVK 2.7 exige Vulkan 1.3. Sem driver alternativo (Turnip) ativo, o driver do sistema precisa
+     * declarar 1.3; senao o DXVK lanca DxvkError("No adapters") e o processo aborta sem mensagem
+     * (ex.: Retroid Pocket 5 / Adreno 650 com driver 1.1, Mi A3 com 1.1.128).
+     */
+    private fun hasVulkan13ForDxvk(): Boolean {
+        if (Os.getenv("REX_VULKAN_DRIVER_NAME") != null) return true
+        return packageManager.hasSystemFeature(
+            android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x403000,
+        )
     }
 
     private fun applyTurnipAutoEnv(appDir: File) {
