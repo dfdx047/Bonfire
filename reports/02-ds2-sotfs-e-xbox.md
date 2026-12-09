@@ -1,0 +1,41 @@
+# 02 — DS2 SotFS (Xbox 360): o que portar do ds2-sotfs-recomp
+
+Data: 2026-12-09 · Referência: `external/refs/ds2-sotfs-recomp` (GPL-3.0, @7af1c92) · Bonfire agora é GPL-3.0 (`8002fd4`).
+
+## Compatibilidade
+
+- O XEX deles é o mesmo que o nosso (`Default.xex` v0.0.0.22, título 465307E4).
+  - 45 dos 48 endereços do nosso `ds2_overrides.toml` aparecem nos TOMLs deles.
+  - As 33 funções que eles fazem hook existem no nosso `ds2_funcs.h`.
+  - Os hooks de jogo deles funcionam nos nossos endereços.
+- O SDK deles é ReXGlue v0.10.0 (commit `c94f5ebd`). O nosso parte de `f5337cd`, a 2 commits de distância.
+  - Os patches deles mexem em `command_processor.cpp`, `pipeline_cache.cpp` e `render_target_cache.cpp`, que os nossos 0150–0210 também alteram. Haverá conflitos manuais.
+- A nossa cola de jogo do DS2 (`src/ds2_main.cpp`) não tem hooks. Tudo o que eles fazem em `app/src` é novo para nós.
+
+## Top 10 (prioridade)
+
+| # | Item | Origem (deles) | Temos? | Tam. | Risco Adreno | Issue |
+|---|---|---|---|---|---|---|
+| 1 | Bias de profundidade float24 absoluto (shadow acne, sombras piscando, z-fighting de decal) | `command_processor.cpp:222,5954-5997,8688` | Não | S-M | Baixo (cvar) | #11 |
+| 2 | oDepth float24 na faixa [0, 0.5] do host (partículas suaves e brilho de itens somem sem isso) | `spirv_translator_rb.cpp:25,1413` | Não | S | Baixo (invalida o cache de shaders) | #11, #5 |
+| 3 | Ritmo dos callbacks de áudio (5,33 ms, sem "estática metálica" do FMOD) + `audio_thread_nice` + prioridade do mixer FMOD | `audio_system.cpp:86-105,198`; `ds2_audio_threads.cpp` | Não | S-M | Baixo | #10 |
+| 4 | Preset Mali sem fp16, sem 7e3→R11G11B10, sem 2x→1x e 4x→2x (eles desenham certo no Mali assim) | `render_target_cache.cpp:104`; `RuntimeActivity.java:389` | Nosso `GameConfig.kt:260-277` liga tudo | S | Nenhum | #5, #11 |
+| 5 | Tradução de shader nas threads de criação + skip async sem pixel shader | `pipeline_cache.cpp:92-104` | Parcial | M | Médio | #5, #10 |
+| 6 | Cache de shaders "seed" no APK + pré-compilação no título | `tools/android/build_release_apk.sh` | Não | M-L | Baixo | #5, #10 |
+| 7 | `present_pre_rotation` (sem rotação do SurfaceFlinger: 41→58,5 fps no Thor) | `vulkan_presenter.cpp:209-221,1322` | Não | M | Baixo-médio | — |
+| 8 | Defaults do driver Arm: render passes + `vulkan_render_area_restrict` | `command_processor.cpp:400-433,1251` | Parcial (0173) | S | Nenhum | #5 |
+| 9 | Estado de compute fora do render pass (Turnip no Adreno 6xx: cores e faixas pretas) | `command_processor.cpp:87,5146` | Não | S | É um ganho | — |
+| 10 | Resolução interna do jogo (540p/432p por hooks): é assim que o Mali-G615 chega a 30 fps | `app/src/ds2_render_size.cpp` | Não | M | Baixo | #5 |
+
+Outros itens:
+- **Desempenho:** transfers de EDRAM (`gpu_redirect_msaa_depth_clears` e afins); `ds2_gpu_wait` (troca spin por sleep); zlib nativo; `kernel_object_table_own_lock`; `vulkan_shader_xenos_multiply=false` (+11%).
+- **Mali antigo e PowerVR:** fallback de gamma em 8 bits quando falta unorm16.
+- **Recursos:** HUD na segunda tela, correção da durabilidade dobrada do SotFS, FXAA só na cena 3D, limite de 30/40/60 fps.
+
+## Ordem de execução
+
+1. **Item 4** (só config, sem risco): A/B no Poco X6 Pro quando a instalação for liberada.
+2. **Itens 1, 2 e 9** (cvars/patches pequenos): patch 0211, com validação no Odin 3, no RP5/Turnip e no Mi A3.
+3. **Item 3** (áudio) para a #10.
+4. **Itens 5 e 6** (pipeline/shader): maiores, medir stutter antes e depois.
+5. **Itens 7, 8 e 10.**
