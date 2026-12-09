@@ -312,25 +312,25 @@ void k32_GetCPInfo(X86Context& ctx, uint8_t* base) {
 }
 
 void k32_MultiByteToWideChar(X86Context& ctx, uint8_t* base) {
+    // Caminho quente (perfil Odin 3: ~5,7% da segunda thread do jogo): sem std::string por chamada.
+    // Semantica igual a anterior: byte -> unidade UTF-16 (Latin-1), retorna o total copiado.
     uint32_t src_va = arg(ctx, base, 2);
     int32_t  src_len = static_cast<int32_t>(arg(ctx, base, 3));
     uint32_t dst_va = arg(ctx, base, 4);
     int32_t  dst_cap = static_cast<int32_t>(arg(ctx, base, 5));
     if (!src_va) { ret_stdcall(ctx, 6, 0); return; }
-    std::string s;
-    if (src_len < 0) {
-        s = read_cstr(base, src_va);
-        s.push_back('\0');
-    } else {
-        s.assign(reinterpret_cast<const char*>(base + src_va), static_cast<size_t>(src_len));
-    }
+    const uint8_t* src = base + src_va;
+    const size_t len = src_len < 0 ? std::strlen(reinterpret_cast<const char*>(src)) + 1u
+                                   : static_cast<size_t>(src_len);
     if (dst_cap == 0 || !dst_va) {
-        ret_stdcall(ctx, 6, static_cast<uint32_t>(s.size()));
+        ret_stdcall(ctx, 6, static_cast<uint32_t>(len));
         return;
     }
-    int32_t n = std::min<int32_t>(static_cast<int32_t>(s.size()), dst_cap);
-    for (int32_t i = 0; i < n; ++i) {
-        wr16(base, dst_va + static_cast<uint32_t>(i) * 2u, static_cast<uint8_t>(s[i]));
+    const size_t n = std::min(len, static_cast<size_t>(dst_cap < 0 ? 0 : dst_cap));
+    uint8_t* dst = base + dst_va;
+    for (size_t i = 0; i < n; ++i) {
+        const uint16_t w = src[i];
+        std::memcpy(dst + i * 2u, &w, 2);
     }
     ret_stdcall(ctx, 6, static_cast<uint32_t>(n));
 }

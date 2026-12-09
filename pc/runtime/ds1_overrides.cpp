@@ -63,6 +63,52 @@ void sub_00F91770(dfd::rt::X86Context& ctx, uint8_t* base) {
     __imp__sub_00F91770(ctx, base);
 }
 
+// --- Vetores de 4 floats chamados milhares de vezes por frame (perfil Odin 3, thread principal:
+// sub_004078D0 6,8% e sub_00407F50 6,0%). O custo era quase todo de chamada recompilada (carga/flush de
+// contexto, prologo com alinhamento de pilha). Versoes nativas com o mesmo resultado bit a bit.
+
+// 0x004078D0: cdecl Vec4* add(Vec4* out, const Vec4* a, const Vec4* b). O original converte cada
+// componente para double, soma e arredonda para float: identico a soma direta em float (double tem
+// mais que 2*24+2 bits de mantissa). Mesma ordem de leitura/escrita por componente; eax = out.
+void sub_004078D0(dfd::rt::X86Context& ctx, uint8_t* base) {
+    const uint32_t out = ds1::arg(ctx, base, 0);
+    const uint32_t a = ds1::arg(ctx, base, 1);
+    const uint32_t b = ds1::arg(ctx, base, 2);
+    float va = 0.f, vb = 0.f, r = 0.f;
+    for (uint32_t i = 0; i < 4; ++i) {
+        std::memcpy(&va, base + a + i * 4u, 4);
+        std::memcpy(&vb, base + b + i * 4u, 4);
+        r = va + vb;
+        std::memcpy(base + out + i * 4u, &r, 4);
+    }
+    ctx.ecx = a;
+    ctx.edx = b;
+    ctx.xmm[0] = {}; std::memcpy(&ctx.xmm[0].u32[0], &r, 4);
+    ctx.xmm[1] = {}; ctx.xmm[1].f64[0] = vb;  // original: cvtps2pd de b[3]
+    ctx.eip_atual = ds1::rd32(base, ctx.esp);
+    ds1::ret_cdecl(ctx, out);
+}
+
+// 0x00407F50: bool not_equal(Vec4* a /*eax*/, const Vec4* b /*[esp+4]*/), ret 4. Igualdade ordenada por
+// componente (comisd apos cvtss2sd; NaN -> diferente, -0 == +0); o final e `cmp al,0x80; setnz`, entao
+// retorna 1 se ALGUMA componente diferir e 0 se as 4 forem iguais.
+// Registradores de saida como no original: eax = ecx = resultado, edx = mascara da componente z.
+void sub_00407F50(dfd::rt::X86Context& ctx, uint8_t* base) {
+    const uint32_t a = ctx.eax;
+    const uint32_t b = ds1::arg(ctx, base, 0);
+    float fa[4], fb[4];
+    std::memcpy(fa, base + a, 16);
+    std::memcpy(fb, base + b, 16);
+    const bool eq0 = fa[0] == fb[0], eq1 = fa[1] == fb[1], eq2 = fa[2] == fb[2], eq3 = fa[3] == fb[3];
+    const uint32_t res = (eq0 && eq1 && eq2 && eq3) ? 0u : 1u;
+    ctx.ecx = res;
+    ctx.edx = eq2 ? 0xFFFFFFFFu : 0u;
+    ctx.xmm[0] = {}; ctx.xmm[0].f64[0] = fb[3];
+    ctx.xmm[1] = {}; ctx.xmm[1].f64[0] = fa[3];
+    ctx.eip_atual = ds1::rd32(base, ctx.esp);
+    ds1::ret_stdcall(ctx, 1, res);
+}
+
 // CRT MSVC memmove @ 0x00ABDF10: cdecl void* memmove(void* dst, const void* src, size_t n)
 void sub_00ABDF10(dfd::rt::X86Context& ctx, uint8_t* base) {
     const uint32_t dst = ds1::arg(ctx, base, 0);
