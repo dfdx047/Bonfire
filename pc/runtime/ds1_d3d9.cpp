@@ -741,15 +741,15 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
                 double fps = dt > 0.001 ? (g_fps_frames / dt) : 0.0;
                 uint32_t dc = g_draw_calls.exchange(0);
                 uint32_t cl = g_clears.exchange(0);
-                if (g_fps_frames) {
-                    DS1_DLOG("[DS1-TIMING] avg present=%.2fms cpu(work)=%.2fms\n",
-                                 s_present_ms / g_fps_frames, s_work_ms / g_fps_frames);
-                }
+                // Uma linha por segundo, sempre ligada (benchmark e pc/tools/rgcube_iter.sh dependem dela).
+                const double inv = g_fps_frames ? 1.0 / g_fps_frames : 0.0;
+                std::fprintf(stderr,
+                             "[DS1-PERF] frame=%llu fps=%.1f present=%.2fms cpu(work)=%.2fms draws=%u clears=%u "
+                             "tex=%u vs=%u ps=%u hr=0x%08X\n",
+                             static_cast<unsigned long long>(f), fps, s_present_ms * inv, s_work_ms * inv, dc, cl,
+                             g_tex_created.load(), g_vs_created.load(), g_ps_created.load(),
+                             static_cast<uint32_t>(hr));
                 s_present_ms = 0.0; s_work_ms = 0.0;
-                D3DLOGI("Present frame #%llu | FPS=%.1f | draws=%u clears=%u tex=%u vs=%u ps=%u (hr=0x%08X)",
-                        static_cast<unsigned long long>(f), fps, dc, cl,
-                        g_tex_created.load(), g_vs_created.load(), g_ps_created.load(),
-                        static_cast<uint32_t>(hr));
                 g_fps_t0 = now;
                 g_fps_frames = 0;
             }
@@ -1340,6 +1340,8 @@ void api_Direct3DCreate9(X86Context& ctx, uint8_t* base) {
     if (hd3d) {
         HRESULT bc_hr = hd3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, static_cast<D3DFORMAT>(0x31545844u));
         g_gpu_has_bcn = SUCCEEDED(bc_hr);
+        // Diagnostico: DS1_PC_FORCE_DXT_EMU=1 ignora o BCn do driver e usa a conversao DXT->RGBA8.
+        if (const char* f = std::getenv("DS1_PC_FORCE_DXT_EMU"); f && f[0] == '1') g_gpu_has_bcn = false;
         D3DLOGI("GPU BCn hardware support: %s", g_gpu_has_bcn ? "SIM" : "NAO (usando decodificacao DXT->RGBA8 para Mali)");
     }
     GuestComObj d3d{};

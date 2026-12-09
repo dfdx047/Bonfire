@@ -141,6 +141,13 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             Os.setenv("MGR_DXVK_FP16", if (cfg.pcDxvkFp16) "1" else "0", true)
             Os.setenv("DS1_PC_DEBUG", if (cfg.pcDebugLog) "1" else "0", true)
             Os.setenv("DS1_PC_VSYNC", if (cfg.pcVsync) "1" else "0", true)
+            // Só em debug: `am start ... --es com.dfdx047.bonfire.ENV "K=V;K2=V2"` para testes A/B pelo adb.
+            if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
+                intent?.getStringExtra("com.dfdx047.bonfire.ENV")?.split(';')?.forEach { kv ->
+                    val i = kv.indexOf('=')
+                    if (i > 0) Os.setenv(kv.substring(0, i).trim(), kv.substring(i + 1).trim(), true)
+                }
+            }
         }
         installCustomVulkanDriver(AppPaths.appDir)
         applyTurnipAutoEnv(AppPaths.appDir)
