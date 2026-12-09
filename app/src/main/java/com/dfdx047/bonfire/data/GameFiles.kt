@@ -1,5 +1,7 @@
 package com.dfdx047.bonfire.data
 
+import com.dfdx047.bonfire.R
+
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
@@ -175,7 +177,7 @@ object GameFiles {
                 it.second.equals("DARKSOULS.exe", ignoreCase = true) ||
                     it.second.endsWith("/DARKSOULS.exe", ignoreCase = true)
             }
-            if (!hasExe) error("DARKSOULS.exe não encontrado na pasta selecionada.")
+            if (!hasExe) error(context.getString(R.string.pc_err_no_exe))
         } else {
             val hasXex = files.any { it.second.equals("default.xex", ignoreCase = true) }
             if (!hasXex) error("default.xex não encontrado na pasta selecionada.")
@@ -499,6 +501,19 @@ object GameFiles {
         }
     }
 
+    // SHA-1 do DARKSOULS.exe (17 MB) so e recalculado quando o arquivo muda (tamanho/data).
+    private data class ExeStamp(val path: String, val size: Long, val mtime: Long)
+    private var pcExeShaCache: Pair<ExeStamp, String?>? = null
+
+    @Synchronized
+    private fun pcExeSha1Short(exe: File): String? {
+        val stamp = ExeStamp(exe.absolutePath, exe.length(), exe.lastModified())
+        pcExeShaCache?.let { (k, v) -> if (k == stamp) return v }
+        val sha = runCatching { sha1File(exe).take(12) }.getOrNull()
+        pcExeShaCache = stamp to sha
+        return sha
+    }
+
     fun inspectPc(game: SoulsGame): GameInstallInfo {
         val dir = AppPaths.gameDir(game)
         val exe = AppPaths.pcExeFile(game)
@@ -507,7 +522,7 @@ object GameFiles {
         }
         val diskFiles = dir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.toList()
         val hasBdt = diskFiles.any { it.name.equals("dvdbnd0.bdt", ignoreCase = true) }
-        val sha = runCatching { sha1File(exe).take(12) }.getOrNull()
+        val sha = pcExeSha1Short(exe)
         val status = if (hasBdt) InstallStatus.READY else InstallStatus.PARTIAL
         return GameInstallInfo(
             game = game,
@@ -529,7 +544,7 @@ object GameFiles {
         onProgress: (String, Float?) -> Unit = { _, _ -> },
     ): GameInstallInfo {
         val dir = AppPaths.gameDir(game).apply { mkdirs() }
-        onProgress("Abrindo arquivo ZIP do jogo PC…", null)
+        onProgress(context.getString(R.string.pc_zip_opening), null)
         context.contentResolver.openInputStream(uri)?.use { raw ->
             ZipInputStream(raw.buffered(256 * 1024)).use { zis ->
                 val buf = ByteArray(256 * 1024)
@@ -564,11 +579,11 @@ object GameFiles {
                     zis.closeEntry()
                     count++
                     if (count == 1 || count % 5 == 0) {
-                        onProgress("Extraindo $rel ($count arquivos)…", null)
+                        onProgress(context.getString(R.string.pc_zip_extracting, rel, count), null)
                     }
                 }
             }
-        } ?: error("Não foi possível abrir o arquivo ZIP.")
+        } ?: error(context.getString(R.string.pc_zip_open_fail))
         return inspectPc(game)
     }
 

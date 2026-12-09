@@ -416,4 +416,34 @@
     <string name="update_permission_needed">Allow "Install unknown apps" for Bonfire and tap Install again.</string>
     <string name="update_later_btn">Later</string>
     <string name="update_download_failed">Update download failed: %1$s</string>
+    <!-- DS1 PC -->
+    <string name="pc_import_folder">Import PC folder (DATA)</string>
+    <string name="pc_import_zip">Import .ZIP</string>
+    <string name="pc_err_no_exe">DARKSOULS.exe not found in the selected folder.</string>
+    <string name="pc_zip_opening">Opening the PC game ZIP file…</string>
+    <string name="pc_zip_extracting">Extracting %1$s (%2$d files)…</string>
+    <string name="pc_zip_open_fail">Could not open the ZIP file.</string>
+    <string name="pc_gfx_title">PC graphics (DXVK + Vulkan)</string>
+    <string name="pc_gfx_subtitle">Kept in sync with the game\'s DarkSouls.ini</string>
+    <string name="pc_res_title">Resolution (PC)</string>
+    <string name="pc_res_sub">Game resolution (the executable accepts 800x450 and up)</string>
+    <string name="pc_fps_title">FPS limit (PC)</string>
+    <string name="pc_fps_sub">Native 60 FPS with dynamic frame time, no FrameGen</string>
+    <string name="pc_fps_free">Unlocked</string>
+    <string name="pc_aa_title">Anti-aliasing (game)</string>
+    <string name="pc_aa_sub">Dark Souls\' built-in AA option</string>
+    <string name="pc_blur_title">Motion blur (game)</string>
+    <string name="pc_blur_sub">Dark Souls\' built-in Blur option</string>
+    <string name="pc_vsync_title">VSync</string>
+    <string name="pc_vsync_sub">Off lowers latency on weaker GPUs</string>
+    <string name="pc_fi_title">DXVK frame generation (FI)</string>
+    <string name="pc_fi_sub">Optional interpolation in DXVK\'s present</string>
+    <string name="pc_fp16_title">FP16 shaders (RelaxedPrecision)</string>
+    <string name="pc_fp16_sub">May speed up older Mali/Adreno GPUs</string>
+    <string name="pc_debug_title">Debug log (DS1 PC)</string>
+    <string name="pc_debug_sub">Turns on the detailed [DS1-…] logs in logs/ds1_pc_last.log</string>
+    <string name="pc_native_failed">Could not start Dark Souls (PC): %1$s</string>
+    <string name="pc_keyboard">Keyboard</string>
+    <string name="pc_title">Dark Souls (PC)</string>
+    <string name="pc_keyboard_sub">Opens the Android keyboard to type in the game (character name)</string>
 </resources>

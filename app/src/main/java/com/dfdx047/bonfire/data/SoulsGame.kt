@@ -35,7 +35,7 @@ enum class SoulsGame(
         userDataName = "ds1_pc",
         titleIdHex = "000339DC", // Steam AppID 211420
         titleId = 211420L,
-        titleRes = R.string.bonfire_ds1_title,
+        titleRes = R.string.pc_title,
         isPc = true,
     ),
     DS2(

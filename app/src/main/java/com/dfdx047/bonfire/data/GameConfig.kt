@@ -391,12 +391,16 @@ data class GameConfig(
             return cfg
         }
 
+        // Secao/chaves do DarkSouls.ini que o launcher controla. O resto do arquivo (escrito pelo jogo) fica intacto.
+        private const val INI_WINDOW = "DisplaySettingWindow"
+        private const val INI_FULL = "DisplaySettingFullScreen"
+        private const val INI_FILTER = "DisplaySettingFilter"
+
         private fun mergeFromPcIni(base: GameConfig, ini: File): GameConfig {
             var w = base.pcWidth
             var h = base.pcHeight
             var aa = base.pcAntialiasing
             var blur = base.pcMotionBlur
-            var fps = base.pcFpsCap
             var sec = ""
             var hasWinSize = false
             runCatching {
@@ -411,43 +415,84 @@ data class GameConfig(
                         val k = line.substring(0, eq).trim()
                         val v = line.substring(eq + 1).trim().toIntOrNull() ?: return@forEachLine
                         when (k) {
-                            "Width" -> if (v >= 320 && (sec == "DisplaySettingWindow" || (!hasWinSize && sec != "DisplaySettingFullScreen"))) {
+                            "Width" -> if (v >= 320 && (sec == INI_WINDOW || (!hasWinSize && sec != INI_FULL))) {
                                 w = v
-                                if (sec == "DisplaySettingWindow") hasWinSize = true
+                                if (sec == INI_WINDOW) hasWinSize = true
                             }
-                            "Height" -> if (v >= 240 && (sec == "DisplaySettingWindow" || (!hasWinSize && sec != "DisplaySettingFullScreen"))) {
+                            "Height" -> if (v >= 240 && (sec == INI_WINDOW || (!hasWinSize && sec != INI_FULL))) {
                                 h = v
-                                if (sec == "DisplaySettingWindow") hasWinSize = true
+                                if (sec == INI_WINDOW) hasWinSize = true
                             }
                             "Antialiasing" -> aa = (v != 0)
                             "Blur" -> blur = (v != 0)
-                            "RefreshRate" -> if (v >= 30) fps = v
+                            // RefreshRate e a taxa do modo de tela cheia do jogo, nao o limite de FPS do launcher.
                         }
                     }
                 }
             }
-            return base.copy(pcWidth = w, pcHeight = h, pcAntialiasing = aa, pcMotionBlur = blur, pcFpsCap = fps)
+            return base.copy(pcWidth = w, pcHeight = h, pcAntialiasing = aa, pcMotionBlur = blur)
+        }
+
+        /**
+         * Mescla no DarkSouls.ini so as chaves gerenciadas (resolucao, AA, blur), mantendo todas as outras
+         * secoes/chaves e a ordem do arquivo. Secoes ou chaves ausentes sao acrescentadas.
+         */
+        internal fun mergePcIniText(original: String, config: GameConfig): String {
+            val managed = linkedMapOf(
+                "DisplaySetting" to linkedMapOf("WindowMode" to "1"),
+                INI_WINDOW to linkedMapOf("Width" to "${config.pcWidth}", "Height" to "${config.pcHeight}"),
+                INI_FULL to linkedMapOf("Width" to "${maxOf(800, config.pcWidth)}", "Height" to "${maxOf(450, config.pcHeight)}"),
+                INI_FILTER to linkedMapOf(
+                    "Antialiasing" to if (config.pcAntialiasing) "1" else "0",
+                    "Blur" to if (config.pcMotionBlur) "1" else "0",
+                ),
+            )
+            val pending = managed.mapValues { (_, v) -> LinkedHashMap(v) }.toMutableMap()
+            val out = ArrayList<String>()
+            var sec: String? = null
+            fun flush(s: String?) {
+                val rest = s?.let { pending[it] } ?: return
+                rest.forEach { (k, v) -> out += "$k=$v" }
+                rest.clear()
+            }
+            val lines = if (original.isEmpty()) emptyList() else original.replace("\r\n", "\n").split('\n')
+            for (raw in lines) {
+                val line = raw.trim()
+                if (line.startsWith("[") && line.endsWith("]") && line.length >= 2) {
+                    flush(sec)
+                    sec = line.substring(1, line.length - 1)
+                    out += raw
+                    continue
+                }
+                val eq = line.indexOf('=')
+                val want = sec?.let { pending[it] }
+                if (eq > 0 && want != null) {
+                    val k = line.substring(0, eq).trim()
+                    val v = want.remove(k)
+                    if (v != null) {
+                        out += "$k=$v"
+                        continue
+                    }
+                }
+                out += raw
+            }
+            flush(sec)
+            while (out.isNotEmpty() && out.last().isBlank()) out.removeAt(out.size - 1)
+            for ((s, rest) in pending) {
+                if (rest.isEmpty()) continue
+                out += "[$s]"
+                rest.forEach { (k, v) -> out += "$k=$v" }
+            }
+            return out.joinToString("\r\n", postfix = "\r\n")
         }
 
         private fun writePcIni(game: SoulsGame, config: GameConfig) {
             val ini = AppPaths.pcIniFile(game)
             ini.parentFile?.mkdirs()
-            val text = buildString {
-                appendLine("[DisplaySetting]")
-                appendLine("WindowMode=1")
-                appendLine("[DisplaySettingWindow]")
-                appendLine("Width=${config.pcWidth}")
-                appendLine("Height=${config.pcHeight}")
-                appendLine("[DisplaySettingFullScreen]")
-                appendLine("Width=${maxOf(800, config.pcWidth)}")
-                appendLine("Height=${maxOf(600, config.pcHeight)}")
-                appendLine("ColorDepth=32")
-                appendLine("RefreshRate=${config.pcFpsCap}")
-                appendLine("[DisplaySettingFilter]")
-                appendLine("Antialiasing=${if (config.pcAntialiasing) 1 else 0}")
-                appendLine("Blur=${if (config.pcMotionBlur) 1 else 0}")
+            runCatching {
+                val original = if (ini.isFile) ini.readText() else ""
+                ini.writeText(mergePcIniText(original, config))
             }
-            runCatching { ini.writeText(text) }
         }
 
         fun save(game: SoulsGame, config: GameConfig) {

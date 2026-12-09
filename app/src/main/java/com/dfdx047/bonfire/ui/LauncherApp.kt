@@ -174,7 +174,7 @@ fun LauncherApp(
                         val info = vm.installs[vm.selectedGame]
                         val gameBuilt = when (vm.selectedGame) {
                             SoulsGame.DS1 -> BuildConfig.HAS_DS1
-                            SoulsGame.DS1_PC -> true
+                            SoulsGame.DS1_PC -> BuildConfig.HAS_DS1_PC
                             SoulsGame.DS2 -> BuildConfig.HAS_DS2
                         }
                         when {

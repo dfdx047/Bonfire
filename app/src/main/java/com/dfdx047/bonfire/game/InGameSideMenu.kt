@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -151,6 +152,8 @@ class InGameOverlayState(
         fun onOpenControlsEditor()
         fun onExportLogs()
         fun onExitToBonfire()
+        /** DS1 PC: abre o teclado do Android (nome do personagem, mensagens). */
+        fun onShowKeyboard() {}
     }
 
     var menuOpen by mutableStateOf(false)
@@ -270,6 +273,7 @@ class InGameOverlayState(
     fun closeMenu() = callbacks.onCloseMenu()
     fun openControlsEditor() = callbacks.onOpenControlsEditor()
     fun exportLogs() = callbacks.onExportLogs()
+    fun showKeyboard() = callbacks.onShowKeyboard()
     fun exitToBonfire() = callbacks.onExitToBonfire()
     fun selectLayout(kind: LayoutKind) {
         currentLayout = kind
@@ -1157,6 +1161,16 @@ private fun buildSessionRows(state: InGameOverlayState): List<MenuRowSpec> {
         emphasized = true,
         onClick = { state.closeMenu() },
     )
+
+    if (state.game.isPc) {
+        list += MenuRowSpec.Action(
+            key = "ses_keyboard",
+            title = stringResource(R.string.pc_keyboard),
+            subtitle = stringResource(R.string.pc_keyboard_sub),
+            icon = Icons.Rounded.Keyboard,
+            onClick = { state.showKeyboard() },
+        )
+    }
 
     list += MenuRowSpec.Action(
         key = "ses_export_logs",

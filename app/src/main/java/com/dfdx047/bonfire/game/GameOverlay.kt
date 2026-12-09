@@ -283,6 +283,11 @@ class GameOverlay(
                     closeSideMenu()
                     activity.finishAndRemoveTask()
                 }
+
+                override fun onShowKeyboard() {
+                    closeSideMenu()
+                    (activity as? PcGameActivity)?.showKeyboard()
+                }
             },
         )
         overlayState = state

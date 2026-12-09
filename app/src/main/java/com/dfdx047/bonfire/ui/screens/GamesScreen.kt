@@ -145,7 +145,7 @@ fun GamesScreen(vm: LauncherViewModel) {
                     ) {
                         Icon(Icons.Filled.FolderOpen, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Importar pasta PC (DATA)")
+                        Text(stringResource(R.string.pc_import_folder))
                     }
                     FilledTonalButton(
                         onClick = { pickPcZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
@@ -153,7 +153,7 @@ fun GamesScreen(vm: LauncherViewModel) {
                     ) {
                         Icon(Icons.Filled.FileOpen, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Importar .ZIP")
+                        Text(stringResource(R.string.pc_import_zip))
                     }
                 } else {
                     Button(
@@ -210,103 +210,105 @@ fun GamesScreen(vm: LauncherViewModel) {
             )
         }
 
-        SectionCard(stringResource(R.string.games_lang_title), Icons.Filled.Language, subtitle = stringResource(R.string.games_lang_sub)) {
-            val langOptions = if (game == SoulsGame.DS2) {
-                listOf(
-                    GameLanguage.AUTO to stringResource(R.string.games_lang_auto),
-                    GameLanguage.PORTUGUESE to "Português (Brasil)",
-                    GameLanguage.ENGLISH to "English",
-                    GameLanguage.SPANISH to "Español",
-                    GameLanguage.FRENCH to "Français",
-                    GameLanguage.GERMAN to "Deutsch",
-                    GameLanguage.ITALIAN to "Italiano",
-                    GameLanguage.POLISH to "Polski",
-                    GameLanguage.RUSSIAN to "Русский",
-                    GameLanguage.JAPANESE to "日本語",
-                )
-            } else {
-                listOf(
-                    GameLanguage.AUTO to stringResource(R.string.games_lang_auto),
-                    GameLanguage.ENGLISH to "English",
-                    GameLanguage.SPANISH to "Español",
-                    GameLanguage.FRENCH to "Français",
-                    GameLanguage.GERMAN to "Deutsch",
-                    GameLanguage.ITALIAN to "Italiano",
-                    GameLanguage.JAPANESE to "日本語",
-                    GameLanguage.PORTUGUESE to stringResource(R.string.games_lang_pt_mod),
-                )
-            }
-            SettingDropdown(
-                title = stringResource(R.string.games_lang_label),
-                options = langOptions,
-                selected = vm.config.gameLanguage,
-                onSelect = { chosen -> vm.updateConfig { it.copy(gameLanguage = chosen) } },
-            )
-            StatusLine(
-                stringResource(if (game == SoulsGame.DS2) R.string.games_lang_note_ds2 else R.string.games_lang_note_ds1),
-                Level.INFO,
-            )
-        }
-
-        SectionCard(
-            stringResource(R.string.games_ptbr_pack_title),
-            Icons.Filled.Language,
-            subtitle = stringResource(R.string.games_ptbr_pack_sub),
-        ) {
-            val pack = vm.ptbrPacks[game]
-            val packInstalled = pack?.installed == true
-            StatusLine(
-                if (packInstalled) {
-                    stringResource(
-                        R.string.games_ptbr_pack_status_ready,
-                        pack!!.fileCount,
-                        formatBytes(pack.totalBytes),
+        if (!game.isPc) { // idioma do XEX e overlay PT-BR so existem nas versoes Xbox 360
+            SectionCard(stringResource(R.string.games_lang_title), Icons.Filled.Language, subtitle = stringResource(R.string.games_lang_sub)) {
+                val langOptions = if (game == SoulsGame.DS2) {
+                    listOf(
+                        GameLanguage.AUTO to stringResource(R.string.games_lang_auto),
+                        GameLanguage.PORTUGUESE to "Português (Brasil)",
+                        GameLanguage.ENGLISH to "English",
+                        GameLanguage.SPANISH to "Español",
+                        GameLanguage.FRENCH to "Français",
+                        GameLanguage.GERMAN to "Deutsch",
+                        GameLanguage.ITALIAN to "Italiano",
+                        GameLanguage.POLISH to "Polski",
+                        GameLanguage.RUSSIAN to "Русский",
+                        GameLanguage.JAPANESE to "日本語",
                     )
                 } else {
-                    stringResource(R.string.games_ptbr_pack_status_empty)
-                },
-                if (packInstalled) Level.OK else Level.INFO,
-            )
-            SettingSwitch(
-                title = stringResource(R.string.games_ptbr_pack_toggle),
-                subtitle = stringResource(R.string.games_ptbr_pack_toggle_sub),
-                checked = vm.config.ptbrPackEnabled,
-                enabled = packInstalled && vm.busy == null,
-                onChange = { enabled -> vm.updateConfig { it.copy(ptbrPackEnabled = enabled) } },
-            )
-            ButtonRow {
-                FilledTonalButton(
-                    onClick = { pickPtbrZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                    enabled = vm.busy == null,
-                ) {
-                    Icon(Icons.Filled.FileOpen, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.games_ptbr_import_zip))
+                    listOf(
+                        GameLanguage.AUTO to stringResource(R.string.games_lang_auto),
+                        GameLanguage.ENGLISH to "English",
+                        GameLanguage.SPANISH to "Español",
+                        GameLanguage.FRENCH to "Français",
+                        GameLanguage.GERMAN to "Deutsch",
+                        GameLanguage.ITALIAN to "Italiano",
+                        GameLanguage.JAPANESE to "日本語",
+                        GameLanguage.PORTUGUESE to stringResource(R.string.games_lang_pt_mod),
+                    )
                 }
-                OutlinedButton(
-                    onClick = { pickPtbrFolder.launch(null) },
-                    enabled = vm.busy == null,
-                ) {
-                    Icon(Icons.Filled.FolderOpen, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.games_ptbr_import_folder))
-                }
-                if (packInstalled) {
-                    OutlinedButton(
-                        onClick = vm::clearPtbrPack,
+                SettingDropdown(
+                    title = stringResource(R.string.games_lang_label),
+                    options = langOptions,
+                    selected = vm.config.gameLanguage,
+                    onSelect = { chosen -> vm.updateConfig { it.copy(gameLanguage = chosen) } },
+                )
+                StatusLine(
+                    stringResource(if (game == SoulsGame.DS2) R.string.games_lang_note_ds2 else R.string.games_lang_note_ds1),
+                    Level.INFO,
+                )
+            }
+
+            SectionCard(
+                stringResource(R.string.games_ptbr_pack_title),
+                Icons.Filled.Language,
+                subtitle = stringResource(R.string.games_ptbr_pack_sub),
+            ) {
+                val pack = vm.ptbrPacks[game]
+                val packInstalled = pack?.installed == true
+                StatusLine(
+                    if (packInstalled) {
+                        stringResource(
+                            R.string.games_ptbr_pack_status_ready,
+                            pack!!.fileCount,
+                            formatBytes(pack.totalBytes),
+                        )
+                    } else {
+                        stringResource(R.string.games_ptbr_pack_status_empty)
+                    },
+                    if (packInstalled) Level.OK else Level.INFO,
+                )
+                SettingSwitch(
+                    title = stringResource(R.string.games_ptbr_pack_toggle),
+                    subtitle = stringResource(R.string.games_ptbr_pack_toggle_sub),
+                    checked = vm.config.ptbrPackEnabled,
+                    enabled = packInstalled && vm.busy == null,
+                    onChange = { enabled -> vm.updateConfig { it.copy(ptbrPackEnabled = enabled) } },
+                )
+                ButtonRow {
+                    FilledTonalButton(
+                        onClick = { pickPtbrZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                         enabled = vm.busy == null,
                     ) {
-                        Icon(Icons.Filled.Delete, null)
+                        Icon(Icons.Filled.FileOpen, null)
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.games_ptbr_clear))
+                        Text(stringResource(R.string.games_ptbr_import_zip))
+                    }
+                    OutlinedButton(
+                        onClick = { pickPtbrFolder.launch(null) },
+                        enabled = vm.busy == null,
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.games_ptbr_import_folder))
+                    }
+                    if (packInstalled) {
+                        OutlinedButton(
+                            onClick = vm::clearPtbrPack,
+                            enabled = vm.busy == null,
+                        ) {
+                            Icon(Icons.Filled.Delete, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.games_ptbr_clear))
+                        }
                     }
                 }
+                Text(
+                    stringResource(R.string.games_ptbr_pack_path, AppPaths.ptbrPackDir(game).absolutePath),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Text(
-                stringResource(R.string.games_ptbr_pack_path, AppPaths.ptbrPackDir(game).absolutePath),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 

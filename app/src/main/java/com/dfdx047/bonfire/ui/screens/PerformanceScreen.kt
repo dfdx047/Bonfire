@@ -87,62 +87,63 @@ fun PerformanceScreen(vm: LauncherViewModel) {
 
         // Bloco dedicado para configuracoes graficas da versao PC (sincronizado com DarkSouls.ini)
         if (vm.selectedGame.isPc) {
-            SectionCard("Gráficos PC (DXVK 2.7.1 + Vulkan)", Icons.Filled.Speed, subtitle = "Sincronizado automaticamente com DarkSouls.ini dentro do jogo") {
+            SectionCard(stringResource(R.string.pc_gfx_title), Icons.Filled.Speed, subtitle = stringResource(R.string.pc_gfx_subtitle)) {
                 val resOptions = listOf(
-                    (640 to 360) to "360p",
-                    (854 to 480) to "480p",
-                    (960 to 540) to "540p",
+                    // A tabela de modos do DARKSOULS.exe comeca em 800x450: abaixo disso o jogo cai para o desktop (1080p).
+                    (800 to 450) to "450p",
+                    (1024 to 576) to "576p",
                     (1280 to 720) to "720p",
+                    (1600 to 900) to "900p",
                     (1920 to 1080) to "1080p",
                 )
                 val curRes = c.pcWidth to c.pcHeight
                 SettingSegmented(
-                    title = "Resolução interna (PC)",
-                    subtitle = "Aplicada diretamente no backbuffer D3D9 e em DarkSouls.ini",
+                    title = stringResource(R.string.pc_res_title),
+                    subtitle = stringResource(R.string.pc_res_sub),
                     options = resOptions,
                     selected = resOptions.firstOrNull { it.first == curRes }?.first ?: (1280 to 720),
                     onSelect = { (w, h) -> vm.updateConfig { it.copy(pcWidth = w, pcHeight = h) } },
                 )
                 SettingSegmented(
-                    title = "Limite de FPS (Nativo PC)",
-                    subtitle = "60 FPS nativo sem depender de FrameGen",
-                    options = listOf(30 to "30 FPS", 60 to "60 FPS", 120 to "Livre"),
+                    title = stringResource(R.string.pc_fps_title),
+                    subtitle = stringResource(R.string.pc_fps_sub),
+                    options = listOf(30 to "30 FPS", 60 to "60 FPS", 120 to stringResource(R.string.pc_fps_free)),
                     selected = c.pcFpsCap,
                     onSelect = { cap -> vm.updateConfig { it.copy(pcFpsCap = cap, pcUnlockFps = cap > 30) } },
                 )
                 SettingSwitch(
-                    title = "Anti-Aliasing (Jogo)",
-                    subtitle = "Sincronizado com opção AA interna do Dark Souls",
+                    title = stringResource(R.string.pc_aa_title),
+                    subtitle = stringResource(R.string.pc_aa_sub),
                     checked = c.pcAntialiasing,
                     onChange = { v -> vm.updateConfig { it.copy(pcAntialiasing = v) } },
                 )
                 SettingSwitch(
-                    title = "Motion Blur (Jogo)",
-                    subtitle = "Sincronizado com opção Blur interna do Dark Souls",
+                    title = stringResource(R.string.pc_blur_title),
+                    subtitle = stringResource(R.string.pc_blur_sub),
                     checked = c.pcMotionBlur,
                     onChange = { v -> vm.updateConfig { it.copy(pcMotionBlur = v) } },
                 )
                 SettingSwitch(
-                    title = "VSync",
-                    subtitle = "Desativar pode reduzir latência em GPUs Mali/Adreno fracas",
+                    title = stringResource(R.string.pc_vsync_title),
+                    subtitle = stringResource(R.string.pc_vsync_sub),
                     checked = c.pcVsync,
                     onChange = { v -> vm.updateConfig { it.copy(pcVsync = v) } },
                 )
                 SettingSwitch(
-                    title = "DXVK Frame Generation (FI)",
-                    subtitle = "Interpolação Vulkan 1.3 opcional",
+                    title = stringResource(R.string.pc_fi_title),
+                    subtitle = stringResource(R.string.pc_fi_sub),
                     checked = c.pcDxvkFrameGen,
                     onChange = { v -> vm.updateConfig { it.copy(pcDxvkFrameGen = v) } },
                 )
                 SettingSwitch(
-                    title = "Shaders FP16 (RelaxedPrecision)",
-                    subtitle = "Pode acelerar GPUs Mali/Adreno antigas",
+                    title = stringResource(R.string.pc_fp16_title),
+                    subtitle = stringResource(R.string.pc_fp16_sub),
                     checked = c.pcDxvkFp16,
                     onChange = { v -> vm.updateConfig { it.copy(pcDxvkFp16 = v) } },
                 )
                 SettingSwitch(
-                    title = "Log de depuração PC (DFDRecomp)",
-                    subtitle = "Grava log separado em logs/ds1_pc_last.log",
+                    title = stringResource(R.string.pc_debug_title),
+                    subtitle = stringResource(R.string.pc_debug_sub),
                     checked = c.pcDebugLog,
                     onChange = { v -> vm.updateConfig { it.copy(pcDebugLog = v) } },
                 )

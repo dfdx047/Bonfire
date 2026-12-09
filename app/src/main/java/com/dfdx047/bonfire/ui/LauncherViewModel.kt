@@ -238,7 +238,6 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val dlc = GameFiles.inspectDs2Dlc()
             val packs = mapOf(
                 SoulsGame.DS1 to GameFiles.inspectPtbrPack(SoulsGame.DS1),
-                SoulsGame.DS1_PC to GameFiles.inspectPtbrPack(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to GameFiles.inspectPtbrPack(SoulsGame.DS2),
             )
             withContext(Dispatchers.Main) {
@@ -264,7 +263,6 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val map = mapOf(
                 SoulsGame.DS1 to Achievements.load(SoulsGame.DS1),
-                SoulsGame.DS1_PC to Achievements.load(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to Achievements.load(SoulsGame.DS2),
             )
             withContext(Dispatchers.Main) { achievements = map }

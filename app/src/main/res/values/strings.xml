@@ -426,4 +426,34 @@
     <string name="update_permission_needed">Permita "Instalar apps desconhecidos" para o Bonfire e toque em Instalar novamente.</string>
     <string name="update_later_btn">Depois</string>
     <string name="update_download_failed">Falha ao baixar atualização: %1$s</string>
+    <!-- DS1 PC -->
+    <string name="pc_import_folder">Importar pasta PC (DATA)</string>
+    <string name="pc_import_zip">Importar .ZIP</string>
+    <string name="pc_err_no_exe">DARKSOULS.exe não encontrado na pasta selecionada.</string>
+    <string name="pc_zip_opening">Abrindo o arquivo ZIP do jogo PC…</string>
+    <string name="pc_zip_extracting">Extraindo %1$s (%2$d arquivos)…</string>
+    <string name="pc_zip_open_fail">Não foi possível abrir o arquivo ZIP.</string>
+    <string name="pc_gfx_title">Gráficos PC (DXVK + Vulkan)</string>
+    <string name="pc_gfx_subtitle">Sincronizado com o DarkSouls.ini do jogo</string>
+    <string name="pc_res_title">Resolução (PC)</string>
+    <string name="pc_res_sub">Resolução do jogo (o executável aceita a partir de 800x450)</string>
+    <string name="pc_fps_title">Limite de FPS (PC)</string>
+    <string name="pc_fps_sub">60 FPS nativo com tempo de quadro dinâmico, sem FrameGen</string>
+    <string name="pc_fps_free">Livre</string>
+    <string name="pc_aa_title">Anti-aliasing (jogo)</string>
+    <string name="pc_aa_sub">Opção AA interna do Dark Souls</string>
+    <string name="pc_blur_title">Motion blur (jogo)</string>
+    <string name="pc_blur_sub">Opção Blur interna do Dark Souls</string>
+    <string name="pc_vsync_title">VSync</string>
+    <string name="pc_vsync_sub">Desligado reduz a latência em GPUs fracas</string>
+    <string name="pc_fi_title">Geração de quadros DXVK (FI)</string>
+    <string name="pc_fi_sub">Interpolação opcional no present do DXVK</string>
+    <string name="pc_fp16_title">Shaders FP16 (RelaxedPrecision)</string>
+    <string name="pc_fp16_sub">Pode acelerar GPUs Mali/Adreno antigas</string>
+    <string name="pc_debug_title">Log de depuração (DS1 PC)</string>
+    <string name="pc_debug_sub">Liga os logs detalhados [DS1-…] em logs/ds1_pc_last.log</string>
+    <string name="pc_native_failed">Não foi possível iniciar o Dark Souls (PC): %1$s</string>
+    <string name="pc_keyboard">Teclado</string>
+    <string name="pc_title">Dark Souls (PC)</string>
+    <string name="pc_keyboard_sub">Abre o teclado do Android para digitar no jogo (nome do personagem)</string>
 </resources>

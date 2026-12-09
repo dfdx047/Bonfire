@@ -140,6 +140,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             Os.setenv("DXVK_FI", if (cfg.pcDxvkFrameGen) "1" else "0", true)
             Os.setenv("MGR_DXVK_FP16", if (cfg.pcDxvkFp16) "1" else "0", true)
             Os.setenv("DS1_PC_DEBUG", if (cfg.pcDebugLog) "1" else "0", true)
+            Os.setenv("DS1_PC_VSYNC", if (cfg.pcVsync) "1" else "0", true)
         }
         installCustomVulkanDriver(AppPaths.appDir)
         applyTurnipAutoEnv(AppPaths.appDir)
@@ -158,6 +159,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        imeSink = ImeSinkView(this).also { rootLayout.addView(it, FrameLayout.LayoutParams(1, 1)) }
         setContentView(rootLayout)
         enterImmersive()
 
@@ -228,6 +230,51 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         for ((k, v) in env) {
             runCatching { Os.setenv(k, v, true) }
             Log.i(TAG, "Turnip auto: $k=$v")
+        }
+    }
+
+    private var imeSink: ImeSinkView? = null
+
+    /** Abre o teclado do Android; o texto digitado vira WM_CHAR no jogo (nativeSendChar). */
+    fun showKeyboard() {
+        val v = imeSink ?: return
+        v.requestFocus()
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.showSoftInput(v, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    /** View invisivel que recebe o IME e repassa caracteres, Backspace e Enter para o jogo. */
+    private inner class ImeSinkView(ctx: android.content.Context) : android.view.View(ctx) {
+        init {
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        override fun onCheckIsTextEditor(): Boolean = true
+
+        override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+            outAttrs.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            outAttrs.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            return object : android.view.inputmethod.BaseInputConnection(this, false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    text?.forEach { ch -> if (nativeReady) runCatching { nativeSendChar(ch.code) } }
+                    return true
+                }
+
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    repeat(beforeLength.coerceIn(0, 64)) { if (nativeReady) runCatching { nativeSendChar(0x08) } }
+                    return true
+                }
+
+                override fun performEditorAction(actionCode: Int): Boolean {
+                    if (nativeReady) runCatching { nativeSendChar(0x0D) }
+                    val imm = context.getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                    imm.hideSoftInputFromWindow(windowToken, 0)
+                    return true
+                }
+            }
         }
     }
 
@@ -313,9 +360,21 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
                     nativeReady = true
                     nativeSetSurface(surface, cfg.pcWidth, cfg.pcHeight)
                     nativeStartDs1Pc(exePath, gameDir, cfg.pcWidth, cfg.pcHeight, cfg.pcFpsCap)
+                    // O jogo encerrou (Quit Game) ou o boot falhou antes do loop: volta ao launcher.
+                    AppLog.i("pc-game", "libds1pc retornou; encerrando a Activity")
+                    runOnUiThread { if (!isFinishing) finish() }
                 } catch (t: Throwable) {
                     Log.e(TAG, "Falha ao executar libds1pc.so", t)
                     AppLog.e("pc-game", "Falha nativa PC: ${t.message}", t)
+                    val reason = t.message ?: t.javaClass.simpleName
+                    runOnUiThread {
+                        android.widget.Toast.makeText(
+                            this,
+                            getString(com.dfdx047.bonfire.R.string.pc_native_failed, reason),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                        if (!isFinishing) finish()
+                    }
                 }
             }, "ds1-pc-main").start()
         } else {
