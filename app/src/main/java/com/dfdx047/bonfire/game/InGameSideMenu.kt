@@ -44,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -51,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -369,19 +371,26 @@ class InGameOverlayState(
  * Raiz Compose do overlay in-game: combina o toast flutuante de conquistas (sempre acima) e
  * o menu lateral minimalista (quando aberto), seguindo o tema da launcher (Fogueira / Material You).
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun InGameOverlayRoot(state: InGameOverlayState) {
     DarkSoulsTheme(themeMode = state.themeMode, darkMode = state.darkMode) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            InGameSideMenuDrawer(state = state)
+        // Sem ripple no overlay do jogo (issue #8): o RippleHostView do Compose podia iniciar a animacao
+        // depois de a View ser desanexada (toque curto que fecha/troca o painel no mesmo frame) e o
+        // IllegalStateException "Cannot start this animator on a detached view" derrubava o processo :game.
+        // O menu ja mostra foco/selecao com cores proprias, entao nao perde retorno visual.
+        CompositionLocalProvider(LocalRippleConfiguration provides null) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                InGameSideMenuDrawer(state = state)
 
-            AchievementToastBanner(
-                event = state.activeToast,
-                game = state.game,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-            )
+                AchievementToastBanner(
+                    event = state.activeToast,
+                    game = state.game,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                )
+            }
         }
     }
 }
