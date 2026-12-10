@@ -897,14 +897,15 @@ private fun buildGraphicsRows(state: InGameOverlayState): List<MenuRowSpec> {
     )
 
     // Resolucao interna (salva para proximo boot)
-    val resOpts = InternalResolution.entries
+    val resOpts = InternalResolution.optionsFor(state.game)
     list += MenuRowSpec.Cycle(
         key = "gfx_res",
         title = stringResource(R.string.settings_resolution),
         subtitle = stringResource(R.string.ingame_hint_restart),
         valueLabel = c.resolution.label,
         onStep = { d ->
-            val next = resOpts[(c.resolution.ordinal + d + resOpts.size) % resOpts.size]
+            val cur = resOpts.indexOf(c.resolution).coerceAtLeast(0)
+            val next = resOpts[(cur + d + resOpts.size) % resOpts.size]
             state.updateConfig { it.copy(resolution = next) }
         },
     )

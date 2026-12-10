@@ -224,7 +224,7 @@ fun PerformanceScreen(vm: LauncherViewModel) {
             SettingSegmented(
                 title = stringResource(R.string.settings_resolution),
                 subtitle = stringResource(R.string.perf_resolution_sub),
-                options = InternalResolution.entries.map { it to it.label },
+                options = InternalResolution.optionsFor(vm.selectedGame).map { it to it.label },
                 selected = c.resolution,
                 onSelect = { r -> vm.updateConfig { it.copy(resolution = r) } },
             )

@@ -7,20 +7,38 @@ import java.io.File
 import java.util.Locale
 
 // O renderizador Xenos so multiplica 720p por inteiros (2x = 1440p, 3x = 4K); abaixo de 720p usa
-// draw_resolution_percent (360p = 50%, 540p = 75%). 1080p (1,5x) nao existe no Xenos — em telas
-// 1080p usa-se 720p + FSR 1 (ou 1440p em GPUs topo de linha).
-enum class InternalResolution(val label: String, val scale: Int, val percent: Int) {
+// draw_resolution_percent (360p = 50%, 540p = 75%). 1080p (1,5x) nao existe no Xenos; no DS2 sai do
+// proprio jogo em 960x540 (ds2_render_height, hook de src/ds2_render_size.cpp) desenhado a 2x. No DS1
+// nao ha esse hook: em telas 1080p usa-se 720p + FSR 1 (ou 1440p em GPUs topo de linha).
+enum class InternalResolution(
+    val label: String,
+    val scale: Int,
+    val percent: Int,
+    /** Altura da tela do proprio jogo (ds2_render_height); 0 = os 720 do console. */
+    val guestHeight: Int = 0,
+) {
     P360("360p", 1, 50),
     P540("540p", 1, 75),
     P720("720p", 1, 100),
+    P1080("1080p", 2, 100, guestHeight = 540),
     P1440("1440p", 2, 100),
     P2160("4K", 3, 100);
 
-    val pixelFactor: Double get() = (scale * percent / 100.0).let { it * it }
+    val pixelFactor: Double
+        get() = (scale * (if (guestHeight > 0) guestHeight / 720.0 else percent / 100.0)).let { it * it }
+
+    /** Esta resolucao existe para o jogo? (1080p so no DS2, que tem o hook de tamanho de tela.) */
+    fun availableFor(game: SoulsGame?): Boolean = guestHeight == 0 || game == SoulsGame.DS2
+
+    /** A resolucao que o jogo de fato usa (1080p vira 720p onde nao existe). */
+    fun forGame(game: SoulsGame?): InternalResolution = if (availableFor(game)) this else P720
 
     companion object {
-        fun from(scale: Int, percent: Int): InternalResolution = when {
+        fun optionsFor(game: SoulsGame?): List<InternalResolution> = entries.filter { it.availableFor(game) }
+
+        fun from(scale: Int, percent: Int, guestHeight: Int = 0): InternalResolution = when {
             scale >= 3 -> P2160
+            scale == 2 && guestHeight == 540 -> P1080
             scale == 2 -> P1440
             percent <= 60 -> P360
             percent <= 85 -> P540
@@ -185,6 +203,7 @@ data class GameConfig(
     }
 
     fun toToml(game: SoulsGame): Map<String, Any> {
+        val res = resolution.forGame(game)
         val opt = !safeGpu
         val adreno = DriverRepository.isAdreno()
         val isMali = DriverRepository.isMali(probe = true)
@@ -198,9 +217,9 @@ data class GameConfig(
             "user_data_root" to AppPaths.userDataDir(game).absolutePath,
             "gpu_allow_invalid_fetch_constants" to true,
             "log_file" to AppPaths.lastRunLog(game).absolutePath,
-            "draw_resolution_scale_x" to resolution.scale.coerceIn(1, 3),
-            "draw_resolution_scale_y" to resolution.scale.coerceIn(1, 3),
-            "draw_resolution_percent" to resolution.percent,
+            "draw_resolution_scale_x" to res.scale.coerceIn(1, 3),
+            "draw_resolution_scale_y" to res.scale.coerceIn(1, 3),
+            "draw_resolution_percent" to res.percent,
             "present_effect" to presentEffect,
             "present_fsr_quality_mode" to fsrQuality,
             "present_fsr_sharpness_reduction" to fsrSharpness.coerceIn(0.0, 2.0),
@@ -208,6 +227,7 @@ data class GameConfig(
             "swap_post_effect" to fxaa,
             "anisotropic_override" to anisotropic.coerceIn(-1, 5),
             "souls_fps_limit" to if (game == SoulsGame.DS1) 30 else frameRate.coerceIn(0, 60),
+            *(if (game == SoulsGame.DS2) arrayOf("ds2_render_height" to res.guestHeight) else emptyArray()),
             "souls_zerofg_mode" to frameGen.value,
             "dbz3_frame_interpolation" to (frameGen != FrameGenMode.OFF),
             "dbz3_frameskip" to 0,
@@ -343,7 +363,7 @@ data class GameConfig(
             val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it) }
                 ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.REALLY_ZERO else FrameGenMode.OFF
             var cfg = GameConfig(
-                resolution = InternalResolution.from(scale, pct),
+                resolution = InternalResolution.from(scale, pct, i("ds2_render_height", 0)),
                 presentEffect = s("present_effect", "cas"),
                 fsrQuality = s("present_fsr_quality_mode", "auto"),
                 fsrSharpness = d("present_fsr_sharpness_reduction", 0.2),
