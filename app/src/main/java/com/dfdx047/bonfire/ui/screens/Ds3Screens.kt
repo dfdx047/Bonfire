@@ -263,13 +263,20 @@ fun Ds3SettingsScreen(vm: LauncherViewModel) {
                 selected = c.profile,
                 onSelect = { id -> Ds3Profile.byId(id)?.let { p -> vm.updateDs3 { p.apply(it) } } },
             )
-            StatusLine(tr("Em vigor", "In effect") + ": ${c.sceneInEffect(dev)} → 1080p · ${c.upscalerInEffect(dev)} · preset ${c.presetInEffect(dev)} · ${if (c.fpsLimit == 0) "∞" else c.fpsLimit} FPS", Level.INFO)
+            StatusLine(tr("Em vigor", "In effect") + ": ${c.sceneInEffect(dev)} → 1920x1080 · ${c.upscalerInEffect(dev)} · preset ${c.presetInEffect(dev)} · ${if (c.fpsLimit == 0) "∞" else c.fpsLimit} FPS", Level.INFO)
         }
 
         SectionCard(tr("Imagem e FPS", "Image and FPS"), Icons.Filled.Wallpaper) {
             SettingDropdown(tr("Resolução da cena", "Scene resolution"), listOf(
-                "auto" to autoTxt, "640x360" to "640x360", "960x540" to "960x540", "1280x720" to "1280x720", "native" to tr("Nativa (1080p)", "Native (1080p)"),
-            ), c.scene, subtitle = tr("Reiniciar para aplicar", "Restart to apply")) { v -> set { it.copy(scene = v) } }
+                "auto" to autoTxt, "640x360" to "640x360", "960x540" to "960x540", "1280x720" to "1280x720", "native" to tr("Nativa (1920x1080)", "Native (1920x1080)"),
+            ), c.scene, subtitle = tr(
+                "Tamanho em que o jogo desenha o mundo. Menor = mais FPS; o upscaler leva à saída. Reiniciar para aplicar.",
+                "Size the game draws the world at. Smaller = more FPS; the upscaler takes it to the output. Restart to apply.",
+            )) { v -> set { it.copy(scene = v) } }
+            StatusLine(tr(
+                "Saída: 1920x1080, a resolução do próprio jogo (quadro final e interface); a tela escala. Para mais nitidez, suba a cena (1280x720 ou Nativa).",
+                "Output: 1920x1080, the game's own resolution (final frame and UI); the screen scales it. For more detail, raise the scene (1280x720 or Native).",
+            ), Level.INFO)
             SettingDropdown(tr("Upscaler", "Upscaler"), listOf(
                 "auto" to autoTxt, "off" to tr("Desligado (linear)", "Off (linear)"), "sharpen" to "Sharpen (RCAS)",
                 "spatial" to "FSR 1 (spatial)", "temporal" to "GSR 2 (temporal)",

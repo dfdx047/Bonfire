@@ -43,6 +43,8 @@ import java.util.concurrent.Executors
 class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "Ds3-start").apply { isDaemon = true } }
+    /** Gravacoes dos ajustes ao vivo (o worker fica preso no waitFor do jogo enquanto ele roda). */
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "Ds3-io").apply { isDaemon = true } }
     private lateinit var root: FrameLayout
     private lateinit var surface: SurfaceView
     private lateinit var status: TextView
@@ -152,11 +154,15 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             val pick = Ds3Runtime.pickDriver(this, cfg, dev)
             val real = windowManager.maximumWindowMetrics.bounds
             Ds3Runtime.writeLaunchFiles(this, cfg, dev, real.width(), real.height(), pick)
+            launched = cfg
             val base = Ds3Runtime.base(this)
             File(base, "ime.request").delete(); File(base, "ime.request.result").delete()
             val fifo = File(base, "audio.fifo")
             Ds3Runtime.ensureFifo(fifo)
-            audio = Ds3Audio(fifo).also { it.start() }
+            audio = Ds3Audio(fifo).also {
+                it.setVolume(com.dfdx047.bonfire.data.GameConfig.load(SoulsGame.DS3).volume)
+                it.start()
+            }
             val log = Ds3Runtime.logFile(this)
             log.parentFile?.mkdirs()
             val prev = File(log.parentFile, "android-game.prev.log")
@@ -270,10 +276,14 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     fun onDs3ConfigChanged(next: Ds3Config) {
         cfg = next
         perf?.level = next.overlayLevel
-        worker.execute { runCatching { next.save(); Ds3Runtime.writeLive(this, next) } }
+        io.execute { runCatching { next.save(); Ds3Runtime.writeLive(this, next) }.onFailure { AppLog.w("ds3", "ajustes ao vivo: $it") } }
     }
 
     fun ds3Config(): Ds3Config = cfg
+
+    /** A configuracao com que o processo do jogo foi iniciado (para marcar o que so vale ao reiniciar). */
+    @Volatile var launched: Ds3Config? = null
+        private set
 
     fun setVolume(percent: Int) { audio?.setVolume(percent) }
 

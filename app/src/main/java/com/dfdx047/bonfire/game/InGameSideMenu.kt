@@ -154,6 +154,10 @@ class InGameOverlayState(
         fun onExitToBonfire()
         /** DS1 PC: abre o teclado do Android (nome do personagem, mensagens). */
         fun onShowKeyboard() {}
+        /** DS3: ajustes do runtime (ctrl-live.state ao vivo; o resto no proximo inicio). */
+        fun onDs3ConfigChanged(next: com.dfdx047.bonfire.ds3.Ds3Config) {}
+        /** DS3: a configuracao com que o jogo foi iniciado. */
+        fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? = null
     }
 
     var menuOpen by mutableStateOf(false)
@@ -166,6 +170,8 @@ class InGameOverlayState(
     var themeMode by mutableStateOf(prefs.themeMode)
     var darkMode by mutableStateOf(prefs.darkMode)
     var config by mutableStateOf(GameConfig.load(game))
+    /** DS3: ajustes do runtime (null nos outros jogos). */
+    var ds3 by mutableStateOf(if (game.isPs4) com.dfdx047.bonfire.ds3.Ds3Config.load() else null)
     var achievementsCatalog by mutableStateOf<AchievementsCatalog?>(null)
     var activeToast by mutableStateOf<NativeGameState.UnlockedAchievement?>(null)
 
@@ -197,6 +203,7 @@ class InGameOverlayState(
         themeMode = prefs.themeMode
         darkMode = prefs.darkMode
         config = GameConfig.load(game)
+        if (game.isPs4) ds3 = com.dfdx047.bonfire.ds3.Ds3Config.load()
         touchMode = prefs.touchMode
         touchAutoSwitch = prefs.touchAutoSwitch
         currentLayout = layout
@@ -222,7 +229,18 @@ class InGameOverlayState(
         callbacks.onConfigChanged(next, refreshRateDirty)
     }
 
+    fun updateDs3(block: (com.dfdx047.bonfire.ds3.Ds3Config) -> com.dfdx047.bonfire.ds3.Ds3Config) {
+        val cur = ds3 ?: return
+        val next = block(cur)
+        if (next == cur) return
+        ds3 = next
+        callbacks.onDs3ConfigChanged(next)
+    }
+
+    fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? = callbacks.ds3Launched()
+
     private fun applyLiveCvars(c: GameConfig) {
+        if (game.isPs4) return
         if (game == SoulsGame.DS2) {
             NativeGameState.setCvar("souls_fps_limit", c.frameRate.coerceIn(0, 60).toString())
         }
@@ -623,7 +641,7 @@ private fun DrawerTabStrip(state: InGameOverlayState) {
 @Composable
 private fun DrawerTabBody(state: InGameOverlayState) {
     val rows = when (state.activeTab) {
-        InGameTab.GRAPHICS -> buildGraphicsRows(state)
+        InGameTab.GRAPHICS -> if (state.ds3 != null) buildDs3GraphicsRows(state) else buildGraphicsRows(state)
         InGameTab.CONTROLS -> buildControlsRows(state)
         InGameTab.SESSION -> buildSessionRows(state)
     }
@@ -1198,7 +1216,7 @@ private fun buildSessionRows(state: InGameOverlayState): List<MenuRowSpec> {
         onClick = { state.exportLogs() },
     )
 
-    list += MenuRowSpec.Toggle(
+    if (!state.game.isPs4) list += MenuRowSpec.Toggle(
         key = "ses_verbose_log",
         title = stringResource(R.string.settings_verbose_log),
         subtitle = stringResource(R.string.ingame_hint_verbose_log),
@@ -1206,7 +1224,7 @@ private fun buildSessionRows(state: InGameOverlayState): List<MenuRowSpec> {
         onToggle = { v -> state.updateConfig { it.copy(verboseLog = v) } },
     )
 
-    list += MenuRowSpec.Toggle(
+    if (!state.game.isPs4) list += MenuRowSpec.Toggle(
         key = "ses_perf_log",
         title = stringResource(R.string.settings_perf_log),
         subtitle = stringResource(R.string.ingame_hint_perf_log),
@@ -1617,4 +1635,143 @@ private fun DrawerFooterLegend(gamepadActive: Boolean) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+// ---------------------------------------------------------------------- DS3 (DS3 Recomp)
+
+/** Texto do DS3 em portugues ou ingles. */
+@Composable
+private fun t3(pt: String, en: String): String = com.dfdx047.bonfire.ui.screens.tr(pt, en)
+
+/**
+ * Aba Graficos do DS3: o que o runtime segue ao vivo pelo ctrl-live.state (upscaler, nitidez, AA, motion
+ * blur, LOD gerado, niveis de qualidade) e o que so vale no proximo inicio (cena, FPS, preset), marcado.
+ */
+@Composable
+private fun buildDs3GraphicsRows(state: InGameOverlayState): List<MenuRowSpec> {
+    val c = state.ds3 ?: return emptyList()
+    val launched = state.ds3Launched()
+    val list = ArrayList<MenuRowSpec>(24)
+    val restart = t3("Vale no próximo início", "Applies on next start")
+    val live = t3("Ao vivo", "Live")
+    fun <T> step(opts: List<T>, cur: T, d: Int): T {
+        val i = opts.indexOf(cur).let { if (it < 0) 0 else it }
+        return opts[(i + d + opts.size) % opts.size]
+    }
+    fun custom(b: (com.dfdx047.bonfire.ds3.Ds3Config) -> com.dfdx047.bonfire.ds3.Ds3Config) =
+        state.updateDs3 { b(it).copy(profile = "custom") }
+
+    if (launched != null && c.restartDiffers(launched)) {
+        list += MenuRowSpec.Info(
+            key = "ds3_restart",
+            title = t3("Reinício pendente", "Restart pending"),
+            subtitle = t3("Saia e abra o DS3 de novo para aplicar o que está marcado", "Exit and start DS3 again to apply the marked options"),
+            valueLabel = "↻",
+        )
+    }
+    val dev = remember { com.dfdx047.bonfire.ds3.Ds3Device.get() }
+    val run = launched ?: c
+    list += MenuRowSpec.Info(
+        key = "ds3_effect",
+        title = t3("Em vigor", "In effect"),
+        subtitle = "${run.sceneInEffect(dev)} → 1920x1080 · " +
+            "${run.upscalerInEffect(dev)} · preset ${run.presetInEffect(dev)}",
+        valueLabel = if (run.fpsLimit == 0) "∞ FPS" else "${run.fpsLimit} FPS",
+    )
+
+    // Ao vivo
+    val ups = listOf("off", "sharpen", "spatial", "temporal")
+    val upName = mapOf("auto" to "Auto", "off" to t3("Linear", "Linear"), "sharpen" to "RCAS", "spatial" to "FSR 1", "temporal" to "GSR 2")
+    list += MenuRowSpec.Cycle(
+        key = "ds3_up", title = "Upscaler",
+        subtitle = if (c.upscaler == "auto") t3("Auto → fixo: próximo início", "Auto → fixed: next start") else live,
+        valueLabel = upName[c.upscaler] ?: c.upscaler,
+        onStep = { d ->
+            val opts = if (launched?.upscaler == "auto") listOf("auto") + ups else ups
+            custom { it.copy(upscaler = step(opts, it.upscaler, d)) }
+        },
+    )
+    list += MenuRowSpec.Range(
+        key = "ds3_sharp", title = t3("Nitidez", "Sharpness"), subtitle = live,
+        value = c.sharpness, range = 0f..1f, step = 0.05f,
+        valueLabel = c.sharpnessText(),
+        onValue = { v -> custom { it.copy(sharpness = (v * 20).toInt() / 20f) } },
+    )
+    val aa = listOf("game", "fxaa", "off")
+    list += MenuRowSpec.Cycle(
+        key = "ds3_aa", title = t3("Antisserrilhado", "Anti-aliasing"), subtitle = live,
+        valueLabel = when (c.aaMode) { "game" -> t3("Do jogo", "Game"); "fxaa" -> "FXAA"; else -> t3("Desligado", "Off") },
+        onStep = { d -> custom { it.withAaMode(step(aa, it.aaMode, d)) } },
+    )
+    list += MenuRowSpec.Toggle(
+        key = "ds3_mblur", title = "Motion blur", subtitle = live, checked = c.motionBlur,
+        onToggle = { v -> custom { it.copy(motionBlur = v) } },
+    )
+    val lodOpts = listOf(com.dfdx047.bonfire.ds3.Ds3Config.LOD_GEN_AUTO, 0, 3)
+    list += MenuRowSpec.Cycle(
+        key = "ds3_lod", title = t3("LOD gerado", "Generated LOD"),
+        subtitle = if (launched?.lodGen == 0) t3("Ligar: próximo início", "Turning on: next start") else live,
+        valueLabel = when { c.lodGen < 0 -> "Auto"; c.lodGen == 0 -> t3("Desligado", "Off"); else -> String.format(java.util.Locale.ROOT, "%.2f px", c.lodGenPx) },
+        onStep = { d -> custom { it.copy(lodGen = step(lodOpts, if (it.lodGen > 0) 3 else it.lodGen, d)) } },
+    )
+    val modelOpts = listOf(0, 2, 3)
+    list += MenuRowSpec.Cycle(
+        key = "ds3_model", title = t3("Detalhe dos modelos", "Model detail"), subtitle = live,
+        valueLabel = when (c.modelLod) { 2 -> t3("Baixo", "Low"); 3 -> t3("Mínimo", "Minimum"); else -> t3("Alto", "High") },
+        onStep = { d -> custom { it.copy(modelLod = step(modelOpts, it.modelLod, d)) } },
+    )
+    val lv = listOf(t3("Off", "Off"), t3("Baixo", "Low"), t3("Médio", "Med"), t3("Alto", "High"), t3("Máx", "Max"))
+    val qRows = listOf(
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_SHADOW to t3("Sombras", "Shadows"),
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_SSAO to "SSAO",
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_DOF to t3("Profundidade de campo", "Depth of field"),
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_LIGHTING to t3("Iluminação", "Lighting"),
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_EFFECT to t3("Efeitos", "Effects"),
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_REFLECTION to t3("Reflexos", "Reflections"),
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_WATER to t3("Água", "Water"),
+        com.dfdx047.bonfire.ds3.Ds3Config.Q_SHADER to "Shaders",
+    )
+    for ((idx, name) in qRows) {
+        list += MenuRowSpec.Cycle(
+            key = "ds3_q$idx", title = name, subtitle = live,
+            valueLabel = lv.getOrElse(c.q(idx)) { c.q(idx).toString() },
+            onStep = { d -> custom { it.withQuality(idx, (it.q(idx) + d + 5) % 5) } },
+        )
+    }
+    list += MenuRowSpec.Cycle(
+        key = "ds3_overlay", title = t3("Contador de desempenho", "Performance overlay"), subtitle = live,
+        valueLabel = when (c.overlayLevel) { 1 -> "FPS"; 2 -> t3("Tempos", "Times"); 3 -> t3("Completo", "Full"); else -> t3("Off", "Off") },
+        onStep = { d -> state.updateDs3 { it.copy(overlayLevel = (it.overlayLevel + d + 4) % 4) } },
+    )
+    list += MenuRowSpec.Range(
+        key = "ds3_volume", title = t3("Volume", "Volume"), subtitle = live,
+        value = state.config.volume.toFloat(), range = 0f..100f, step = 5f,
+        valueLabel = "${state.config.volume}%",
+        onValue = { v -> state.updateConfig { it.copy(volume = v.toInt().coerceIn(0, 100)) } },
+    )
+
+    // Proximo inicio
+    fun mark(changed: Boolean) = if (changed) "↻ $restart" else restart
+    val scenes = listOf("auto", "640x360", "960x540", "1280x720", "native")
+    list += MenuRowSpec.Cycle(
+        key = "ds3_scene", title = t3("Resolução da cena", "Scene resolution"),
+        subtitle = mark(launched != null && launched.scene != c.scene),
+        valueLabel = if (c.scene == "native") t3("Nativa", "Native") else if (c.scene == "auto") "Auto" else c.scene,
+        onStep = { d -> custom { it.copy(scene = step(scenes, it.scene, d)) } },
+    )
+    val fps = listOf(30, 40, 60, 0)
+    list += MenuRowSpec.Cycle(
+        key = "ds3_fps", title = t3("Limite de FPS", "FPS limit"),
+        subtitle = mark(launched != null && launched.fpsLimit != c.fpsLimit),
+        valueLabel = if (c.fpsLimit == 0) "∞" else "${c.fpsLimit}",
+        onStep = { d -> custom { it.copy(fpsLimit = step(fps, it.fpsLimit, d)) } },
+    )
+    val presets = listOf("auto", "low", "medium", "high")
+    list += MenuRowSpec.Cycle(
+        key = "ds3_preset", title = t3("Preset do runtime", "Runtime preset"),
+        subtitle = mark(launched != null && launched.perfPreset != c.perfPreset),
+        valueLabel = c.perfPreset.replaceFirstChar { it.uppercase() },
+        onStep = { d -> custom { it.copy(perfPreset = step(presets, it.perfPreset, d)) } },
+    )
+    return list
 }

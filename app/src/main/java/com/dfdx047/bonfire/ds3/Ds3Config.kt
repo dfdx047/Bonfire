@@ -100,6 +100,7 @@ data class Ds3Config(
         val m = LinkedHashMap<String, String>()
         m["upscaler"] = "gsr2"           // o upscaler do Bloodborne (nao vale para o DS3, que usa ds3_upscaler)
         m["preset"] = "3"
+        // O DS3 desenha a tela e a UI no 1920x1080 do proprio jogo (o output_res e do Bloodborne); o SurfaceView escala.
         m["output_res"] = "1920x1080"
         m["aspect_ratio"] = if (fillScreen) "auto" else aspect
         m["display_size"] = "${maxOf(displayW, displayH)}x${minOf(displayW, displayH)}"

@@ -258,6 +258,7 @@ class GameOverlay(
 
                 override fun onConfigChanged(newConfig: GameConfig, appliedRefreshRate: Boolean) {
                     io.execute { runCatching { GameConfig.save(game, newConfig) } }
+                    (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setVolume(newConfig.volume)
                     if (appliedRefreshRate) {
                         (activity as? GameActivity)?.onLiveConfigRefreshRateChanged(newConfig)
                     }
@@ -293,6 +294,13 @@ class GameOverlay(
                     closeSideMenu()
                     activity.finishAndRemoveTask()
                 }
+
+                override fun onDs3ConfigChanged(next: com.dfdx047.bonfire.ds3.Ds3Config) {
+                    (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.onDs3ConfigChanged(next)
+                }
+
+                override fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? =
+                    (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.launched
 
                 override fun onShowKeyboard() {
                     closeSideMenu()
@@ -344,6 +352,7 @@ class GameOverlay(
     }
 
     private fun refreshAchievementsAsync() {
+        if (game.isPs4) return // o DS3 (runtime do DS3 Recomp) nao tem a ponte de conquistas
         io.execute {
             val catalog = runCatching { Achievements.load(game) }.getOrNull() ?: return@execute
             main.post {
