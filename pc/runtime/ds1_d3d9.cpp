@@ -299,6 +299,48 @@ uint32_t create_guest_obj(uint8_t* base, uint32_t vt_va, GuestComObj info) {
     return obj_va;
 }
 
+// Release que zerou a contagem: o wrapper do guest morre. Sem isto, os getters chamados a cada quadro
+// (GetSurfaceLevel, GetBackBuffer, GetRenderTarget, GetDepthStencilSurface) criavam um wrapper novo por
+// chamada que nunca saia de g_objs nem do heap do guest (~3 KB de heap nativo por quadro).
+static void destroy_guest_obj(uint32_t obj_va) {
+    uint32_t shadow = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_d3d_mtx);
+        auto it = g_objs.find(obj_va);
+        if (it == g_objs.end()) return;
+        if (it->second.host) {
+            auto h = g_host_to_guest.find(it->second.host);
+            if (h != g_host_to_guest.end() && h->second == obj_va) g_host_to_guest.erase(h);
+        }
+        shadow = it->second.host_locked_ptr ? 0 : it->second.shadow_va; // travado: nao solta o shadow
+        g_objs.erase(it);
+    }
+    auto& heap = dfd::rt::KernelState::instance().process_heap();
+    if (shadow) heap.free(shadow);
+    heap.free(obj_va);
+}
+
+size_t guest_obj_count() {
+    std::lock_guard<std::mutex> lk(g_d3d_mtx);
+    return g_objs.size();
+}
+
+// Getters (GetSurfaceLevel, GetCubeMapSurface, GetBackBuffer, GetRenderTarget, GetDepthStencilSurface): um
+// wrapper por objeto do host, como no wrap_host_obj. A contagem e a do host (AddRef/Release repassam), entao
+// reaproveitar o wrapper e o mesmo que o Windows faz ao devolver o mesmo ponteiro de interface.
+static uint32_t getter_guest_obj(uint8_t* base, const GuestComObj& info) {
+    if (info.host) {
+        std::lock_guard<std::mutex> lk(g_d3d_mtx);
+        auto h = g_host_to_guest.find(info.host);
+        if (h != g_host_to_guest.end() && g_objs.count(h->second)) {
+            wr32(base, h->second + 4u, 0x44334439u);
+            wr64(base, h->second + 8u, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(info.host)));
+            return h->second;
+        }
+    }
+    return create_guest_obj(base, g_vt_res, info);
+}
+
 uint32_t wrap_host_obj(uint8_t* base, IUnknown* host, ObjKind kind) {
     if (!host) return 0;
     {
@@ -333,7 +375,9 @@ inline T* host_ptr(uint8_t* base, uint32_t guest_va) {
 
 uint32_t ensure_shadow(GuestComObj* obj, uint32_t needed) {
     if (!obj->shadow_va || obj->shadow_cap < needed) {
-        obj->shadow_va = dfd::rt::KernelState::instance().process_heap().alloc(needed + 64u, false);
+        auto& heap = dfd::rt::KernelState::instance().process_heap();
+        if (obj->shadow_va) heap.free(obj->shadow_va);
+        obj->shadow_va = heap.alloc(needed + 64u, false);
         obj->shadow_cap = needed;
     }
     return obj->shadow_va;
@@ -406,6 +450,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
         if (rc == 0 && self) {
             wr32(base, self + 4u, 0);
             wr64(base, self + 8u, 0);
+            destroy_guest_obj(self);
         }
         ret_stdcall(ctx, 1, rc);
         return;
@@ -502,7 +547,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             s.width = std::max(1u, obj->width >> lvl);
             s.height = std::max(1u, obj->height >> lvl);
             s.format = obj->format;
-            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, s) : 0);
+            if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 3, static_cast<uint32_t>(hr));
             return;
         }
@@ -614,7 +659,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             s.width = std::max(1u, obj->width >> lvl);
             s.height = std::max(1u, obj->height >> lvl);
             s.format = obj->format;
-            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, s) : 0);
+            if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 4, static_cast<uint32_t>(hr));
             return;
         }
@@ -831,9 +876,9 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
                 const double inv = g_fps_frames ? 1.0 / g_fps_frames : 0.0;
                 std::fprintf(stderr,
                              "[DS1-PERF] frame=%llu fps=%.1f present=%.2fms cpu(work)=%.2fms draws=%u clears=%u "
-                             "tex=%u vs=%u ps=%u hr=0x%08X\n",
+                             "tex=%u vs=%u ps=%u objs=%zu hr=0x%08X\n",
                              static_cast<unsigned long long>(f), fps, s_present_ms * inv, s_work_ms * inv, dc, cl,
-                             g_tex_created.load(), g_vs_created.load(), g_ps_created.load(),
+                             g_tex_created.load(), g_vs_created.load(), g_ps_created.load(), guest_obj_count(),
                              static_cast<uint32_t>(hr));
                 s_present_ms = 0.0; s_work_ms = 0.0;
                 g_fps_t0 = now;
@@ -848,7 +893,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             if (dev) hr = dev->GetBackBuffer(arg(ctx, base, 1), arg(ctx, base, 2), static_cast<D3DBACKBUFFER_TYPE>(arg(ctx, base, 3)), &hsurf);
             GuestComObj s{}; s.kind = ObjKind::Surface; s.host = hsurf;
             s.width = graphics_config().width; s.height = graphics_config().height; s.format = D3DFMT_X8R8G8B8;
-            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, s) : 0);
+            if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 5, static_cast<uint32_t>(hr));
             return;
         }
@@ -973,7 +1018,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             if (dev) hr = dev->GetRenderTarget(arg(ctx, base, 1), &hsurf);
             GuestComObj s{}; s.kind = ObjKind::Surface; s.host = hsurf;
             s.width = graphics_config().width; s.height = graphics_config().height;
-            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, s) : 0);
+            if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 3, static_cast<uint32_t>(hr));
             return;
         }
@@ -987,7 +1032,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             if (dev) hr = dev->GetDepthStencilSurface(&hsurf);
             GuestComObj s{}; s.kind = ObjKind::Surface; s.host = hsurf;
             s.width = graphics_config().width; s.height = graphics_config().height;
-            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, s) : 0);
+            if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 2, static_cast<uint32_t>(hr));
             return;
         }
