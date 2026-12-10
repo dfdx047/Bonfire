@@ -151,7 +151,13 @@ fun LauncherApp(
                 when (action) {
                     GamepadAction.L1 -> tab = mains[(idx - 1 + mains.size) % mains.size]
                     GamepadAction.R1 -> tab = mains[(idx + 1) % mains.size]
-                    GamepadAction.X -> vm.selectGame(if (vm.selectedGame == SoulsGame.DS1) SoulsGame.DS2 else SoulsGame.DS1)
+                    GamepadAction.X -> vm.selectGame(
+                        when (vm.selectedGame) {
+                            SoulsGame.DS1, SoulsGame.DS1_PC -> SoulsGame.DS2
+                            SoulsGame.DS2 -> SoulsGame.DS3
+                            SoulsGame.DS3 -> SoulsGame.DS1
+                        },
+                    )
                     GamepadAction.BACK -> if (!tab.main) tab = SettingsTab.MORE else route = LauncherRoute.HOME
                     else -> Unit
                 }
@@ -176,6 +182,7 @@ fun LauncherApp(
                             SoulsGame.DS1 -> BuildConfig.HAS_DS1
                             SoulsGame.DS1_PC -> BuildConfig.HAS_DS1_PC
                             SoulsGame.DS2 -> BuildConfig.HAS_DS2
+                            SoulsGame.DS3 -> BuildConfig.HAS_DS3
                         }
                         when {
                             info?.status == com.dfdx047.bonfire.data.InstallStatus.WRONG_GAME ->
@@ -188,10 +195,10 @@ fun LauncherApp(
                             else -> {
                                 com.dfdx047.bonfire.data.LauncherAudio.playEnterGame(context, fadeOutMusic = true)
                                 com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
-                                val targetCls = if (vm.selectedGame.isPc) {
-                                    com.dfdx047.bonfire.game.PcGameActivity::class.java
-                                } else {
-                                    com.dfdx047.bonfire.game.GameActivity::class.java
+                                val targetCls = when {
+                                    vm.selectedGame.isPs4 -> com.dfdx047.bonfire.ds3.Ds3GameActivity::class.java
+                                    vm.selectedGame.isPc -> com.dfdx047.bonfire.game.PcGameActivity::class.java
+                                    else -> com.dfdx047.bonfire.game.GameActivity::class.java
                                 }
                                 val intent = android.content.Intent(
                                     context,
@@ -299,8 +306,16 @@ fun LauncherApp(
                         BusyBar(vm.busy)
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (tab) {
-                                SettingsTab.GAMES -> GamesScreen(vm)
-                                SettingsTab.GRAPHICS -> PerformanceScreen(vm)
+                                SettingsTab.GAMES -> if (vm.selectedGame == SoulsGame.DS3) {
+                                    com.dfdx047.bonfire.ui.screens.Ds3GamesScreen(vm)
+                                } else {
+                                    GamesScreen(vm)
+                                }
+                                SettingsTab.GRAPHICS -> if (vm.selectedGame == SoulsGame.DS3) {
+                                    com.dfdx047.bonfire.ui.screens.Ds3SettingsScreen(vm)
+                                } else {
+                                    PerformanceScreen(vm)
+                                }
                                 SettingsTab.CONTROLS -> ControlsScreen(vm)
                                 SettingsTab.DRIVERS -> DriversScreen(vm)
                                 SettingsTab.MORE -> MoreScreen { tab = it }
@@ -508,7 +523,11 @@ private fun SettingsTopBar(
                 onClick = { onSelectGame(SoulsGame.DS2) },
                 label = { Text("DS2", maxLines = 1) },
             )
-            Ds3Chip()
+            FilterChip(
+                selected = selectedGame == SoulsGame.DS3,
+                onClick = { onSelectGame(SoulsGame.DS3) },
+                label = { Text("DS3", maxLines = 1) },
+            )
         }
         Spacer(Modifier.width(6.dp))
     }

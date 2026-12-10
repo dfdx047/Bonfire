@@ -62,12 +62,32 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var ds2Config by mutableStateOf(GameConfig.load(SoulsGame.DS2))
         private set
+    var ds3GameConfig by mutableStateOf(GameConfig.load(SoulsGame.DS3))
+        private set
+    /** Configuracoes proprias do DS3 (Ds3Config: perfis, cena, upscaler, LOD, qualidade...). */
+    var ds3Config by mutableStateOf(com.dfdx047.bonfire.ds3.Ds3Config.load())
+        private set
+
+    fun updateDs3(transform: (com.dfdx047.bonfire.ds3.Ds3Config) -> com.dfdx047.bonfire.ds3.Ds3Config) {
+        val next = transform(ds3Config)
+        if (next == ds3Config) return
+        ds3Config = next
+        viewModelScope.launch(Dispatchers.IO) { next.save() }
+    }
+
+    fun reloadDs3() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val fresh = com.dfdx047.bonfire.ds3.Ds3Config.load()
+            withContext(Dispatchers.Main) { ds3Config = fresh }
+        }
+    }
 
     val config: GameConfig
         get() = when (selectedGame) {
             SoulsGame.DS1 -> ds1Config
             SoulsGame.DS1_PC -> ds1PcConfig
             SoulsGame.DS2 -> ds2Config
+            SoulsGame.DS3 -> ds3GameConfig
         }
 
     var installs by mutableStateOf<Map<SoulsGame, GameInstallInfo>>(emptyMap())
@@ -215,6 +235,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             SoulsGame.DS1 -> ds1Config = next
             SoulsGame.DS1_PC -> ds1PcConfig = next
             SoulsGame.DS2 -> ds2Config = next
+            SoulsGame.DS3 -> ds3GameConfig = next
         }
         viewModelScope.launch(Dispatchers.IO) {
             GameConfig.save(g, next)
@@ -238,6 +259,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 SoulsGame.DS1 to GameFiles.inspect(SoulsGame.DS1),
                 SoulsGame.DS1_PC to GameFiles.inspect(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to GameFiles.inspect(SoulsGame.DS2),
+                SoulsGame.DS3 to GameFiles.inspect(SoulsGame.DS3),
             )
             val dlc = GameFiles.inspectDs2Dlc()
             val packs = mapOf(
@@ -259,6 +281,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 SoulsGame.DS1 to SaveManager.saveFiles(SoulsGame.DS1).size,
                 SoulsGame.DS1_PC to SaveManager.saveFiles(SoulsGame.DS1_PC).size,
                 SoulsGame.DS2 to SaveManager.saveFiles(SoulsGame.DS2).size,
+                SoulsGame.DS3 to SaveManager.saveFiles(SoulsGame.DS3).size,
             )
             withContext(Dispatchers.Main) { saveCounts = map }
         }

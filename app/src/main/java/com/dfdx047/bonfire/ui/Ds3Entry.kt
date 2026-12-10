@@ -18,11 +18,11 @@ import androidx.compose.ui.res.stringResource
 import com.dfdx047.bonfire.R
 
 /**
- * Dark Souls III nao roda dentro do Bonfire: e o port de PS4 do DS3 Recomp (Lazaer-YZY/ds3-recomp, GPL-3.0),
- * um app proprio que recompila o jogo no aparelho e depende do Turnip (so Adreno). O Bonfire so o abre.
+ * O app DS3 Recomp (Lazaer-YZY/ds3-recomp, GPL-3.0), quando instalado: o Bonfire roda o DS3 com o mesmo runtime
+ * (pacote ds3/), mas continua oferecendo abrir o app original na tela de jogos do DS3.
  */
 object Ds3Entry {
-    const val PACKAGE = "com.ds3recomp.android"
+    const val PACKAGE = "com.lazaer.ds3"
     const val RELEASES_URL = "https://github.com/Lazaer-YZY/ds3-recomp/releases"
 
     fun isInstalled(context: Context): Boolean =
@@ -48,36 +48,3 @@ object Ds3Entry {
     }
 }
 
-/** Chip "DS3" da barra de jogos: abre o DS3 Recomp ou explica como obte-lo. */
-@Composable
-fun Ds3Chip() {
-    val context = LocalContext.current
-    var showInfo by remember { mutableStateOf(false) }
-    FilterChip(
-        selected = false,
-        onClick = { if (!Ds3Entry.launch(context)) showInfo = true },
-        label = { Text("DS3", maxLines = 1) },
-    )
-    if (showInfo) {
-        val adreno = Ds3Entry.isAdreno()
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            title = { Text(stringResource(R.string.ds3_title)) },
-            text = {
-                Text(
-                    stringResource(R.string.ds3_not_installed) +
-                        if (adreno) "" else "\n\n" + stringResource(R.string.ds3_not_adreno),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showInfo = false
-                    Ds3Entry.openReleases(context)
-                }) { Text(stringResource(R.string.ds3_open_releases)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showInfo = false }) { Text(stringResource(R.string.cfg_back)) }
-            },
-        )
-    }
-}

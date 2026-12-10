@@ -197,6 +197,9 @@ fun BonfireScreen(
 
     val ds1Active = selected == SoulsGame.DS1 || selected == SoulsGame.DS1_PC
     val ds2Active = selected == SoulsGame.DS2
+    val ds3Active = selected == SoulsGame.DS3
+    val order = listOf(SoulsGame.DS1, SoulsGame.DS2, SoulsGame.DS3)
+    val cur = order.indexOf(if (selected == SoulsGame.DS1_PC) SoulsGame.DS1 else selected).coerceAtLeast(0)
 
     // Saltozinho elastico para cima ao escolher cada jogo (mantem leve elevacao enquanto ativo)
     val ds1Hop = remember { Animatable(if (ds1Active) -8f else 0f) }
@@ -230,8 +233,8 @@ fun BonfireScreen(
         gamepadEvents.collect { action ->
             if (dialogsOpen) return@collect
             when (action) {
-                GamepadAction.L1 -> onSelect(SoulsGame.DS1)
-                GamepadAction.R1 -> onSelect(SoulsGame.DS2)
+                GamepadAction.L1 -> onSelect(order[(cur + order.size - 1) % order.size])
+                GamepadAction.R1 -> onSelect(order[(cur + 1) % order.size])
                 GamepadAction.Y -> onProfile()
                 GamepadAction.X -> onSettings()
                 GamepadAction.START -> onStart()
@@ -616,6 +619,40 @@ fun BonfireScreen(
                     )
                 }
             }
+        }
+
+        // 3b. Dark Souls III (runtime do DS3 Recomp): pilula no centro, sobre a divisoria; selecionado, escurece as capas do
+        // DS1/DS2 e mostra o titulo no centro.
+        val ds3Dim by animateFloatAsState(if (ds3Active) 0.62f else 0f, tween(160), label = "d3")
+        if (ds3Dim > 0.01f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = ds3Dim)))
+        }
+        if (ds3Active) {
+            val ds3Info = installs[SoulsGame.DS3]
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+                TitleBlock(
+                    title = stringResource(R.string.ds3_title),
+                    subtitle = "PS4 · DS3 Recomp",
+                    statusText = if (ds3Info?.ready == true) stringResource(R.string.bonfire_status_ready) else null,
+                    active = true,
+                    alpha = 1f,
+                    hopPx = 0f,
+                    titleSize = titleSize,
+                    subSize = subSize,
+                    modifier = Modifier.padding(bottom = 150.dp),
+                )
+            }
+        }
+        Row(
+            Modifier
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (ds3Active) Color(0xE6261910) else Color(0xBF120E0B), RoundedCornerShape(999.dp))
+                .border(if (ds3Active) 1.5.dp else 1.dp, if (ds3Active) BonfireColors.Ember else BonfireColors.StoneBorder.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                .clickable { onSelect(if (ds3Active) SoulsGame.DS1 else SoulsGame.DS3) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text("DARK SOULS III", color = if (ds3Active) BonfireColors.Ember else Color(0xFFE8D6BA), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 4. Botao compacto de Perfil / Conquistas no topo direito (abre direto no jogo selecionado)
