@@ -8,5 +8,9 @@
             android:name=".game.GameActivity"
             android:exported="true"
             tools:replace="android:exported" />
+        <!-- So no debug: backup/restauracao dos saves do DS3 pelo adb (DebugSavesReceiver.kt). -->
+        <receiver
+            android:name=".DebugSavesReceiver"
+            android:exported="true" />
     </application>
 </manifest>
