@@ -10,6 +10,9 @@
 static const uint32_t spv[] = {
 #include "devtest.spv.inc"
 };
+static const uint32_t spv_bc[] = {
+#include "devtest_bc.spv.inc"
+};
 static PFN_vkGetInstanceProcAddr gipa;
 static PFN_vkGetDeviceProcAddr gdpa;
 #define IF(i, n) ((PFN_##n)gipa(i, #n))
@@ -149,6 +152,114 @@ int main(int argc, char** argv) {
         CHECK(DF(dev, vkQueueWaitIdle)(q));
         printf("round %d: out = %u %u %u %u (expect 7 0 0 12345)\n", round, map[64], map[65], map[66], map[67]);
         map[64] = map[65] = map[66] = map[67] = 0xeeeeeeee;
+    }
+
+    // ---- BC: BC1 8x8 (2 mips) and BC4 4x4 uploaded with vkCmdCopyBufferToImage, read back by a compute shader
+    // bound BEFORE the copies (the layer's decode must put the compute pipeline and set back).
+    {
+        VkPhysicalDeviceFeatures pf;
+        IF(inst, vkGetPhysicalDeviceFeatures)(pd, &pf);
+        VkFormatProperties fp;
+        IF(inst, vkGetPhysicalDeviceFormatProperties)(pd, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, &fp);
+        printf("BC: textureCompressionBC %u, BC1 optimal features 0x%x\n", pf.textureCompressionBC, fp.optimalTilingFeatures);
+        VkDescriptorSetLayoutBinding bb[3] = {
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT},
+            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT},
+            {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT}};
+        VkDescriptorSetLayoutCreateInfo bdci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL,
+                                                VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, 3, bb};
+        VkDescriptorSetLayout bdsl;
+        CHECK(DF(dev, vkCreateDescriptorSetLayout)(dev, &bdci, NULL, &bdsl));
+        VkPipelineLayoutCreateInfo bplci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &bdsl};
+        VkPipelineLayout bpl;
+        CHECK(DF(dev, vkCreatePipelineLayout)(dev, &bplci, NULL, &bpl));
+        VkShaderModuleCreateInfo bsm = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(spv_bc), spv_bc};
+        VkShaderModule bmod;
+        CHECK(DF(dev, vkCreateShaderModule)(dev, &bsm, NULL, &bmod));
+        VkComputePipelineCreateInfo bcp = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, bmod, "main"}, bpl};
+        VkPipeline bpipe;
+        CHECK(DF(dev, vkCreateComputePipelines)(dev, VK_NULL_HANDLE, 1, &bcp, NULL, &bpipe));
+        VkImage img[2];
+        VkDeviceMemory imem[2];
+        VkImageView iv[2];
+        VkFormat fmts[2] = {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC4_UNORM_BLOCK};
+        uint32_t sizes[2] = {8, 4}, mips[2] = {2, 1};
+        for (int i = 0; i < 2; ++i) {
+            VkImageCreateInfo ic = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL,
+                VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT, VK_IMAGE_TYPE_2D, fmts[i],
+                {sizes[i], sizes[i], 1}, mips[i], 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
+                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+            CHECK(DF(dev, vkCreateImage)(dev, &ic, NULL, &img[i]));
+            VkMemoryRequirements r;
+            DF(dev, vkGetImageMemoryRequirements)(dev, img[i], &r);
+            uint32_t t = 0;
+            for (uint32_t k = 0; k < mp.memoryTypeCount; ++k) if (r.memoryTypeBits & (1u << k)) { t = k; break; }
+            VkMemoryAllocateInfo a = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, r.size, t};
+            CHECK(DF(dev, vkAllocateMemory)(dev, &a, NULL, &imem[i]));
+            CHECK(DF(dev, vkBindImageMemory)(dev, img[i], imem[i], 0));
+            VkImageViewCreateInfo vc = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, img[i], VK_IMAGE_VIEW_TYPE_2D,
+                fmts[i], {0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips[i], 0, 1}};
+            CHECK(DF(dev, vkCreateImageView)(dev, &vc, NULL, &iv[i]));
+        }
+        // Source blocks at offset 0 (BC1 mip0: 4 blocks), 32 (BC1 mip1: 1 block), 72 (BC4, not 64-aligned).
+        uint32_t* src = map + 32; // byte 128 of the shared buffer
+        memset(src, 0, 128);
+        const uint32_t red = 0xF800u | (0xF800u << 16), blue = 0x001Fu | (0x001Fu << 16);
+        src[0] = red;  src[1] = 0;   // block (0,0) red
+        src[2] = red;  src[3] = 0;   // block (1,0)
+        src[4] = red;  src[5] = 0;   // block (0,1)
+        src[6] = blue; src[7] = 0;   // block (1,1) blue
+        src[8] = red;  src[9] = 0;   // mip 1
+        src[18] = 200u | (0u << 8); src[19] = 0; // BC4 at byte 72 of the source area: ep0 200, ep1 0, indices 0
+        VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        CHECK(DF(dev, vkBeginCommandBuffer)(cb, &bi));
+        DF(dev, vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_COMPUTE, bpipe);
+        VkDescriptorImageInfo t0 = {samp, iv[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo t1 = {samp, iv[1], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorBufferInfo ob = {buf, 256, 32};
+        VkWriteDescriptorSet bw[3] = {
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, 0, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &t0},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, 0, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &t1},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, 0, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &ob}};
+        push(cb, VK_PIPELINE_BIND_POINT_COMPUTE, bpl, 0, 3, bw);
+        VkImageMemoryBarrier ib[2];
+        for (int i = 0; i < 2; ++i) {
+            VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+                img[i], {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips[i], 0, 1}};
+            ib[i] = b;
+        }
+        DF(dev, vkCmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 2, ib);
+        VkBufferImageCopy c1[2] = {{128, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {8, 8, 1}},
+                                   {128 + 32, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 1, 0, 1}, {0, 0, 0}, {4, 4, 1}}};
+        DF(dev, vkCmdCopyBufferToImage)(cb, buf, img[0], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, c1);
+        VkBufferImageCopy c4 = {128 + 72, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {4, 4, 1}};
+        DF(dev, vkCmdCopyBufferToImage)(cb, buf, img[1], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c4);
+        for (int i = 0; i < 2; ++i) {
+            ib[i].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; ib[i].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            ib[i].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; ib[i].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        DF(dev, vkCmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 2, ib);
+        DF(dev, vkCmdDispatch)(cb, 1, 1, 1); // no rebind: relies on the state the layer restores
+        CHECK(DF(dev, vkEndCommandBuffer)(cb));
+        VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &cb};
+        CHECK(DF(dev, vkQueueSubmit)(q, 1, &si, VK_NULL_HANDLE));
+        CHECK(DF(dev, vkQueueWaitIdle)(q));
+        printf("BC: red block %u %u %u, blue block b=%u, BC4 %u, BC1 mip1 r=%u, marker %u (expect 255 0 0, 255, 200, 255, 4242)\n",
+               map[64], map[65], map[66], map[67], map[68], map[69], map[70]);
+        int ok = map[64] == 255 && map[65] == 0 && map[66] == 0 && map[67] == 255 && map[68] == 200 && map[69] == 255 && map[70] == 4242;
+        printf("BC: %s\n", ok ? "OK" : "FAIL");
+        for (int i = 0; i < 2; ++i) {
+            DF(dev, vkDestroyImageView)(dev, iv[i], NULL);
+            DF(dev, vkDestroyImage)(dev, img[i], NULL);
+            DF(dev, vkFreeMemory)(dev, imem[i], NULL);
+        }
+        DF(dev, vkDestroyPipeline)(dev, bpipe, NULL);
+        DF(dev, vkDestroyShaderModule)(dev, bmod, NULL);
+        DF(dev, vkDestroyPipelineLayout)(dev, bpl, NULL);
+        DF(dev, vkDestroyDescriptorSetLayout)(dev, bdsl, NULL);
+        if (!ok) return 3;
     }
     DF(dev, vkDestroyCommandPool)(dev, cp, NULL);
     DF(dev, vkDestroyPipeline)(dev, pipe, NULL);
