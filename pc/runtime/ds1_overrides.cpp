@@ -109,6 +109,36 @@ void sub_00407F50(dfd::rt::X86Context& ctx, uint8_t* base) {
     ds1::ret_stdcall(ctx, 1, res);
 }
 
+// --- Checagens /RTC do MSVC (o executavel do DS1 PTDE saiu compilado com elas). Num jogo que roda certo elas
+// so gastam: 0x00AC6A98 (_RTC_CheckStackVars, 1242 chamadas no codigo) era a funcao mais quente do perfil no
+// Mi A3 (3%), e 0x00AC6A75 (_RTC_CheckEsp) e a funcao mais chamada do codigo gerado (10889 pontos), onde o
+// recompilador ja tinha descartado a comparacao que a alimenta. Os chamadores salvam e restauram eax/edx e
+// recarregam ecx; o retorno vazio preserva todos os registradores. DS1_PC_KEEP_RTC=1 chama os originais.
+void __imp__sub_00AC6A98(dfd::rt::X86Context& ctx, uint8_t* base);
+void __imp__sub_00AC6A75(dfd::rt::X86Context& ctx, uint8_t* base);
+
+static bool ds1_keep_rtc() {
+    static const bool keep = [] {
+        const char* v = std::getenv("DS1_PC_KEEP_RTC");
+        return v && v[0] == '1';
+    }();
+    return keep;
+}
+
+// 0x00AC6A98: __fastcall _RTC_CheckStackVars(void* frame /*ecx*/, _RTC_framedesc* desc /*edx*/)
+void sub_00AC6A98(dfd::rt::X86Context& ctx, uint8_t* base) {
+    if (ds1_keep_rtc()) { __imp__sub_00AC6A98(ctx, base); return; }
+    ctx.eip_atual = ds1::rd32(base, ctx.esp);
+    ctx.esp += 4u;
+}
+
+// 0x00AC6A75: _RTC_CheckEsp (jnz falha; ret)
+void sub_00AC6A75(dfd::rt::X86Context& ctx, uint8_t* base) {
+    if (ds1_keep_rtc()) { __imp__sub_00AC6A75(ctx, base); return; }
+    ctx.eip_atual = ds1::rd32(base, ctx.esp);
+    ctx.esp += 4u;
+}
+
 // CRT MSVC memmove @ 0x00ABDF10: cdecl void* memmove(void* dst, const void* src, size_t n)
 void sub_00ABDF10(dfd::rt::X86Context& ctx, uint8_t* base) {
     const uint32_t dst = ds1::arg(ctx, base, 0);
