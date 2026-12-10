@@ -39,9 +39,8 @@
 - Feito nesta etapa: preset Mali (`b5e4aab`), DS2 1080p (`88f1beb`), log P2 (`50e4e1f`, patch 0214), /RTC do DS1 PC
   (`4401928`), áudio do DS2 (`f47dc08`), fixação de núcleos (`da34d10`), DS2 itens 1/2/9 (`4c36c45`), chip DS3.
 - Relatórios 00–07 em `reports/`. DFDRecomp: front end x64 em `fe981f8` (o x32 gera saída idêntica).
-- **Branch não publicada; nenhuma issue respondida ainda.** Respostas prontas para #7, #9 e #10 em `reports/07`.
-  Elas dependem de push + release v0.5.0 no GitHub (o app tem atualizador automático).
-- Não respondidas por falta de validação: #5 (DS1 no Poco), #8, #11 e #12 (nova; não reproduz no Odin 3).
+- **Issues (2026-12-10, autorizado):** #7 e #9 respondidas e fechadas; #5, #8 (ripple corrigido, travamento G68 não),
+  #10, #11, #12 e #13 respondidas e abertas. As correções citadas saem na v0.6.0 (branch ainda não publicada).
 - Adiados (com análise): ZeroFG 3x, DRS, DS2 itens 5/6 (shaders assíncronos, #10), pre-rotation, codegen x64.
 
 ## Atualização — Plano mestre, Fase 0/1 (2026-12-09, branch dev/bonfire-0.5)
