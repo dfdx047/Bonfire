@@ -463,4 +463,8 @@
     <string name="games_err_ds2_disc2">Este é o Disco 2 do Dark Souls II (conteúdo extra). Importe o Disco 1 como jogo e use "Importar Disco 2 / DLC" para o Disco 2.</string>
     <string name="games_status_wrong_game">Jogo errado no slot: Title ID %1$s (esperado %2$s). Importe o disco certo.</string>
     <string name="games_status_version_mismatch">Versão/região do default.xex diferente da suportada: o jogo pode fechar ao abrir.</string>
+    <string name="ds3_title">Dark Souls III</string>
+    <string name="ds3_not_installed">Dark Souls III roda no DS3 Recomp, um app à parte (port do PS4, GPL-3.0) que recompila o jogo no próprio aparelho. Instale-o pela página de releases e importe nele os seus PKGs do DS3 (CUSA07439, versão 1.00). Depois, este botão abre o jogo.</string>
+    <string name="ds3_not_adreno">O DS3 Recomp só foi testado em GPUs Adreno (Snapdragon) com Turnip; nesta GPU ele provavelmente não roda.</string>
+    <string name="ds3_open_releases">Abrir releases</string>
 </resources>

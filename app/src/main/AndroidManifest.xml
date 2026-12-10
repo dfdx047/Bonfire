@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- DS3 Recomp: o chip DS3 do launcher precisa ver se o app esta instalado (visibilidade de pacotes, API 30+). -->
+    <queries>
+        <package android:name="com.ds3recomp.android" />
+    </queries>
     <application
         android:name=".BonfireApp"
         android:label="@string/app_name"

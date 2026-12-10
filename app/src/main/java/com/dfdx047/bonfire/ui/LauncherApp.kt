@@ -508,6 +508,7 @@ private fun SettingsTopBar(
                 onClick = { onSelectGame(SoulsGame.DS2) },
                 label = { Text("DS2", maxLines = 1) },
             )
+            Ds3Chip()
         }
         Spacer(Modifier.width(6.dp))
     }
