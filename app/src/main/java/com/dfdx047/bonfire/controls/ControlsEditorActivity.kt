@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -49,21 +51,37 @@ import kotlin.math.roundToInt
 class ControlsEditorActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.dfdx047.bonfire.data.AppPaths.init(this)
         val prefs = LauncherPrefs(this)
+        // Aberto de dentro do jogo: o jogo que chamou; da launcher: o jogo escolhido.
+        val game = intent?.getStringExtra(EXTRA_GAME)?.let { SoulsGame.byId(it) } ?: prefs.selectedGame
         setContent {
             DarkSoulsTheme(prefs.themeMode, prefs.darkMode) {
-                ControlsEditorContent(prefs = prefs, onClose = { finish() })
+                ControlsEditorContent(prefs = prefs, initialGame = game, onClose = { finish() })
             }
         }
     }
+
+    companion object {
+        const val EXTRA_GAME = "com.dfdx047.bonfire.EDITOR_GAME"
+    }
 }
 
+/** Os jogos que o editor alterna: DS1 e DS2 dividem os layouts (Xbox 360); o DS3 (PS4) tem os seus. */
+private fun editorGames(): List<SoulsGame> =
+    if (com.dfdx047.bonfire.BuildConfig.HAS_DS3) listOf(SoulsGame.DS1, SoulsGame.DS2, SoulsGame.DS3) else listOf(SoulsGame.DS1, SoulsGame.DS2)
+
 @Composable
-private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
+private fun ControlsEditorContent(prefs: LauncherPrefs, initialGame: SoulsGame, onClose: () -> Unit) {
     var kind by remember { mutableStateOf(LayoutKind.GAMEPLAY) }
-    var previewGame by remember { mutableStateOf(prefs.selectedGame) }
-    var elements by remember(kind) { mutableStateOf(ControlLayoutStore.load(kind).elements) }
-    var selectedId by remember(kind) { mutableStateOf<String?>(null) }
+    var previewGame by remember { mutableStateOf(if (initialGame == SoulsGame.DS1_PC) SoulsGame.DS1 else initialGame) }
+    val group = LayoutGroup.of(previewGame)
+    var elements by remember(kind, group) { mutableStateOf(ControlLayoutStore.load(kind, previewGame).elements) }
+    var selectedId by remember(kind, group) { mutableStateOf<String?>(null) }
+    var addOpen by remember { mutableStateOf(false) }
+    // A barra de ferramentas cobre o topo, onde ficam BACK/START (e o TOUCHPAD/OPTIONS do DS3): o botao ⇅ a leva para
+    // baixo (e a de ajuste do botao para cima) para poder arrastar o que estiver embaixo dela.
+    var barTop by remember { mutableStateOf(true) }
 
     val selected = elements.firstOrNull { it.id == selectedId }
     val density = LocalDensity.current
@@ -102,8 +120,13 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
         // Alcas de arraste transparentes sobre cada elemento
         elements.forEach { el ->
             val pxSize = with(density) { el.sizeDp.dp.toPx() }
+            // DS3: touchpad e OPTIONS sao pilulas largas (TouchControlsView): a alca tem a largura da pilula
+            val pill = group == LayoutGroup.DS3 && el.kind == ElementKind.BUTTON &&
+                (el.inputs.firstOrNull() == PadInput.BACK || el.inputs.firstOrNull() == PadInput.START)
+            val wMul = if (pill) 2.6f else 1f
+            val pxW = pxSize * wMul
             val isSel = el.id == selectedId
-            val shape = if (el.kind == ElementKind.LOOK) RoundedCornerShape(16.dp) else CircleShape
+            val shape = if (el.kind == ElementKind.LOOK || pill) RoundedCornerShape(16.dp) else CircleShape
             val bg = when {
                 !el.visible -> Color(0x28FFFFFF)
                 el.kind == ElementKind.LOOK -> Color(0x16FFA24A)
@@ -121,11 +144,11 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
                 Modifier
                     .offset {
                         IntOffset(
-                            (el.x * maxW - pxSize / 2f).roundToInt(),
+                            (el.x * maxW - pxW / 2f).roundToInt(),
                             (el.y * maxH - pxSize / 2f).roundToInt(),
                         )
                     }
-                    .size(el.sizeDp.dp)
+                    .size(width = (el.sizeDp * wMul).dp, height = el.sizeDp.dp)
                     .background(bg, shape)
                     .border(if (isSel) 2.dp else 1.dp, border, shape)
                     .pointerInput(el.id, maxW, maxH) {
@@ -161,7 +184,7 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
         // Barra superior
         Row(
             Modifier
-                .align(Alignment.TopCenter)
+                .align(if (barTop) Alignment.TopCenter else Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(BonfireColors.StoneDark.copy(alpha = 0.90f))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -169,12 +192,15 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.editor_title), color = BonfireColors.Parchment, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { barTop = !barTop }) { Text("⇅", fontSize = 13.sp) }
             OutlinedButton(onClick = {
-                previewGame = if (previewGame == SoulsGame.DS1) SoulsGame.DS2 else SoulsGame.DS1
+                // DS1 -> DS2 -> DS3: ao trocar de grupo (Xbox 360 <-> DS3) o editor carrega os layouts do outro jogo
+                val games = editorGames()
+                previewGame = games[(games.indexOf(previewGame).coerceAtLeast(0) + 1) % games.size]
             }) {
                 Text(
-                    if (previewGame == SoulsGame.DS1) "DS1" else "DS2",
-                    color = if (previewGame == SoulsGame.DS1) BonfireColors.Ember else Color(0xFFB8C4E0),
+                    when (previewGame) { SoulsGame.DS2 -> "DS2"; SoulsGame.DS3 -> "DS3"; else -> "DS1" },
+                    color = when (previewGame) { SoulsGame.DS2 -> Color(0xFFB8C4E0); SoulsGame.DS3 -> Color(0xFFE0C9A0); else -> BonfireColors.Ember },
                     fontSize = 11.sp,
                 )
             }
@@ -183,12 +209,31 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
                     Text(k.name, color = if (k == kind) BonfireColors.Ember else BonfireColors.Ash, fontSize = 11.sp)
                 }
             }
+            Box {
+                OutlinedButton(onClick = { addOpen = true }) { Text("+", fontSize = 13.sp) }
+                DropdownMenu(expanded = addOpen, onDismissRequest = { addOpen = false }) {
+                    // Um botao a mais para qualquer entrada (ex.: um segundo ataque ou o touchpad do DS3 em outro canto)
+                    PadInput.entries.forEach { input ->
+                        DropdownMenuItem(
+                            text = { Text(if (group == LayoutGroup.DS3) SoulsControls.ps4Label(input) else input.name) },
+                            onClick = {
+                                addOpen = false
+                                val id = "add_${input.name.lowercase()}_${System.currentTimeMillis() % 100000}"
+                                val label = if (group == LayoutGroup.DS3) SoulsControls.ps4Label(input) else input.name
+                                val icon = if (group == LayoutGroup.DS3 && input == PadInput.BACK) ActionIcon.TOUCHPAD else SoulsControls.inferIcon(setOf(input))
+                                elements = elements + ControlElement(id, ElementKind.BUTTON, setOf(input), label, 0.5f, 0.5f, 52f, icon = icon)
+                                selectedId = id
+                            },
+                        )
+                    }
+                }
+            }
             OutlinedButton(onClick = {
-                elements = SoulsControls.defaultLayout(kind).elements
+                elements = SoulsControls.defaultLayout(kind, previewGame).elements
                 selectedId = null
             }) { Text(stringResource(R.string.reset), fontSize = 11.sp) }
             Button(onClick = {
-                ControlLayoutStore.save(ControlLayout(elements, kind))
+                ControlLayoutStore.save(ControlLayout(elements, kind), previewGame)
                 onClose()
             }) { Text(stringResource(R.string.editor_save), fontSize = 11.sp) }
         }
@@ -197,7 +242,7 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
         if (selected != null) {
             Row(
                 Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(if (barTop) Alignment.BottomCenter else Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(BonfireColors.StoneDark.copy(alpha = 0.92f))
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -221,6 +266,12 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
                         elements = elements.map { if (it.id == selected.id) it.copy(visible = vis) else it }
                     },
                 )
+                if (selected.id.startsWith("add_")) {
+                    OutlinedButton(onClick = {
+                        elements = elements.filterNot { it.id == selected.id }
+                        selectedId = null
+                    }) { Text("Remover", fontSize = 11.sp) }
+                }
             }
         } else {
             Text(
@@ -228,8 +279,8 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, onClose: () -> Unit) {
                 color = BonfireColors.Ash,
                 fontSize = 12.sp,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp),
+                    .align(if (barTop) Alignment.BottomCenter else Alignment.TopCenter)
+                    .padding(vertical = 10.dp),
             )
         }
     }

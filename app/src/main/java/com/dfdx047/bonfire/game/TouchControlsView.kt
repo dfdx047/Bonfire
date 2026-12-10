@@ -347,14 +347,43 @@ class TouchControlsView(context: Context) : View(context) {
     private fun isMenuLayout(): Boolean = layout.kind == LayoutKind.MENU
 
     private fun isMenuPill(el: ControlElement): Boolean {
-        if (!isMenuLayout() || el.kind != ElementKind.BUTTON) return false
+        if (el.kind != ElementKind.BUTTON) return false
         val first = el.inputs.firstOrNull() ?: return false
+        // DS3: touchpad e OPTIONS sao pilulas em todos os layouts (como os botoes largos do DualShock 4)
+        if (game == SoulsGame.DS3 && (first == PadInput.BACK || first == PadInput.START)) return true
+        if (!isMenuLayout()) return false
         return first == PadInput.LB || first == PadInput.RB ||
             first == PadInput.LT || first == PadInput.RT ||
             first == PadInput.BACK || first == PadInput.START
     }
 
-    private fun menuPillHalfSize(r: Float): Pair<Float, Float> = (r * 1.52f) to (r * 0.78f)
+    private fun menuPillTextSize(hh: Float): Float = (hh * 0.82f).coerceIn(dp(9.5f), dp(13.5f))
+
+    /** Meia largura e meia altura da pilula; a largura cresce com o rotulo (TOUCHPAD, OPTIONS no DS3). */
+    private fun menuPillHalfSize(el: ControlElement, r: Float): Pair<Float, Float> {
+        val hh = r * 0.78f
+        var hw = r * 1.52f
+        if (game == SoulsGame.DS3) {
+            badgePaint.textSize = menuPillTextSize(hh)
+            hw = maxOf(hw, badgePaint.measureText(menuPillLabel(el)) * 0.5f + hh * 0.7f)
+        }
+        return hw to hh
+    }
+
+    private fun menuPillLabel(el: ControlElement): String {
+        val first = el.inputs.firstOrNull()
+        val sym = first?.let { symbolFor(it, if (style.iconic) badgeAsStyle() else style) } ?: el.label
+        if (game == SoulsGame.DS3 && (first == PadInput.BACK || first == PadInput.START)) return sym
+        return when (first) {
+            PadInput.LT -> "« $sym"
+            PadInput.LB -> "◀ $sym"
+            PadInput.RB -> "$sym ▶"
+            PadInput.RT -> "$sym »"
+            PadInput.BACK -> "? $sym"
+            PadInput.START -> "☰ $sym"
+            else -> sym
+        }
+    }
 
     private fun drawMenuPillButton(
         canvas: Canvas,
@@ -366,7 +395,7 @@ class TouchControlsView(context: Context) : View(context) {
         pressed: Boolean,
     ) {
         val p = palette
-        val (hw, hh) = menuPillHalfSize(r)
+        val (hw, hh) = menuPillHalfSize(el, r)
         val corner = hh
         rectF.set(cx - hw, cy - hh, cx + hw, cy + hh)
 
@@ -384,19 +413,9 @@ class TouchControlsView(context: Context) : View(context) {
         )
         canvas.drawRoundRect(rectF, corner, corner, strokePaint)
 
-        val first = el.inputs.firstOrNull()
-        val sym = first?.let { symbolFor(it, if (style.iconic) badgeAsStyle() else style) } ?: el.label
-        val label = when (first) {
-            PadInput.LT -> "« $sym"
-            PadInput.LB -> "◀ $sym"
-            PadInput.RB -> "$sym ▶"
-            PadInput.RT -> "$sym »"
-            PadInput.BACK -> "? $sym"
-            PadInput.START -> "☰ $sym"
-            else -> sym
-        }
+        val label = menuPillLabel(el)
         badgePaint.color = withAlpha(if (pressed) p.pressedIcon else p.iconColor, if (pressed) 255 else (alpha * 0.92f).toInt())
-        badgePaint.textSize = (hh * 0.82f).coerceIn(dp(9.5f), dp(13.5f))
+        badgePaint.textSize = menuPillTextSize(hh)
         val fm = badgePaint.fontMetrics
         val baseline = cy - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(label, cx, baseline, badgePaint)
@@ -785,6 +804,13 @@ class TouchControlsView(context: Context) : View(context) {
                 canvas.drawPath(path, iconStrokePaint)
             }
 
+            ActionIcon.TOUCHPAD -> {
+                // Touchpad do DualShock 4: retangulo largo com a divisao central
+                rectF.set(cx - s * 0.62f, cy - s * 0.36f, cx + s * 0.62f, cy + s * 0.36f)
+                canvas.drawRoundRect(rectF, s * 0.16f, s * 0.16f, iconStrokePaint)
+                canvas.drawLine(cx, cy - s * 0.36f, cx, cy - s * 0.12f, iconStrokePaint)
+            }
+
             ActionIcon.MENU_HELP -> {
                 badgePaint.color = color
                 badgePaint.textSize = (s * 1.45f).coerceIn(dp(11f), dp(20f))
@@ -942,6 +968,7 @@ class TouchControlsView(context: Context) : View(context) {
     private fun badgeFor(el: ControlElement): String? {
         if (badge == ButtonBadge.NONE) return null
         val first = el.inputs.firstOrNull() ?: return null
+        if (game == SoulsGame.DS3) return SoulsControls.ps4Label(first)
         val s = when (badge) {
             ButtonBadge.XBOX -> ControlStyle.XBOX
             ButtonBadge.PLAYSTATION -> ControlStyle.PLAYSTATION
@@ -951,7 +978,8 @@ class TouchControlsView(context: Context) : View(context) {
         return symbolFor(first, s)
     }
 
-    private fun symbolFor(input: PadInput, s: ControlStyle): String = when (s) {
+    // DS3 (PS4): sempre os rotulos do DualShock 4, qualquer que seja o estilo escolhido para o DS1/DS2.
+    private fun symbolFor(input: PadInput, s: ControlStyle): String = if (game == SoulsGame.DS3) SoulsControls.ps4Label(input) else when (s) {
         ControlStyle.PLAYSTATION -> when (input) {
             PadInput.A -> "✕"
             PadInput.B -> "○"
@@ -1001,7 +1029,7 @@ class TouchControlsView(context: Context) : View(context) {
                 continue
             }
             if (isMenuPill(el)) {
-                val (hw, hh) = menuPillHalfSize(r)
+                val (hw, hh) = menuPillHalfSize(el, r)
                 val padX = dp(8f)
                 val padY = dp(8f)
                 if (abs(x - cx) <= hw + padX && abs(y - cy) <= hh + padY) {

@@ -276,7 +276,9 @@ class GameOverlay(
 
                 override fun onOpenControlsEditor() {
                     closeSideMenu()
-                    activity.startActivity(Intent(activity, ControlsEditorActivity::class.java))
+                    activity.startActivity(
+                        Intent(activity, ControlsEditorActivity::class.java).putExtra(ControlsEditorActivity.EXTRA_GAME, game.id),
+                    )
                 }
 
                 override fun onExportLogs() {
@@ -431,7 +433,7 @@ class GameOverlay(
     private fun switchLayoutFast(kind: LayoutKind) {
         currentKind = kind
         val v = touchView ?: return
-        v.layout = cachedLayouts.getOrPut(kind) { ControlLayoutStore.load(kind) }
+        v.layout = cachedLayouts.getOrPut(kind) { ControlLayoutStore.load(kind, game) }
         overlayState?.currentLayout = kind
         updateLayoutBadge()
     }
@@ -448,7 +450,7 @@ class GameOverlay(
     fun reloadAppearance() {
         val v = touchView ?: return
         cachedLayouts.clear()
-        LayoutKind.entries.forEach { k -> cachedLayouts[k] = ControlLayoutStore.load(k) }
+        LayoutKind.entries.forEach { k -> cachedLayouts[k] = ControlLayoutStore.load(k, game) }
         v.layout = cachedLayouts.getValue(currentKind)
         v.style = prefs.controlStyle
         v.badge = prefs.buttonBadge

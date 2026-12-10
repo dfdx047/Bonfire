@@ -1,6 +1,7 @@
 package com.dfdx047.bonfire.controls
 
 import com.dfdx047.bonfire.data.AppPaths
+import com.dfdx047.bonfire.data.SoulsGame
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +38,7 @@ enum class ActionIcon {
     MENU_PAGE_PREV,// LT: pagina / rotacao esquerda
     MENU_PAGE_NEXT,// RT: pagina / rotacao direita
     MENU_HELP,     // BACK: ajuda / explicacao
+    TOUCHPAD,      // DS3: touchpad do DualShock 4 (menu de gestos)
 }
 
 data class ControlElement(
@@ -155,6 +157,51 @@ object SoulsControls {
         LayoutKind.FULL -> defaultFull()
     }
 
+    /** O layout padrao do jogo: DS1/DS2 (Xbox 360) usam os de sempre; o DS3 (PS4) tem os seus, com rotulos do
+     *  DualShock 4 e o touchpad (BACK do pad virtual = touchpad no Ds3Pad, que abre os gestos). */
+    fun defaultLayout(kind: LayoutKind, game: SoulsGame?): ControlLayout =
+        if (game == SoulsGame.DS3) ds3Layout(kind) else defaultLayout(kind)
+
+    /** Rotulo do DualShock 4 para uma entrada do pad virtual (A=cruz, B=circulo, X=quadrado, Y=triangulo). */
+    fun ps4Label(input: PadInput): String = when (input) {
+        PadInput.A -> "✕"
+        PadInput.B -> "○"
+        PadInput.X -> "□"
+        PadInput.Y -> "△"
+        PadInput.LB -> "L1"
+        PadInput.RB -> "R1"
+        PadInput.LT -> "L2"
+        PadInput.RT -> "R2"
+        PadInput.BACK -> "TOUCHPAD"
+        PadInput.START -> "OPTIONS"
+        else -> input.name
+    }
+
+    /** Os layouts do DS3: as mesmas posicoes dos do DS1/DS2, rotulos de PS4, o touchpad no centro do topo
+     *  (onde fica no DualShock 4) e o OPTIONS a direita dele. */
+    private fun ds3Layout(kind: LayoutKind): ControlLayout {
+        val base = defaultLayout(kind)
+        val els = base.elements.map { el ->
+            val first = el.inputs.firstOrNull()
+            when {
+                el.kind != ElementKind.BUTTON || first == null -> el
+                first == PadInput.BACK -> el.copy(
+                    id = if (kind == LayoutKind.MENU) "m_touchpad" else if (kind == LayoutKind.FULL) "u_touchpad" else "touchpad",
+                    label = ps4Label(first), icon = ActionIcon.TOUCHPAD,
+                    x = if (kind == LayoutKind.MENU) 0.43f else 0.44f,
+                    sizeDp = if (kind == LayoutKind.MENU) el.sizeDp else 36f,
+                )
+                first == PadInput.START -> el.copy(
+                    label = ps4Label(first),
+                    x = if (kind == LayoutKind.MENU) 0.57f else 0.60f,
+                    sizeDp = if (kind == LayoutKind.MENU) el.sizeDp else 36f,
+                )
+                else -> el.copy(label = ps4Label(first))
+            }
+        }
+        return ControlLayout(els, kind)
+    }
+
     fun inferIcon(inputs: Set<PadInput>): ActionIcon = when (inputs.firstOrNull()) {
         PadInput.RB -> ActionIcon.LIGHT_ATTACK
         PadInput.RT -> ActionIcon.HEAVY_ATTACK
@@ -172,21 +219,31 @@ object SoulsControls {
     }
 }
 
+/** Os layouts salvos: DS1 e DS2 dividem os mesmos arquivos (como sempre); o DS3 tem os seus (layout_ds3_*). */
+enum class LayoutGroup { SOULS_360, DS3;
+    companion object {
+        fun of(game: SoulsGame?): LayoutGroup = if (game == SoulsGame.DS3) DS3 else SOULS_360
+    }
+}
+
 object ControlLayoutStore {
-    private fun fileFor(kind: LayoutKind): File = when (kind) {
-        LayoutKind.GAMEPLAY -> AppPaths.controlsFile
-        LayoutKind.MENU -> AppPaths.controlsMenuFile
-        LayoutKind.FULL -> AppPaths.controlsFullFile
+    private fun fileFor(kind: LayoutKind, game: SoulsGame? = null): File = when (LayoutGroup.of(game)) {
+        LayoutGroup.DS3 -> File(AppPaths.controlsDir, "layout_ds3_${kind.name.lowercase()}_v1.json")
+        LayoutGroup.SOULS_360 -> when (kind) {
+            LayoutKind.GAMEPLAY -> AppPaths.controlsFile
+            LayoutKind.MENU -> AppPaths.controlsMenuFile
+            LayoutKind.FULL -> AppPaths.controlsFullFile
+        }
     }
 
-    fun load(kind: LayoutKind = LayoutKind.GAMEPLAY): ControlLayout {
-        val f = fileFor(kind)
-        if (!f.isFile) return SoulsControls.defaultLayout(kind)
+    fun load(kind: LayoutKind = LayoutKind.GAMEPLAY, game: SoulsGame? = null): ControlLayout {
+        val f = fileFor(kind, game)
+        if (!f.isFile) return SoulsControls.defaultLayout(kind, game)
         return runCatching {
             val root = JSONObject(f.readText())
             val version = root.optInt("version", 1)
             if (version < ControlLayout.LAYOUT_VERSION) {
-                return SoulsControls.defaultLayout(kind)
+                return SoulsControls.defaultLayout(kind, game)
             }
             val arr = root.getJSONArray("elements")
             val list = buildList {
@@ -220,11 +277,11 @@ object ControlLayoutStore {
                 }
             }
             ControlLayout(list, kind, version)
-        }.getOrElse { SoulsControls.defaultLayout(kind) }
+        }.getOrElse { SoulsControls.defaultLayout(kind, game) }
     }
 
-    fun save(layout: ControlLayout) {
-        val f = fileFor(layout.kind)
+    fun save(layout: ControlLayout, game: SoulsGame? = null) {
+        val f = fileFor(layout.kind, game)
         f.parentFile?.mkdirs()
         val arr = JSONArray()
         for (el in layout.elements) {
@@ -251,11 +308,11 @@ object ControlLayoutStore {
         f.writeText(root.toString(2))
     }
 
-    fun reset(kind: LayoutKind) {
-        fileFor(kind).delete()
+    fun reset(kind: LayoutKind, game: SoulsGame? = null) {
+        fileFor(kind, game).delete()
     }
 
     fun resetAll() {
-        LayoutKind.entries.forEach { fileFor(it).delete() }
+        LayoutKind.entries.forEach { fileFor(it).delete(); fileFor(it, SoulsGame.DS3).delete() }
     }
 }
