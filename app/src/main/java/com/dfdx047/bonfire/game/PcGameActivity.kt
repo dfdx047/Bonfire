@@ -401,7 +401,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             val gameDir = AppPaths.gameDir(game).absolutePath
             Thread({
                 try {
-                    System.loadLibrary("dxvk_android")
+                    // O libds1pc escolhe e abre o DXVK (1.9.2b ou 2.7.1) no boot; ver ds1_d3d9.cpp.
                     System.loadLibrary("ds1pc")
                     libLoaded = true
                     nativeReady = true

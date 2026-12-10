@@ -38,8 +38,9 @@ val buildDs2 = !uiOnly && (project.findProperty("ds.buildDs2") as String?) == "t
 val march = (project.findProperty("ds.march") as String?) ?: "armv8-a"
 // DS1 PC (DFDRecomp + DXVK): -Pds.buildDs1Pc=true compila pc/ (CMake proprio) e empacota libds1pc.so +
 // libdxvk_android.so a partir de app/build/generated/ds1pc-jniLibs. Sem a flag o APK nao leva o DS1 PC.
-// DXVK do DS1 PC: "1" = dxvk-native 1.9.2b (Vulkan 1.1, padrao), "2" = DXVK 2.7.1 (Vulkan 1.3 + maintenance5).
-val dxvkVariant = (project.findProperty("ds.dxvk") as String?) ?: "1"
+// DXVK do DS1 PC: "auto" (padrao) empacota os dois e o runtime escolhe no boot (2.7.1 com Vulkan 1.3 +
+// VK_KHR_maintenance5, senao 1.9.2b); "1" = so dxvk-native 1.9.2b (Vulkan 1.1); "2" = so DXVK 2.7.1.
+val dxvkVariant = (project.findProperty("ds.dxvk") as String?) ?: "auto"
 val buildDs1Pc = (project.findProperty("ds.buildDs1Pc") as String?) == "true" &&
     rootProject.file("pc/generated/dfd_gen_table.cpp").isFile
 val ds1PcJniDir = layout.buildDirectory.dir("generated/ds1pc-jniLibs")
@@ -192,21 +193,31 @@ tasks.configureEach {
 // ---- DS1 PC: build nativo separado (pc/CMakeLists.txt + DXVK 2.7.1) ----
 if (buildDs1Pc) {
     val pcBuildDir = rootProject.file("pc/build/android-arm64")
-    // -Pds.dxvk=1 (padrao): dxvk-native 1.9.2b, Vulkan 1.1, roda em Mali sem maintenance5 (RG Cube) e no Mi A3.
-    // -Pds.dxvk=2: DXVK 2.7.1, exige Vulkan 1.3 + VK_KHR_maintenance5.
-    val dxvkPort = if (dxvkVariant == "2") "dxvk2_android" else "dxvk_android"
-    val dxvkLib = rootProject.file(
-        if (dxvkVariant == "2") "pc/build/dxvk2-mali/build/libdxvk_android.so" else "pc/build/dxvk1/build/libdxvk_android.so",
-    )
-    val buildDxvkAndroid = tasks.register<Exec>("buildDxvkAndroid") {
-        description = "Compila libdxvk_android.so (pc/ports/$dxvkPort/build.sh)"
-        onlyIf { !dxvkLib.isFile }
+    // dxvk-native 1.9.2b (Vulkan 1.1) roda em Mali sem maintenance5 (RG Cube) e no Mi A3; o DXVK 2.7.1 exige
+    // Vulkan 1.3 + VK_KHR_maintenance5. No APK: libdxvk_android.so (1.9.2b) e libdxvk2_android.so (2.7.1).
+    val dxvk1Lib = rootProject.file("pc/build/dxvk1/build/libdxvk_android.so")
+    val dxvk2Lib = rootProject.file("pc/build/dxvk2-mali/build/libdxvk_android.so")
+    // (lib compilada, nome no APK)
+    val dxvkLibs = buildList {
+        if (dxvkVariant != "2") add(dxvk1Lib to "libdxvk_android.so")
+        if (dxvkVariant != "1") add(dxvk2Lib to (if (dxvkVariant == "2") "libdxvk_android.so" else "libdxvk2_android.so"))
+    }
+    val buildDxvk1 = tasks.register<Exec>("buildDxvkAndroid") {
+        description = "Compila o dxvk-native 1.9.2b (pc/ports/dxvk_android/build.sh)"
+        onlyIf { dxvkVariant != "2" && !dxvk1Lib.isFile }
         workingDir = rootProject.projectDir
         environment("ANDROID_NDK", android.ndkDirectory.absolutePath)
-        commandLine("bash", "pc/ports/$dxvkPort/build.sh")
+        commandLine("bash", "pc/ports/dxvk_android/build.sh")
+    }
+    val buildDxvk2 = tasks.register<Exec>("buildDxvk2Android") {
+        description = "Compila o DXVK 2.7.1 (pc/ports/dxvk2_android/build.sh)"
+        onlyIf { dxvkVariant != "1" && !dxvk2Lib.isFile }
+        workingDir = rootProject.projectDir
+        environment("ANDROID_NDK", android.ndkDirectory.absolutePath)
+        commandLine("bash", "pc/ports/dxvk2_android/build.sh")
     }
     val configureDs1Pc = tasks.register<Exec>("configureDs1PcNative") {
-        dependsOn(buildDxvkAndroid)
+        dependsOn(buildDxvk1, buildDxvk2)
         onlyIf { !File(pcBuildDir, "build.ninja").isFile }
         workingDir = rootProject.projectDir
         commandLine(
@@ -228,15 +239,16 @@ if (buildDs1Pc) {
     val stripDs1PcLibs = tasks.register("stripDs1PcLibs") {
         dependsOn(buildDs1PcNative)
         val outDir = ds1PcJniDir.map { it.dir("arm64-v8a") }
-        inputs.files(File(pcBuildDir, "libds1pc.so"), dxvkLib)
+        inputs.files(listOf(File(pcBuildDir, "libds1pc.so")) + dxvkLibs.map { it.first })
+        inputs.property("dxvkVariant", dxvkVariant)
         outputs.dir(outDir)
         doLast {
             val strip = File(android.ndkDirectory, "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip")
-            val dst = outDir.get().asFile.apply { mkdirs() }
-            for (src in listOf(File(pcBuildDir, "libds1pc.so"), dxvkLib)) {
+            val dst = outDir.get().asFile.apply { deleteRecursively(); mkdirs() }
+            for ((src, name) in listOf(File(pcBuildDir, "libds1pc.so") to "libds1pc.so") + dxvkLibs) {
                 val p = ProcessBuilder(strip.absolutePath, "--strip-unneeded", "-o",
-                    File(dst, src.name).absolutePath, src.absolutePath).inheritIO().start()
-                check(p.waitFor() == 0) { "llvm-strip falhou para ${src.name}" }
+                    File(dst, name).absolutePath, src.absolutePath).inheritIO().start()
+                check(p.waitFor() == 0) { "llvm-strip falhou para $name" }
             }
         }
     }

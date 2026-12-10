@@ -6,6 +6,7 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #include <adrenotools/driver.h>
+#include <vulkan/vulkan_core.h>
 #define D3DLOGI(fmt, ...) do { if (!::ds1::g_ds1_debug) break; __android_log_print(ANDROID_LOG_INFO,  "DS1PC", fmt, ##__VA_ARGS__); std::fprintf(stderr, "[DS1-D3D9] " fmt "\n", ##__VA_ARGS__); } while(0)
 #define D3DLOGE(fmt, ...) do { __android_log_print(ANDROID_LOG_ERROR, "DS1PC", fmt, ##__VA_ARGS__); std::fprintf(stderr, "[DS1-D3D9-ERR] " fmt "\n", ##__VA_ARGS__); } while(0)
 #else
@@ -20,6 +21,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <string>
+#include <unistd.h>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -154,12 +157,95 @@ static void* open_custom_vulkan_driver() {
     D3DLOGI("Vulkan custom driver carregado via adrenotools: %s%s (gipa=%p)", ddir.c_str(), driver_name, gipa);
     return gipa;
 }
+
+// Escolha do DXVK (DS1_PC_DXVK=auto|1|2, padrao auto). O APK leva o dxvk-native 1.9.2b
+// (libdxvk_android.so, Vulkan 1.1) e o DXVK 2.7.1 (libdxvk2_android.so, Vulkan 1.3 + VK_KHR_maintenance5).
+// No auto, o 2.7.1 so e usado se o driver (o alternativo, se houver) tiver Vulkan 1.3 e maintenance5 e a GPU
+// nao for um Adreno 6xx de entrada: no Mi A3 (Adreno 610 + Turnip) o 2.7.1 dava 10,3 FPS contra 12,8 do
+// 1.9.2b; no RP5 (Adreno 650 + Turnip) dava +6%; no RG Cube (Mali-G57, sem maintenance5) dava crash.
+static bool vulkan_supports_dxvk2(void* custom_gipa, std::string& why) {
+    void* sys = nullptr;
+    auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(custom_gipa);
+    if (!gipa) {
+        sys = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+        if (sys) gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(sys, "vkGetInstanceProcAddr"));
+    }
+    if (!gipa) { why = "sem vkGetInstanceProcAddr"; return false; }
+    bool ok = false;
+    uint32_t inst_ver = VK_API_VERSION_1_0;
+    if (auto enum_ver = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(gipa(nullptr, "vkEnumerateInstanceVersion"))) {
+        enum_ver(&inst_ver);
+    }
+    auto create = reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance"));
+    VkInstance inst = VK_NULL_HANDLE;
+    if (inst_ver < VK_API_VERSION_1_3) {
+        why = "instancia Vulkan < 1.3";
+    } else if (!create) {
+        why = "sem vkCreateInstance";
+    } else {
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.pApplicationName = "ds1pc-dxvk-probe";
+        app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ci.pApplicationInfo = &app;
+        if (create(&ci, nullptr, &inst) != VK_SUCCESS) { inst = VK_NULL_HANDLE; why = "vkCreateInstance falhou"; }
+    }
+    if (inst) {
+        auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(gipa(inst, "vkDestroyInstance"));
+        auto enum_pd = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(inst, "vkEnumeratePhysicalDevices"));
+        auto get_props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(gipa(inst, "vkGetPhysicalDeviceProperties"));
+        auto enum_ext = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+            gipa(inst, "vkEnumerateDeviceExtensionProperties"));
+        uint32_t n = 1;
+        VkPhysicalDevice pd = VK_NULL_HANDLE;
+        if (enum_pd && get_props && enum_ext && enum_pd(inst, &n, &pd) >= 0 && n && pd) {
+            VkPhysicalDeviceProperties props{};
+            get_props(pd, &props);
+            uint32_t ne = 0;
+            enum_ext(pd, nullptr, &ne, nullptr);
+            std::vector<VkExtensionProperties> exts(ne);
+            if (ne) enum_ext(pd, nullptr, &ne, exts.data());
+            bool m5 = false;
+            for (const auto& e : exts) m5 |= std::strcmp(e.extensionName, "VK_KHR_maintenance5") == 0;
+            int adreno = 0;
+            if (const char* a = std::strstr(props.deviceName, "Adreno (TM) ")) adreno = std::atoi(a + 12);
+            char buf[256];
+            std::snprintf(buf, sizeof(buf), "%s, Vulkan %u.%u, maintenance5=%d", props.deviceName,
+                          VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), m5 ? 1 : 0);
+            why = buf;
+            if (props.apiVersion < VK_API_VERSION_1_3) why += " (precisa 1.3)";
+            else if (!m5) why += " (sem maintenance5)";
+            else if (adreno >= 600 && adreno < 630) why += " (Adreno 6xx de entrada: 1.9.2b e mais rapido)";
+            else ok = true;
+        } else {
+            why = "nenhuma GPU Vulkan";
+        }
+        if (destroy) destroy(inst, nullptr);
+    }
+    if (sys) dlclose(sys);
+    return ok;
+}
 #endif
 
 void ensure_dxvk_loaded() {
     if (g_dxvk_dl) return;
 #ifdef __ANDROID__
-    const char* candidates[] = { "libdxvk_android.so", nullptr };
+    void* custom_gipa = open_custom_vulkan_driver();
+    std::string dxvk2_path;
+    if (const char* d = std::getenv("REX_NATIVE_LIB_DIR"); d && *d) {
+        dxvk2_path = std::string(d) + "/libdxvk2_android.so";
+        if (access(dxvk2_path.c_str(), R_OK) != 0) dxvk2_path.clear();
+    }
+    const char* want = std::getenv("DS1_PC_DXVK");
+    const std::string mode = (want && *want) ? want : "auto";
+    bool use2 = false;
+    if (!dxvk2_path.empty() && mode != "1") {
+        std::string why;
+        const bool fits = vulkan_supports_dxvk2(custom_gipa, why);
+        use2 = (mode == "2") || fits;
+        D3DLOGI("DXVK: modo %s, %s -> %s", mode.c_str(), why.c_str(), use2 ? "2.7.1" : "1.9.2b");
+    }
+    const char* candidates[] = { use2 ? dxvk2_path.c_str() : "libdxvk_android.so", "libdxvk_android.so", nullptr };
 #else
     // Build host (Linux): DS1_DXVK_D3D9_LIB aponta para uma libdxvk_d3d9.so nativa; senao usa o loader padrao.
     const char* env_lib = std::getenv("DS1_DXVK_D3D9_LIB");
@@ -173,7 +259,7 @@ void ensure_dxvk_loaded() {
         g_dxvk_dl = dlopen(candidates[i], RTLD_NOW | RTLD_LOCAL);
         if (g_dxvk_dl) {
 #ifdef __ANDROID__
-            if (void* custom_gipa = open_custom_vulkan_driver()) {
+            if (custom_gipa) {
                 auto set_gipa = reinterpret_cast<DxvkAndroidSetGipaFn>(dlsym(g_dxvk_dl, "dxvkAndroidSetInstanceProcAddr"));
                 if (set_gipa) {
                     set_gipa(custom_gipa);
