@@ -87,7 +87,7 @@ DXVK_FI, e mais workarounds de Mali do que os dois. O que vale portar:
 
 | # | Técnica | Origem | Estado no Bonfire |
 |---|---|---|---|
-| 1 | Fixação automática também em SoCs 1+3+4 (um só núcleo prime) | achado no levantamento | **Feito no 0212**: Poco, RG Cube e RP5 não fixavam a `GPU_Commands` em nada |
+| 1 | Fixação automática também em SoCs 1+3+4 (um só núcleo prime) | achado no levantamento | **Feito no 0212**: Poco, RG Cube e RP5 não fixavam a `GPU_Commands` em nada. Validado no Poco: `GPU Commands` e as 6 `Vulkan Pipeline` em 4-7 (3×996 + 1024) |
 | 2 | Threads de compilação de pipeline com prioridade baixa | gow3 `vk_pipeline_cache.cpp:510-542` | **Feito no 0212** (`vulkan_pipeline_creation_nice=10`). No Mi A3, com o cache de shaders frio e 60 s no mundo: 19,6 FPS com nice 0 e 19,8 com nice 10 (neutro); a quantidade de threads (6) não mudou |
 | 3 | `SCHED_IDLE` (ou nice 19) para threads especulativas e para o salvamento de cache | gow3 `gow3_threads.h:47-52` | Não |
 | 4 | `vulkan_bounded_fence_collection=true` no Turnip (A/B) | gow3 `vk_scheduler.cpp:415-433` | Existe (0145), desligado por padrão |

@@ -70,7 +70,7 @@ Alvos de validação do plano: Mi A3 e RG Cube. Os dois estão desconectados, po
 | Issue | Logs | Causa provável | Confiança | Estado |
 |---|---|---|---|---|
 | #5 Bugs visuais DS1 (Poco X6 Pro) | 164951…090131 | Stutter: GPU no limite + hitches de shader (P6) + pausas de menu nas métricas (P3). Pop-in: P2. Visual: preset Mali com 7e3/fp16/host_2x (P5) | média / baixa (visual) | A testar no Poco (falta aprovar instalação) |
-| #7 DS2 pede segundo disco | 203854 | O Disco 2 (FFED2000) foi importado 11 vezes como jogo principal e aceito (P1) | média-alta | **Corrigido em `ca69ea9`** (compila; falta teste em aparelho) |
+| #7 DS2 pede segundo disco | 203854 | O Disco 2 (FFED2000) foi importado 11 vezes como jogo principal e aceito (P1) | média-alta | **Corrigido em `ca69ea9`, validado no RP5**: XEX com Title ID FFED2000 no slot → "Jogo errado no slot: Title ID FFED2000 (esperado 465307E4)", e o jogo não abre |
 | #8 A25 Mali-G68 trava + tela de loading | nenhum do A25 | Toque curto no menu fechava o jogo (`e4db63f`) + parada com menu aberto (P3) | média | Falta validar; pedir log com o menu fechado |
 | #9 Launcher reconhece, jogo não abre (moto g56) | dl-072753 | XEX de outro título (4D53082D) → função ausente → encerra (P1) | alta | Coberto por `ca69ea9` (mensagem clara na importação) |
 | #10 Stutter de som e glitches | dl-180114, dl-180615 | Rajadas de draws pulados (P2) + tradução síncrona de shaders de até 722 ms (P6) | média-alta | P2/P6 pendentes |
