@@ -81,3 +81,12 @@ As capturas estão em `build/lab/ds3/bonfire/shots/`. O backup dos saves do Odin
   dedicado.
 - Com o Turnip, a ocupação da GPU não é medida (o kgsl fica em 0) e o contador mostra o clock.
 - O boot leva cerca de 35 s até o título e tem três diálogos do jogo (sessão anterior, rede, offline).
+
+## Lacunas fechadas (2026-12-10, Odin 3)
+
+- Toque: layouts próprios do DS3 (`layout_ds3_*_v1.json`) com ✕ ○ □ △, L1/R1/L2/R2, OPTIONS e TOUCHPAD. O editor faz mover, redimensionar, ocultar, "+" e salvar por jogo. A troca MENU⇄COMBATE continua. Os arquivos do DS1/DS2 não mudaram.
+- Saída: "Voltar à Fogueira" no mundo faz o Quit Game pelo menu do jogo, pela fila `android-pad.queue`, com toques de 2 leituras. Com 6 leituras, a ~25 fps, o cursor andava duas casas. O app espera os saves ficarem quietos e reabre sem o aviso de sessão. Logo após carregar, o jogo ignora o OPTIONS por ~10 s, e a saída espera por isso.
+- Novo jogo: título → criação ("Teste") → tutorial, gravado no slot 1. `userdata0000` não mudou. Os saves voltaram ao backup de antes do teste (md5 idênticos).
+- AOT: com o SHA errado, a importação recusa e o AOT instalado fica intacto. Com o `image_hash` de outro eboot, a importação agora já mostra o erro. Capturas em `build/lab/ds3/bonfire/shots/147,153`.
+- Boot: título em ~13,5 s a quente, não 35 s. Mais de 11 s são do próprio jogo (inicialização e logos que não pulam). O script caiu de 0,9 s para 0,37 s.
+- "Resolução de saída" não está na tela: Gráficos > DS3 mostra só "Saída: 1920x1080". DS1 PC e DS2 abrem no Odin 3.
