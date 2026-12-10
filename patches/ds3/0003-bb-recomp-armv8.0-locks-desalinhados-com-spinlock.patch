@@ -1,0 +1,344 @@
+Subject: [PATCH] bb-recomp: armv8.0, ops lock desalinhadas por um spinlock unico da biblioteca
+
+Sem LSE2 (Armv8.0, Snapdragon 665 do Mi A3) LDXR/LDAXR/LDAXP dao SIGBUS em endereco nao
+alinhado ao tamanho; o x86 `lock` aceita qualquer endereco (o DS3 morria num `lock or qword
+[reg+0x44]` alinhado a 4). Com --host armv8.0 (LowerOptions::unalignedLocks) toda op lock de
+2+ bytes (RMW, xchg, cmpxchg, cmpxchg8b/16b, neg) testa o endereco: alinhado, o atomico de
+antes; desalinhado, pega o spinlock bbr_unaligned_lock (linkonce_odr hidden: uma copia no .so),
+load/op/store comuns entre dmb ish, e solta. Os loads/stores ordenados (ldar/stlr) mantem o
+teste mesmo com --tso-unaligned=trap. Chave de shard ganha "unaligned-locks"; o resumo conta
+os testes; libbbaot.json ganha "unaligned_locks".
+Validacao: amostra --limit 30000 --host armv8.4 --tso=mono antes/depois: 66 objetos identicos
+byte a byte; armv8.0: 97 testes, todo ldaxr do guest atras de `tst`, o caminho lento com
+ldaxr/stxr no lock, dmb ish, ldr/str, dmb ish, stlr.
+---
+--- a/src/compile.cpp
++++ b/src/compile.cpp
+@@ -55,6 +55,7 @@
+   uint64_t funcs = 0, units = 0, unitsWithTrap = 0, trapSites = 0, irOps = 0, directCalls = 0, dispatchCalls = 0, relocConsts = 0;
+   uint64_t liftFailed = 0, objBytes = 0, textBytes = 0;
+   uint64_t granularUnits = 0, granularCases = 0;
++  uint64_t lockChecks = 0; // locked ops with the unaligned spinlock path (not in the .stat counters: 0 for a reused shard)
+   uint64_t tsoLoads = 0, tsoStores = 0, tsoChecks = 0, tsoFences = 0, tsoFuncs[4] = {0, 0, 0, 0}; // ordered accesses (LowerResult), functions per level
+   uint64_t volatileLoads = 0, resumeCases = 0, switches = 0, switchCases = 0, indJmps = 0, jmpResolved = 0, jmpScanned = 0, jmpMem = 0, jmpReg = 0, jmpFailed = 0, tableBytes = 0;
+   std::vector<uint64_t> unitVaddrs;
+@@ -93,6 +94,7 @@
+     st.relocConsts += lr.relocConstants; st.switches += lr.switches; st.volatileLoads += lr.volatileLoads; st.switchCases += lr.switchCases; st.resumeCases += lr.resumeCases;
+     st.granularUnits += lr.granularUnits; st.granularCases += lr.granularCases;
+     st.tsoLoads += lr.tsoLoads; st.tsoStores += lr.tsoStores; st.tsoChecks += lr.tsoChecks; st.tsoFences += lr.tsoFences;
++    st.lockChecks += lr.lockChecks;
+     for (uint64_t v : lr.hookVaddr) st.hookSeen.push_back(v);
+     if (!lr.unsupported.empty()) { ++st.unitsWithTrap; st.trapVaddrs.push_back(entry); for (auto& n : lr.unsupported) ++st.opUnits[n]; }
+   }
+@@ -713,6 +715,7 @@
+   lo.dirtyCheck = opt.dirtyCheck;
+   lo.tsoAlignCheck = opt.tsoAlignCheck;
+   lo.lockDmb = opt.lockDmb;
++  lo.unalignedLocks = opt.unalignedLocks;
+   if (const char* pf = getenv("BBR_PREFETCH"); pf && strcmp(pf, "1") == 0) lo.prefetch = true; // rebuild-tool 0010 (variants inherit it through vj.lower)
+   if (!hookSites.empty()) lo.hookSites = &hookSites;
+   lo.stableHookRefs = true; // a unit names a site by its address, not by its place in the catalog (delta rebuild: the table object defines the symbols)
+@@ -768,6 +771,7 @@
+     // guardDispatchSites, build without --resume)
+     if (haveGuards) { h.str("dispatch-guards"); h.u64(guards.hash); h.u64(guards.localBase); }
+     if (lo.prefetch) h.str("prefetch"); // (a build without it keeps its key)
++    if (lo.unalignedLocks) h.str("unaligned-locks"); // --host armv8.0 (a build without it keeps its key)
+   }
+   const std::string optionsKey = globalKey.hex();
+   // Per shard: the function range, the functions, and the hook sites (address, resume points) that lie in the code of the shard. That code is its functions plus
+@@ -985,6 +989,7 @@
+     tot.directCalls += s.directCalls; tot.dispatchCalls += s.dispatchCalls; tot.relocConsts += s.relocConsts; tot.liftFailed += s.liftFailed;
+     tot.objBytes += s.objBytes; tot.textBytes += s.textBytes;
+     tot.granularUnits += s.granularUnits; tot.granularCases += s.granularCases;
++    tot.lockChecks += s.lockChecks;
+     tot.tsoLoads += s.tsoLoads; tot.tsoStores += s.tsoStores; tot.tsoChecks += s.tsoChecks; tot.tsoFences += s.tsoFences;
+     for (int i = 0; i < 4; ++i) tot.tsoFuncs[i] += s.tsoFuncs[i];
+     tot.resumeCases += s.resumeCases; tot.volatileLoads += s.volatileLoads; tot.switches += s.switches; tot.switchCases += s.switchCases; tot.indJmps += s.indJmps; tot.jmpResolved += s.jmpResolved; tot.jmpScanned += s.jmpScanned;
+@@ -1185,6 +1190,7 @@
+         tot.tsoFuncs[0], tot.tsoFuncs[1], tot.tsoFuncs[2], tot.tsoFuncs[3]);
+     say("  atomic loads %" PRIu64 ", atomic stores %" PRIu64 ", alignment tests %" PRIu64 ", barriers %" PRIu64 "\n", tot.tsoLoads, tot.tsoStores, tot.tsoChecks, tot.tsoFences);
+   }
++  if (opt.unalignedLocks) say("unaligned locks (armv8.0, no LSE2): %" PRIu64 " locked ops test their address, unaligned ones take the bbr_unaligned_lock spinlock path\n", tot.lockChecks);
+   if (tot.granularUnits) say("granular entries: %" PRIu64 " units (%" PRIu64 " functions), %" PRIu64 " entry points in their dispatch switches\n", tot.granularUnits, granularAll ? tot.funcs : (uint64_t)granular.size(), tot.granularCases);
+   if (opt.resumeEntries) say("resume entries: %" PRIu64 " call-return blocks reachable through the unit-entry resume switch\n", tot.resumeCases);
+   if (!catalog.groups.empty() || !catalog.hooks.empty()) {
+--- a/src/compile.h
++++ b/src/compile.h
+@@ -36,6 +36,7 @@
+   bool resumeEntries = false;     // see LowerOptions
+   bool tsoAlignCheck = true;      // see LowerOptions (--tso-unaligned=check|trap)
+   bool lockDmb = false;           // see LowerOptions (--lock-dmb)
++  bool unalignedLocks = false;    // see LowerOptions (--host armv8.0)
+   std::string tsoRangesSha;       // SHA-256 of the --tso-ranges file (the summary and libbbaot.json name it)
+   // Granular entries (docs/RECOMP_ABI.md, "Granular entries"): units that can be entered at every instruction boundary. Jumps (default): the functions
+   // with a table-like indirect jump whose cases are not known for sure; All: every function (a size and compile time experiment); Off.
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -304,6 +304,7 @@
+   }
+ #ifdef BB_RECOMP_LLVM
+   cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb;
++  cc.unalignedLocks = co.lift.host == "armv8.0"; // no LSE2: exclusive and acquire/release accesses fault on unaligned addresses
+   if (!tsoRangesFile.empty()) cc.tsoRangesSha = bbrSha256OfFile(tsoRangesFile);
+ #ifdef BB_RECOMP_PLAYER
+   {
+@@ -316,6 +317,7 @@
+       if (lockDmb) x += "  \"lock_dmb\": true,\n";
+       x += "  \"target_features\": " + jsonStr(targetFeatures(cc.target)) + ",\n";
+     }
++    if (cc.unalignedLocks) x += "  \"unaligned_locks\": \"spinlock\",\n";
+     setAotJsonExtra(x);
+   }
+ #endif
+--- a/src/lower_llvm.h
++++ b/src/lower_llvm.h
+@@ -43,6 +43,8 @@
+   bool tsoAlignCheck = true;                    // an ordered access of 2, 4 or 8 bytes tests its address first; unaligned: a plain access with a barrier (the FEX half
+                                                 // barrier). false (--tso-unaligned=trap): no test, the runtime must emulate the faulting ldapr/stlr
+   bool lockDmb = false;                         // --lock-dmb: a full barrier after every `lock` operation
++  bool unalignedLocks = false;                  // --host armv8.0 (no LSE2): a locked op of 2+ bytes tests its address first; unaligned, it runs as a plain
++                                                // load/op/store under one spinlock for the whole library (bbr_unaligned_lock), since LDXR/LDAXR/LDAXP fault there
+   bool prefetch = false;                        // BBR_PREFETCH=1: x86 PREFETCH* (prefetchnta/t0/t1/t2/w) become llvm.prefetch (AArch64 PRFM), a hint with no
+                                                 // architectural effect; false: dropped, as before (the DS3 port's rebuild-tool 0010)
+   bool stableHookRefs = false;                  // reach a site's slot through the symbol bbr_hook_slot_<hex vaddr> (the table object defines it as &bbr_hook_slot[k]) and
+@@ -64,6 +66,7 @@
+   uint32_t tsoLoads = 0, tsoStores = 0; // guest loads / stores lowered as atomics (monotonic, or acquire / release)
+   uint32_t tsoChecks = 0;               // ... of which behind an alignment test (with the half-barrier path next to it)
+   uint32_t tsoFences = 0;               // barriers added for ordering (half-barrier paths, rep movs/stos, --lock-dmb)
++  uint32_t lockChecks = 0;              // locked ops behind an alignment test with the spinlock path (unalignedLocks)
+ };
+ 
+ // bbr_trap kinds (second argument of bbr_trap). Bit 63 set: unsupported IR op, low bits = op index.
+--- a/src/lower_impl.h
++++ b/src/lower_impl.h
+@@ -49,6 +49,7 @@
+   llvm::GlobalVariable* imageBaseVar = nullptr;
+   llvm::GlobalVariable* dirtyVar = nullptr; // bbr_dirty[]
+   llvm::GlobalVariable* hookSlotVar = nullptr; // bbr_hook_slot[]
++  llvm::GlobalVariable* unalignedLockVar = nullptr; // bbr_unaligned_lock (O.unalignedLocks): linkonce_odr hidden, one copy in the library
+   ModuleCtx(llvm::LLVMContext& c, llvm::Module& m, const LowerOptions& o);
+   llvm::FunctionCallee helper(const char* name, llvm::Type* ret, llvm::ArrayRef<llvm::Type*> args);
+   llvm::FunctionCallee unitFn(uint64_t vaddr); // declaration of the direct-call target for vaddr (bbr_<vaddr>, or O.callName)
+@@ -167,6 +168,9 @@
+   bool emitExtraOp(Ref node, IR::IROp_Header* op);
+   bool emitMemOp(Ref node, IR::IROp_Header* op);
+   bool emitAtomicOp(Ref node, IR::IROp_Header* op);
++  // A locked op on `addr` of `bytes`: fast() emits the atomic and returns the old value. With O.unalignedLocks and bytes > 1 the address is tested
++  // first; unaligned, update(old) gives the value to store, done as a plain load/store between barriers under the library's one spinlock.
++  Value* lockedOp(Value* addrI64, unsigned bytes, const std::function<Value*()>& fast, const std::function<Value*(Value*)>& update);
+   bool emitVectorOp(Ref node, IR::IROp_Header* op);  // lower_vector.cpp
+   void trapUnsupported(Ref node, IR::IROp_Header* op);
+   Value* memAddr(W addr, W off, IR::MemOffsetType t, uint8_t scale);
+--- a/src/lower_ops.cpp
++++ b/src/lower_ops.cpp
+@@ -92,7 +92,7 @@
+     Value* hi = atomicLoad(I64, B.CreateIntToPtr(B.CreateAdd(addr, c64(8)), Ptr), 8, AtomicOrdering::Acquire);
+     return B.CreateInsertElement(B.CreateInsertElement(PoisonValue::get(V128), lo, (uint64_t)0), hi, (uint64_t)1);
+   };
+-  if (al == 1 || !m.O.tsoAlignCheck) return fast();
++  if (al == 1 || (!m.O.tsoAlignCheck && !m.O.unalignedLocks)) return fast(); // (armv8.0: ldar faults on any unaligned address, the test stays)
+   ++res->tsoChecks;
+   auto* fastBB = newBB("ldord");
+   auto* slowBB = newBB("ldhalf");
+@@ -131,7 +131,7 @@
+     atomicStore(B.CreateExtractElement(v, (uint64_t)0), p, 8, AtomicOrdering::Release);
+     atomicStore(B.CreateExtractElement(v, (uint64_t)1), B.CreateIntToPtr(B.CreateAdd(addr, c64(8)), Ptr), 8, AtomicOrdering::Release);
+   };
+-  if (al == 1 || !m.O.tsoAlignCheck) { fast(); return; }
++  if (al == 1 || (!m.O.tsoAlignCheck && !m.O.unalignedLocks)) { fast(); return; } // (armv8.0: as for loads, stlr)
+   ++res->tsoChecks;
+   auto* fastBB = newBB("stord");
+   auto* slowBB = newBB("sthalf");
+@@ -1070,23 +1070,108 @@
+ }
+ 
+ // ------------------------------------------------------------------------------------ atomics -------
++// Without LSE2 (Armv8.0: Cortex-A53/A73, the Mi A3) an exclusive load (LDXR, LDAXR, LDAXP) faults on any address that is not naturally aligned,
++// and LLVM lowers the atomics below with the alignment of their size. x86 `lock` ops take any address. With O.unalignedLocks the address is
++// tested first; the unaligned path takes one spinlock for the whole library (bbr_unaligned_lock, linkonce_odr hidden: the link keeps one copy),
++// does a plain load, the op and a plain store between full barriers, and releases it. Every locked op on the same unaligned address takes that path,
++// so they stay atomic with each other.
++Value* Lower::lockedOp(Value* addr, unsigned bytes, const std::function<Value*()>& fast, const std::function<Value*(Value*)>& update) {
++  if (!m.O.unalignedLocks || bytes == 1) return fast();
++  ++res->lockChecks;
++  if (!m.unalignedLockVar) {
++    if (!(m.unalignedLockVar = m.M.getNamedGlobal("bbr_unaligned_lock"))) {
++      auto* g = new GlobalVariable(m.M, m.I32, false, GlobalValue::LinkOnceODRLinkage, ConstantInt::get(m.I32, 0), "bbr_unaligned_lock");
++      g->setVisibility(GlobalValue::HiddenVisibility);
++      g->setDSOLocal(true);
++      g->setAlignment(Align(64)); // a cache line of its own
++      if (m.M.getTargetTriple().isOSBinFormatELF()) g->setComdat(m.M.getOrInsertComdat("bbr_unaligned_lock"));
++      m.unalignedLockVar = g;
++    }
++  }
++  GlobalVariable* lock = m.unalignedLockVar;
++  auto* ty = iN(bytes * 8);
++  auto* fastBB = newBB("lkfast");
++  auto* slowBB = newBB("lkslow");
++  auto* waitBB = newBB("lkwait");
++  auto* critBB = newBB("lkcrit");
++  auto* done = newBB("lkdone");
++  auto* br = B.CreateCondBr(B.CreateICmpEQ(B.CreateAnd(addr, c64(bytes - 1)), c64(0)), fastBB, slowBB);
++  br->setMetadata(LLVMContext::MD_prof, MDBuilder(C).createBranchWeights(2000, 1));
++  B.SetInsertPoint(fastBB);
++  Value* a = fast();
++  auto* fastEnd = curBB();
++  B.CreateBr(done);
++  // acquire: 0 -> 1 (the lock word is aligned, so the exclusive pair is fine); busy: wait until it reads 0, then try again
++  B.SetInsertPoint(slowBB);
++  auto* r = B.CreateAtomicCmpXchg(lock, c32(0), c32(1), Align(4), AtomicOrdering::Acquire, AtomicOrdering::Monotonic);
++  B.CreateCondBr(B.CreateExtractValue(r, 1), critBB, waitBB);
++  B.SetInsertPoint(waitBB);
++  if (m.O.aarch64) B.CreateIntrinsic(Intrinsic::aarch64_hint, {}, {c32(1)}); // yield
++  LoadInst* l = B.CreateAlignedLoad(m.I32, lock, Align(4));
++  l->setAtomic(AtomicOrdering::Monotonic);
++  B.CreateCondBr(B.CreateICmpEQ(l, c32(0)), slowBB, waitBB);
++  B.SetInsertPoint(critBB);
++  B.CreateFence(AtomicOrdering::SequentiallyConsistent);
++  Value* p = B.CreateIntToPtr(addr, Ptr);
++  LoadInst* old = B.CreateAlignedLoad(ty, p, Align(1));
++  old->setVolatile(true);
++  B.CreateAlignedStore(update(old), p, Align(1))->setVolatile(true);
++  B.CreateFence(AtomicOrdering::SequentiallyConsistent);
++  B.CreateAlignedStore(c32(0), lock, Align(4))->setAtomic(AtomicOrdering::Release);
++  auto* critEnd = curBB();
++  B.CreateBr(done);
++  B.SetInsertPoint(done);
++  PHINode* phi = B.CreatePHI(ty, 2);
++  phi->addIncoming(a, fastEnd);
++  phi->addIncoming(old, critEnd);
++  return phi;
++}
++
+ bool Lower::emitAtomicOp(Ref node, IR::IROp_Header* op) {
+   using namespace IR;
+   const unsigned size = sz(op);
+   const auto SC = AtomicOrdering::SequentiallyConsistent;
++  // Without unalignedLocks every case below emits exactly what it did before the option existed (the default profiles stay byte-identical).
++  const bool ul = m.O.unalignedLocks;
+   auto ptr = [&](W w) { return B.CreateIntToPtr(A(w), Ptr); };
+   auto rmw = [&](AtomicRMWInst::BinOp bop, W val, W addr, bool negate = false, bool inv = false) {
+     Value* v = tr(A(val), size * 8);
+     if (negate) v = B.CreateNeg(v);
+     if (inv) v = B.CreateNot(v);
+-    Value* old = B.CreateAtomicRMW(bop, ptr(addr), v, Align(size), SC);
++    if (!ul) {
++      Value* old = B.CreateAtomicRMW(bop, ptr(addr), v, Align(size), SC);
++      def(node, zx(old));
++      return;
++    }
++    Value* ai = A(addr);
++    Value* old = lockedOp(ai, size, [&]() -> Value* { return B.CreateAtomicRMW(bop, B.CreateIntToPtr(ai, Ptr), v, Align(size), SC); }, [&](Value* o) -> Value* {
++      switch (bop) {
++      case AtomicRMWInst::Xchg: return v;
++      case AtomicRMWInst::Add: return B.CreateAdd(o, v);
++      case AtomicRMWInst::Sub: return B.CreateSub(o, v);
++      case AtomicRMWInst::And: return B.CreateAnd(o, v);
++      case AtomicRMWInst::Or: return B.CreateOr(o, v);
++      case AtomicRMWInst::Xor: return B.CreateXor(o, v);
++      default: abort();
++      }
++    });
+     def(node, zx(old));
+   };
+   switch (op->Op) {
+   case OP_CAS: {
+     auto* o = op->C<IROp_CAS>();
+-    auto* r = B.CreateAtomicCmpXchg(ptr(o->Addr), tr(A(o->Expected), size * 8), tr(A(o->Desired), size * 8), Align(size), SC, SC);
+-    def(node, zx(B.CreateExtractValue(r, 0)));
++    if (!ul) {
++      auto* r = B.CreateAtomicCmpXchg(ptr(o->Addr), tr(A(o->Expected), size * 8), tr(A(o->Desired), size * 8), Align(size), SC, SC);
++      def(node, zx(B.CreateExtractValue(r, 0)));
++      return true;
++    }
++    Value* ai = A(o->Addr);
++    Value* exp = tr(A(o->Expected), size * 8);
++    Value* des = tr(A(o->Desired), size * 8);
++    // (x86 cmpxchg writes the destination in both cases: the old value when it does not match)
++    Value* old = lockedOp(ai, size, [&]() -> Value* { return B.CreateExtractValue(B.CreateAtomicCmpXchg(B.CreateIntToPtr(ai, Ptr), exp, des, Align(size), SC, SC), 0); },
++                          [&](Value* cur) -> Value* { return B.CreateSelect(B.CreateICmpEQ(cur, exp), des, cur); });
++    def(node, zx(old));
+     return true;
+   }
+   case OP_CASPAIR: {
+@@ -1097,8 +1182,17 @@
+       Value* h = B.CreateShl(B.CreateZExt(tr(A(hi), eb), iN(eb * 2)), cN(eb * 2, eb));
+       return B.CreateOr(l, h);
+     };
+-    auto* r = B.CreateAtomicCmpXchg(ptr(o->Addr), pack(o->ExpectedLo, o->ExpectedHi), pack(o->DesiredLo, o->DesiredHi), Align(eb / 4), SC, SC);
+-    Value* old = B.CreateExtractValue(r, 0);
++    Value* old;
++    if (!ul) {
++      auto* r = B.CreateAtomicCmpXchg(ptr(o->Addr), pack(o->ExpectedLo, o->ExpectedHi), pack(o->DesiredLo, o->DesiredHi), Align(eb / 4), SC, SC);
++      old = B.CreateExtractValue(r, 0);
++    } else { // cmpxchg8b / cmpxchg16b: LDAXP/STLXP need 8 / 16 byte alignment
++      Value* ai = A(o->Addr);
++      Value* exp = pack(o->ExpectedLo, o->ExpectedHi);
++      Value* des = pack(o->DesiredLo, o->DesiredHi);
++      old = lockedOp(ai, eb / 4, [&]() -> Value* { return B.CreateExtractValue(B.CreateAtomicCmpXchg(B.CreateIntToPtr(ai, Ptr), exp, des, Align(eb / 4), SC, SC), 0); },
++                     [&](Value* cur) -> Value* { return B.CreateSelect(B.CreateICmpEQ(cur, exp), des, cur); });
++    }
+     setVar(o->OutLo, zx(B.CreateTrunc(old, iN(eb))));
+     setVar(o->OutHi, zx(B.CreateTrunc(B.CreateLShr(old, cN(eb * 2, eb)), iN(eb))));
+     return true;
+@@ -1113,22 +1207,27 @@
+   case OP_ATOMICFETCHNEG: {
+     // old = *p; *p = -old, atomically: a compare-exchange loop.
+     auto* o = op->C<IROp_AtomicFetchNeg>();
+-    Value* p = ptr(o->Addr);
+     auto* ty = iN(size * 8);
+-    LoadInst* l0 = B.CreateAlignedLoad(ty, p, Align(size));
+-    l0->setAtomic(AtomicOrdering::Monotonic);
+-    auto* pre = curBB();
+-    auto* loop = newBB("negloop");
+-    auto* done = newBB("negdone");
+-    B.CreateBr(loop);
+-    B.SetInsertPoint(loop);
+-    PHINode* cur = B.CreatePHI(ty, 2);
+-    cur->addIncoming(l0, pre);
+-    auto* r = B.CreateAtomicCmpXchg(p, cur, B.CreateNeg(cur), Align(size), SC, SC);
+-    Value* old = B.CreateExtractValue(r, 0);
+-    cur->addIncoming(old, loop);
+-    B.CreateCondBr(B.CreateExtractValue(r, 1), done, loop);
+-    B.SetInsertPoint(done);
++    auto loop = [&](Value* p) -> Value* {
++      LoadInst* l0 = B.CreateAlignedLoad(ty, p, Align(size));
++      l0->setAtomic(AtomicOrdering::Monotonic);
++      auto* pre = curBB();
++      auto* loop = newBB("negloop");
++      auto* done = newBB("negdone");
++      B.CreateBr(loop);
++      B.SetInsertPoint(loop);
++      PHINode* cur = B.CreatePHI(ty, 2);
++      cur->addIncoming(l0, pre);
++      auto* r = B.CreateAtomicCmpXchg(p, cur, B.CreateNeg(cur), Align(size), SC, SC);
++      Value* old = B.CreateExtractValue(r, 0);
++      cur->addIncoming(old, loop);
++      B.CreateCondBr(B.CreateExtractValue(r, 1), done, loop);
++      B.SetInsertPoint(done);
++      return old;
++    };
++    if (!ul) { def(node, zx(loop(ptr(o->Addr)))); return true; }
++    Value* ai = A(o->Addr);
++    Value* old = lockedOp(ai, size, [&]() -> Value* { return loop(B.CreateIntToPtr(ai, Ptr)); }, [&](Value* cur) -> Value* { return B.CreateNeg(cur); });
+     def(node, zx(old));
+     return true;
+   }
+--- a/docs/COMPILER.md
++++ b/docs/COMPILER.md
+@@ -144,6 +144,15 @@
+   `--extra-entries` plus a level word; no word means `full`; `#` comments). An address names the function that holds it, a range the functions
+   that start in it; the last matching line wins. The shard keys of `--resume` hold the levels of the shard's functions, so a changed range
+   file rebuilds only the shards it touches.
++- `--host armv8.0` (Armv8.0 without LSE2: Cortex-A53/A73, the Snapdragon 665 of the Mi A3): the locked ops are LDXR/LDAXR/LDAXP loops, and
++  an exclusive load faults on any address that is not naturally aligned (x86 `lock` takes any address; with LSE2 only a 16-byte crossing faults).
++  So every locked RMW, `xchg`, `cmpxchg`, `cmpxchg8b/16b` and the `neg` loop of 2 bytes or more tests its address first; aligned, the atomic as
++  before; unaligned, it takes one spinlock for the whole library (`bbr_unaligned_lock`, a linkonce_odr hidden i32 in every object: the link keeps
++  one copy), does a plain load, the op and a plain store between `dmb ish`, and releases it. All locked ops on the same unaligned address take that
++  path, so they are atomic with each other (not with an aligned locked op that overlaps them, nor with plain stores: as on any non-x86 host). The
++  ordered loads/stores of `full`/`paranoid` (here `ldar`/`stlr`, no RCPC) keep their alignment test even with `--tso-unaligned=trap`. The other
++  profiles lower exactly as before (byte-identical objects); the shard key holds `unaligned-locks`, the summary counts the tests and
++  `libbbaot.json` gets `"unaligned_locks": "spinlock"`.
+ - `--lock-dmb`: a `dmb ish` after every `lock` operation (diagnostic: on x86 a locked operation is a full barrier; an LSE atomic is not one for
+   the accesses around it).
+ - The compile summary names the level, the range file's SHA-256, the feature string and the counts (atomic loads and stores, alignment tests,
