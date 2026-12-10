@@ -67,12 +67,12 @@ object Ds3Runtime {
     /** A pasta do dump: eboot.bin + sce_sys/param.sfo de um DS3 conhecido (o mesmo teste do GameCheck.java). */
     fun checkGame(path: String): GameCheck {
         val dir = File(path)
-        if (path.isBlank() || !dir.isDirectory) return GameCheck(dir, false, null, null, "pasta inexistente")
-        if (!File(dir, "eboot.bin").isFile) return GameCheck(dir, false, null, null, "sem eboot.bin")
+        if (path.isBlank() || !dir.isDirectory) return GameCheck(dir, false, null, null, if (path.isBlank()) "escolha a pasta do dump (a que tem eboot.bin)" else if (!dir.exists()) "pasta nao encontrada: $path" else "sem acesso a $path: conceda 'Acesso a todos os arquivos'")
+        if (!File(dir, "eboot.bin").isFile) return GameCheck(dir, false, null, null, "sem eboot.bin: escolha a pasta CUSA07439 do dump (a que tem eboot.bin, sce_sys/ e dvdroot_ps4/)")
         val sfo = runCatching { Sfo.parse(File(dir, "sce_sys/param.sfo").readBytes()) }.getOrNull()
         val title = sfo?.get("TITLE_ID")?.toString()
         val ver = sfo?.get("APP_VER")?.toString() ?: sfo?.get("VERSION")?.toString()
-        if (title != null && title !in TITLES) return GameCheck(dir, false, title, ver, "nao e Dark Souls III ($title)")
+        if (title != null && title !in TITLES) return GameCheck(dir, false, title, ver, "$title nao e Dark Souls III (aceitos: ${TITLES.joinToString()})")
         if (!File(dir, "dvdroot_ps4").isDirectory && !File(dir, "Data0.bdt").isFile && !File(dir, "data1.bdt").isFile) {
             // O FFE tem os dados em dvdroot_ps4/; outros dumps podem variar: so avisa.
             return GameCheck(dir, true, title, ver, "sem dvdroot_ps4/ (dump incompleto?)")
@@ -151,7 +151,7 @@ object Ds3Runtime {
 
     /** Copia libbbaot.so + json para o armazenamento interno, conferindo tamanho e SHA-256 do json. */
     fun importAot(ctx: Context, from: File, progress: (Float) -> Unit = {}): AotInfo {
-        val src = findAotSource(from) ?: throw AotProblem("nenhum libbbaot.so + libbbaot.json em ${from.path} (nem em aot/)")
+        val src = findAotSource(from) ?: throw AotProblem("nenhum par libbbaot.so + libbbaot.json em ${from.path} (nem em aot/): copie os dois arquivos gerados pela ferramenta AOT para essa pasta")
         val info = parseAot(File(src, AOT_JSON).readText())
         val so = File(src, AOT_SO)
         if (so.length() != info.soSize) throw AotProblem("libbbaot.so tem ${so.length()} bytes; o json descreve ${info.soSize}")
@@ -176,7 +176,7 @@ object Ds3Runtime {
         val got = sha.digest().joinToString("") { "%02x".format(it) }
         if (!got.equals(info.soSha256, true)) {
             part.delete()
-            throw AotProblem("libbbaot.so danificado (SHA-256 $got, esperado ${info.soSha256})")
+            throw AotProblem("libbbaot.so danificado ou de outro build (SHA-256 $got, o json espera ${info.soSha256}): copie de novo os dois arquivos")
         }
         File(dir, "libbbaot.verified").delete()
         if (!part.renameTo(File(dir, AOT_SO))) throw AotProblem("nao foi possivel gravar ${dir.path}")
@@ -253,9 +253,9 @@ object Ds3Runtime {
         val info = installedAot(ctx) ?: return AotState(null, AotMatch.MISSING, null, "codigo nativo nao importado")
         val dev = if (computeHash) deviceImageHash(ctx) else null
         return when {
-            dev == null -> AotState(info, AotMatch.UNKNOWN, null, "imagem do jogo ainda nao preparada")
+            dev == null -> AotState(info, AotMatch.UNKNOWN, null, "imagem do jogo ainda nao preparada: toque em Preparar e validar")
             dev.equals(info.imageHash, true) -> AotState(info, AotMatch.MATCH, dev, "imagem $dev confere")
-            else -> AotState(info, AotMatch.MISMATCH, dev, "libbbaot.so de outra imagem (${info.imageHash}; aparelho $dev)")
+            else -> AotState(info, AotMatch.MISMATCH, dev, "libbbaot.so foi gerado para outro eboot.bin (imagem ${info.imageHash}; este dump ${dev}): gere o AOT a partir deste dump ou use o dump da mesma versao")
         }
     }
 
