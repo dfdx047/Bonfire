@@ -41,3 +41,23 @@ Outros itens:
 3. **Item 3** (áudio) para a #10.
 4. **Itens 5 e 6** (pipeline/shader): maiores, medir stutter antes e depois.
 5. **Itens 7, 8 e 10.**
+
+## Otimizações vindas do gow3 e do tlou (levantamento de 2026-12-10)
+
+Os dois projetos quase não fazem ajuste de plataforma Android: não usam ADPF, Game Mode, APIs térmicas, Swappy, huge
+pages nem readahead. O tlou é quase todo a árvore Windows do gow3_pc. O Bonfire já tem fixação de núcleos
+(`android_thread_cores=auto`), áudio AAudio MMAP com nice -10, cache de pipelines do driver persistido, FSR/CAS, ZeroFG e
+DXVK_FI, e mais workarounds de Mali do que os dois. O que vale portar:
+
+| # | Técnica | Origem | Estado no Bonfire |
+|---|---|---|---|
+| 1 | Fixação automática também em SoCs 1+3+4 (um só núcleo prime) | achado no levantamento | **Feito no 0212**: Poco, RG Cube e RP5 não fixavam a `GPU_Commands` em nada |
+| 2 | Threads de compilação de pipeline com prioridade baixa | gow3 `vk_pipeline_cache.cpp:510-542` | **Feito no 0212** (`vulkan_pipeline_creation_nice=10`). No Mi A3, com o cache de shaders frio e 60 s no mundo: 19,6 FPS com nice 0 e 19,8 com nice 10 (neutro); a quantidade de threads (6) não mudou |
+| 3 | `SCHED_IDLE` (ou nice 19) para threads especulativas e para o salvamento de cache | gow3 `gow3_threads.h:47-52` | Não |
+| 4 | `vulkan_bounded_fence_collection=true` no Turnip (A/B) | gow3 `vk_scheduler.cpp:415-433` | Existe (0145), desligado por padrão |
+| 5 | Prioridade maior para a thread de comandos da GPU (Xbox) e para as threads do DXVK (PC) | tlou `gow3_threads.h:38-52` (Windows) | Só a fixação, sem prioridade |
+| 6 | Cabeçalho do cache do driver com UUID, versão do driver e checksum, e snapshot a cada 30 s | gow3 `ANDROID_BACHATA_OPTIMIZATIONS.md:34-47` | Parcial (0008) |
+| 7 | `TU_KGSL_PWR_CONSTRAINT=max` no Turnip (Mi A3) | gow3 mesa-patches 0006 | Precisa recompilar o Turnip |
+
+ADPF e tratamento térmico existem no `ds2-sotfs-recomp/app/src/android/ds2_sched_hints.cpp` e no patch 0371 do
+ds3-recomp: é lá que esses itens devem ser buscados.

@@ -62,6 +62,8 @@ Alvos de validação do plano: Mi A3 e RG Cube. Os dois estão desconectados, po
   - Corrigido em `b87edef`: aviso `pc_err_vulkan13` em vez do crash.
 - Com Turnip 27.0.0-R2: imagem limpa, Undead Asylum a **48–49 FPS** com `cpu(work)` ~20,5 ms (limite de CPU).
 - **Relançamento rápido:** com `force-stop` e relançamento em menos de 1 s, 1 de 5 boots ficou com tela preta sem nenhum Present (o processo `:game` antigo ainda não tinha morrido). Com 3 s de espera, 5 de 5 boots funcionaram. Investigar se o PcGameActivity deve esperar o processo anterior terminar.
+  - 2026-12-10, com o DXVK 1.9.2b (`5cede4c`): 5 de 5 relançamentos em menos de 1 s apresentaram quadros (35 linhas
+    `[DS1-PERF]` cada). Não reproduz mais; fica em observação.
 
 ## 4. Issues abertas × logs (19 pacotes analisados)
 

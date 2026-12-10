@@ -1,0 +1,66 @@
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+index dad8007..d2b77d6 100644
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -144,6 +144,19 @@ std::string AutoThreadCores() {
+       top_count++;
+     }
+   }
++  if (top_count < 2) {
++    // Bonfire 0212: SoCs 1+3+4 (Dimensity 8300 do Poco X6 Pro, Unisoc T820 do RG Cube, Snapdragon 865 do RP5)
++    // tem um unico nucleo com a capacidade maxima, e a regra acima nao fixava nada neles. Usa o cluster grande:
++    // os nucleos com pelo menos 80% da capacidade maxima (4-7 nesses tres; sem efeito no 2+6 nem no 4+4).
++    top.clear();
++    top_count = 0;
++    for (size_t cpu = 0; cpu < capacities.size(); ++cpu) {
++      if (uint64_t(capacities[cpu]) * 5 >= uint64_t(largest) * 4) {
++        top += (top.empty() ? "" : ",") + std::to_string(cpu);
++        top_count++;
++      }
++    }
++  }
+   if (top_count < 2 || top_count == capacities.size()) return {};
+   return "GPU_Commands=" + top;
+ }
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 9ffdb3d..352589a 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -55,6 +55,10 @@
+ #include <rex/types.h>
+ 
+ #include <shared_mutex>
++#if defined(__ANDROID__)
++#include <sys/resource.h>
++#include <unistd.h>
++#endif
+ #include <rex/ui/vulkan/util.h>
+ 
+ REXCVAR_DEFINE_INT32(
+@@ -63,6 +67,12 @@ REXCVAR_DEFINE_INT32(
+     .range(-1, 32)
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ 
++REXCVAR_DEFINE_INT32(vulkan_pipeline_creation_nice, 10, "GPU/Vulkan",
++                     "Android: nice value of the async pipeline creation threads (0 = same priority as the "
++                     "game). Higher lets the game's threads win the CPU while pipelines compile.")
++    .range(0, 19)
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ // SwordMan 0187 (issue #41): o fim de cada submissao compilava a fila "assincrona" na thread de comandos da GPU e
+ // esperava pelas threads de compilacao, entao cada pipeline novo parava o jogo (Adreno 710 com o driver do sistema: 308
+ // pipelines em 15 min, todos na thread "GPU Commands", e o watchdog apanhou-a dentro do libllvm-qgl.so). O draw ja tem o
+@@ -4004,6 +4014,13 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+ }
+ 
+ void VulkanPipelineCache::CreationThread(size_t thread_index) {
++#if defined(__ANDROID__)
++  // Bonfire 0212 (como o gow3, que deixa os compiladores em prioridade baixa): a compilacao assincrona de
++  // pipelines ocupa 3/4 dos nucleos e competia de igual com as threads do jogo, o que vira engasgo de quadro.
++  if (const int32_t nice_value = REXCVAR_GET(vulkan_pipeline_creation_nice); nice_value > 0) {
++    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), std::min(nice_value, 19));
++  }
++#endif
+   while (true) {
+     PipelineCreationArguments creation_arguments;
+     {
