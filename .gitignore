@@ -21,3 +21,6 @@ pc/build/
 app/src/main/jniLibs/
 /home/
 external/refs/
+
+# DS3: run-bionic.sh adaptado, bbport.default.ini e drivers Turnip do APK (versionados)
+!app/src/ds3/assets/

@@ -44,6 +44,17 @@ val dxvkVariant = (project.findProperty("ds.dxvk") as String?) ?: "auto"
 val buildDs1Pc = (project.findProperty("ds.buildDs1Pc") as String?) == "true" &&
     rootProject.file("pc/generated/dfd_gen_table.cpp").isFile
 val ds1PcJniDir = layout.buildDirectory.dir("generated/ds1pc-jniLibs")
+// DS3 (DS3 Recomp sobre Bloodborne-Android, runtime proprio em external/ds3_src/bb-full): "auto" (padrao) empacota
+// o runtime quando out/bionic existe; true exige; false deixa o DS3 fora. tools/ds3/package_runtime.sh gera
+// app/build/generated/ds3-jniLibs (programas e bibliotecas como lib*.so, libc++ do r29 renomeado) e o source set
+// src/ds3 traz o run-bionic.sh adaptado e os drivers Turnip. O jogo (libbbaot.so e dados) nunca vai no APK.
+val ds3Runtime = rootProject.file("external/ds3_src/bb-full/out/bionic/bin/bb-probe")
+val buildDs3 = when ((project.findProperty("ds.buildDs3") as String?) ?: "auto") {
+    "true" -> true.also { check(ds3Runtime.isFile) { "runtime do DS3 ausente: $ds3Runtime" } }
+    "false" -> false
+    else -> ds3Runtime.isFile
+}
+val ds3JniDir = layout.buildDirectory.dir("generated/ds3-jniLibs")
 
 android {
     namespace = "com.dfdx047.bonfire"
@@ -61,6 +72,7 @@ android {
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())
         buildConfigField("boolean", "HAS_DS2", buildDs2.toString())
         buildConfigField("boolean", "HAS_DS1_PC", buildDs1Pc.toString())
+        buildConfigField("boolean", "HAS_DS3", buildDs3.toString())
         // Versao Vulkan minima (formato VK_MAKE_API_VERSION) que o DXVK empacotado exige.
         buildConfigField("int", "DS1_PC_MIN_VULKAN", if (dxvkVariant == "2") "0x403000" else "0x401000")
 
@@ -107,6 +119,10 @@ android {
     sourceSets {
         getByName("main") {
             if (buildDs1Pc) jniLibs.srcDir(ds1PcJniDir)
+            if (buildDs3) {
+                jniLibs.srcDir(ds3JniDir)
+                assets.srcDir("src/ds3/assets")
+            }
             // Classes Java do SDL3 (SDLActivity) sempre compiladas quando o SDK existe
             if (rootProject.file("external/rexglue-sdk/thirdparty/sdl3/android-project/app/src/main/java").isDirectory) {
                 java.srcDir("../external/rexglue-sdk/thirdparty/sdl3/android-project/app/src/main/java")
@@ -253,4 +269,24 @@ if (buildDs1Pc) {
         }
     }
     tasks.named("preBuild") { dependsOn(stripDs1PcLibs) }
+}
+
+if (buildDs3) {
+    val packageDs3Runtime = tasks.register<Exec>("packageDs3Runtime") {
+        val bionic = rootProject.file("external/ds3_src/bb-full/out/bionic")
+        val mali = rootProject.file("build/lab/ds3/mali/layer/libVkLayer_bonfire_mali.so")
+        inputs.files(
+            File(bionic, "bin/bb-probe"), File(bionic, "bin/bb-prepare"), File(bionic, "lib/libbbgpu.so"),
+            File(bionic, "lib/libbbcpu.so"), File(bionic, "lib/libc++_shared.so"),
+            rootProject.file("tools/ds3/package_runtime.sh"), rootProject.file("tools/ds3/elf_rename_needed.py"),
+        )
+        inputs.dir("src/ds3/bbpresent")
+        if (mali.isFile) inputs.file(mali)
+        outputs.dir(ds3JniDir)
+        environment("NDK", android.ndkDirectory.absolutePath)
+        environment("OUT", ds3JniDir.get().asFile.absolutePath)
+        environment("TMPDIR", rootProject.file("build/tmp").absolutePath)
+        commandLine("bash", rootProject.file("tools/ds3/package_runtime.sh").absolutePath)
+    }
+    tasks.named("preBuild") { dependsOn(packageDs3Runtime) }
 }
