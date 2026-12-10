@@ -274,7 +274,9 @@ data class GameConfig(
             "adrenotools_turbo_reassert_seconds" to 5,
             "dbz3_direct_resolve_texture" to if (opt) directResolve.coerceIn(0, 1) else 0,
             "dbz3_direct_resolve_skip_memory" to (opt && directResolveFast),
-            "swordman_skip_memory_turnip" to false,
+            // Resolve sem escrever a memoria do guest no Turnip: desligado na 0.4.5 por DEVICE_LOST no Turnip de
+            // Adreno 7xx/8xx; no a6xx (Mi A3, Adreno 610) tira 6-7 ms de resolve por quadro (DS2 20,2 -> 24,4 FPS; DS1 24 -> 28,6 FPS).
+            "swordman_skip_memory_turnip" to (opt && directResolveFast && gpu.gen == "a6xx"),
             "dbz3_rt_direct" to (opt && rtDirect),
             "dbz3_rt_direct_drop_transfers" to (opt && rtDirect),
             "dbz3_rt_keep_dc" to true,
