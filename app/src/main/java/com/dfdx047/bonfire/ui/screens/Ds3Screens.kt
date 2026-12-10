@@ -111,9 +111,14 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
         busy = "aot"; progress = 0f; note = null
         scope.launch(Dispatchers.IO) {
             val r = runCatching { Ds3Runtime.importAot(ctx, dir) { p -> progress = p } }
+            // a copia confere com o json, mas o json pode ser de outro eboot.bin: diz isso ja no resultado da importacao
+            val st = if (r.isSuccess) Ds3Runtime.aotState(ctx, computeHash = true) else null
             withContext(Dispatchers.Main) {
                 busy = null; progress = null
-                note = r.fold({ "libbbaot.so importado (imagem ${it.imageHash})" to Level.OK }, { (it.message ?: "$it") to Level.ERROR })
+                note = r.fold({
+                    if (st?.match == Ds3Runtime.AotMatch.MISMATCH) "libbbaot.so importado, mas nao serve para este jogo: ${st.note}" to Level.ERROR
+                    else "libbbaot.so importado (imagem ${it.imageHash})" to Level.OK
+                }, { (it.message ?: "$it") to Level.ERROR })
                 refresh++
                 vm.refreshInstalls()
             }
