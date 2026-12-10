@@ -2,6 +2,22 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Fase 4 completa e release v0.6.0 (2026-12-10, branch dev/bonfire-0.5)
+
+- **Release:** `APK/versao-jogavel/Bonfire-v0.6.0.apk` (versionCode 14, mesma chave), no lugar da v0.5.0, que nunca
+  foi publicada. Odin 3 DS2 60 FPS; Poco DS2 boot/menu/filme sem erro. Detalhes em `reports/07`.
+- **ZeroFG** (`da30901`, patch 0215): presets Performance/Equilibrado/Qualidade e multiplicador 2x/4x. O 4x encadeia
+  meios, porque o ZeroFG só interpola na fase 0,5. Odin 3: 30→118,6 FPS, 0 falhas.
+- **DRS** (`3b5f25c`, patch 0216): opção "Resolução dinâmica", 360p até 540p/720p, pelo tempo de GPU contra o FPS
+  base. Degraus 50/55/70/75/90/95/100: 60/65/80/85 dão uma linha de brilho no bloom do DS2, com ou sem DRS.
+  Funciona com ZeroFG. Teste de varredura: `souls_drs_test_sweep_s`.
+- **DS1 Xbox 1080p** (`7587f4a`, `src/ds1_render_size.cpp`): 960x540 a 2x. HUD e menus certos no Odin 3.
+- **Poco:** o save do DS2 restaurado por `adb` estava sem acesso para o app. Corrigido (chmod), e o save conferido.
+- **Pendentes:**
+  - Aprovação para push, release no GitHub e respostas às issues #7/#9/#10 (textos em `reports/07`).
+  - #10 itens 5/6 (shaders assíncronos), pre-rotation, codegen x64.
+  - DRS num aparelho que precise descer (Mi A3: pedir antes).
+
 ## Atualização — Plano mestre, Fases 2–6 e release v0.5.0 (2026-12-10, branch dev/bonfire-0.5)
 
 - **Release:** `APK/versao-jogavel/Bonfire-v0.5.0.apk` (versionCode 13, mesma chave do 0.4.5). `adb install -r` nos 5

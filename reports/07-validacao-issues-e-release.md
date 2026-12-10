@@ -1,4 +1,4 @@
-# 07 — Validação final, issues e release v0.5.0
+# 07 — Validação final, issues e releases v0.5.0 / v0.6.0
 
 Data: 2026-12-10 · Branch `dev/bonfire-0.5` (36 commits sobre a `main` pública `4e33f19`, que é o v0.4.5).
 
@@ -65,7 +65,7 @@ publicado. Os textos abaixo estão prontos para quando a branch e o release subi
 ### Textos prontos
 
 **#7 (PT-BR)**
-> Corrigido no commit `ca69ea9`, disponível na v0.5.0. Causa: o importador aceitava qualquer `default.xex`, então o
+> Corrigido no commit `ca69ea9`, disponível na v0.6.0. Causa: o importador aceitava qualquer `default.xex`, então o
 > Disco 2 do DS2 (Title ID FFED2000) entrava como jogo principal, e o jogo pedia o "segundo disco". Agora o Title ID
 > é conferido na importação e na tela de jogos. Se o disco errado for importado, aparece "Jogo errado no slot:
 > Title ID FFED2000 (esperado 465307E4)" e o jogo não abre com ele. Importe o Disco 1 como jogo e o Disco 2 pelo
@@ -73,12 +73,12 @@ publicado. Os textos abaixo estão prontos para quando a branch e o release subi
 
 **#9 (PT-BR)**
 > Pelo log, o `default.xex` importado é de outro título (Title ID 4D53082D), não do Dark Souls. Por isso faltava uma
-> função e o jogo fechava na hora. Desde o commit `ca69ea9` (v0.5.0), o Bonfire confere o Title ID ao importar e
+> função e o jogo fechava na hora. Desde o commit `ca69ea9` (v0.6.0), o Bonfire confere o Title ID ao importar e
 > mostra "Jogo errado no slot" com o ID esperado, em vez de abrir e fechar. Confira se a ISO/pasta é do Dark Souls
 > do Xbox 360 (DS1: 4E4D083A; DS2: 465307E4).
 
 **#10 (EN)**
-> Thanks for the logs. Two of the causes are fixed in v0.5.0. The visual pop-in/flicker is not fixed yet.
+> Thanks for the logs. Two of the causes are fixed in v0.6.0. The visual pop-in/flicker is not fixed yet.
 > - **Audio stutter**: the audio callbacks are now paced, and the audio threads run with higher priority
 >   (`f47dc08`, ported from ds2-sotfs-recomp). On a Poco X6 Pro (same Mali-G615 as yours), a 30 s capture had
 >   0 underruns. With the CPU under heavy load, repeated audio blocks went from 4 to 0.
@@ -87,14 +87,20 @@ publicado. Os textos abaixo estão prontos para quando a branch e o release subi
 > - **Late rendering / flicker**: this is shader translation happening while the frame is drawn (up to 722 ms in
 >   your log). The fix (async translation plus a shader cache) is larger and is still in progress.
 >
-> If you try v0.5.0, please attach a new log (More → Share logs).
+> If you try v0.6.0, please attach a new log (More → Share logs).
 
-## Notas de release (EN, no formato do v0.4.5)
+## Notas de release v0.6.0 (EN, no formato do v0.4.5)
 
-**Download:** `Bonfire-v0.5.0.apk` (Android 11+, ARM64). **Installs directly over `Bonfire-v0.4.5.apk`** (same
+**Download:** `Bonfire-v0.6.0.apk` (Android 11+, ARM64). **Installs directly over `Bonfire-v0.4.5.apk`** (same
 package and signing key; saves and game files are preserved).
 
 ### What's new
+- **Dynamic resolution (DS1/DS2)**: new option under Graphics. At 540p or 720p, the resolution drops (down to 360p)
+  when the GPU can't hold your frame rate, and goes back up when there's headroom. With FrameGen on, it targets the
+  game's base frame rate.
+- **FrameGen presets and 4x**: Performance / Balanced / Quality, plus a 2x/4x multiplier (4x = 30→120 on 120 Hz
+  screens; falls back to 2x by itself on 60 Hz screens).
+- **DS1 at 1080p** (Xbox 360 version), like DS2.
 - **Dark Souls: Prepare to Die Edition (PC) on Android**: DFDRecomp static recompilation + DXVK 1.9.2b. 40–42 FPS on
   an RG Cube (Mali-G57), 48 FPS on a Retroid Pocket 5, 60 FPS on an Odin 3 (Turnip).
 - **DS2 at 1080p** (new resolution option), and the game's own render size can be set per device.
@@ -106,10 +112,35 @@ package and signing key; saves and game files are preserved).
 - **Log flood removed** ("Failed in backend" → one line per second).
 - **DS3 chip** in the launcher (opens the DS3 Recomp PS4 port when installed).
 
+## v0.6.0 (substitui a v0.5.0, que não chegou a ser publicada)
+
+| Item | Valor |
+|---|---|
+| Arquivo | `APK/versao-jogavel/Bonfire-v0.6.0.apk` (105 MB), sha256 `5902e0fa…73177208` |
+| Versão | `versionName 0.6.0`, `versionCode 14`; mesma chave (SHA-256 `1a7325cf…`) |
+| Novo desde a v0.5.0 | ZeroFG 2x/4x + presets (`da30901`), DRS (`3b5f25c`), DS1 1080p (`7587f4a`); `reports/05` |
+
+Validação da release (`adb install -r` por cima, dados preservados):
+
+| Aparelho | Teste | Resultado |
+|---|---|---|
+| Odin 3 (Adreno 830) | DS2 com o toml do aparelho, no mundo | 60 FPS, imagem igual à v0.5.0, sem erro Vulkan |
+| Poco X6 Pro (Mali-G615) | DS2 com o toml do aparelho | Boot, título, menu e filme de abertura sem erro Vulkan |
+
+- **Poco:** na primeira tentativa o jogo fechou com "Permission denied" no save. Não era regressão: o save restaurado
+  por `adb` na validação da v0.5.0 tinha ficado com dono `shell` e sem acesso para o app. As permissões foram
+  corrigidas, e o save conferido com o backup nos 25 arquivos.
+- **Toques do Poco:** a sequência de toques entrou em Novo Jogo. `USER_DATA` e `USER_DATA16` foram devolvidos ao
+  conteúdo original.
+- **Debug, antes da release:** os testes de ZeroFG 4x, DRS e DS1 1080p estão em `reports/05`.
+- **Outros aparelhos:** DS1 PC (RG Cube, RP5) não usa o SDK do Xenos, que é onde está o código novo. Não foi
+  retestado.
+
 ## Pendências para a próxima versão
 
 - #10: tradução de shaders assíncrona + cache de shaders (reports/02, itens 5 e 6).
 - #12: pedir log e local ao autor; testar num Adreno 750.
-- ZeroFG 3x e DRS sincronizado (reports/05).
+- DRS: teste num aparelho que precise descer de verdade (Mi A3, com autorização); DRS acima de 720p.
+- DS1 1080p: conferir o filme de abertura de Novo Jogo (`sub_82238EB0`).
 - `present_pre_rotation` (reports/02, item 7).
 - DFDRecomp x64: codegen e runtime (reports/06).

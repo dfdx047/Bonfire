@@ -106,8 +106,8 @@ adb -s <aparelho> install -r APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
 
 ## 8. Próximos passos (ordem)
 
-> **Estado em 2026-12-10:** o DS1 PC está no release `APK/versao-jogavel/Bonfire-v0.5.0.apk`, validado por cima
-> da versão anterior. RG Cube 40–42 FPS (DXVK 1.9.2b), RP5 47–48, Odin 3 60 (Turnip), Mi A3 13. Os itens 1 e 4
+> **Estado em 2026-12-10:** o DS1 PC está no release `APK/versao-jogavel/Bonfire-v0.6.0.apk` (a v0.5.0 não foi
+> publicada; a 0.6.0 soma ZeroFG 2x/4x, DRS e DS1 Xbox 1080p, `reports/05` e `07`), validado por cima da anterior. RG Cube 40–42 FPS (DXVK 1.9.2b), RP5 47–48, Odin 3 60 (Turnip), Mi A3 13. Os itens 1 e 4
 > abaixo estão cumpridos. Visão geral e pendências: `reports/00`–`07` e `PROGRESS.md`. Suporte x64 no DFDRecomp:
 > só o front end (`fe981f8`, `DFDRecomp/docs/x64.md`). O `--emit` do DS1 continua idêntico.
 > No release o receptor de comandos por broadcast não existe: navegue por toque (botões do overlay segurados
