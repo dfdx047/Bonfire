@@ -1,0 +1,851 @@
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -14,6 +14,8 @@
+ #include <chrono>
+ #include <cinttypes>
+ #include <cmath>
++#include <condition_variable>
++#include <mutex>
+ #include <cstring>
+ #include <string_view>
+ 
+@@ -117,6 +119,36 @@
+ 
+ using namespace rex::graphics::xenos;
+ 
++// Bonfire (porte do ds2-sotfs-recomp, GPL-3.0, que veio do DS2_switch v122): progresso do command processor,
++// para a espera da GPU do Direct3D do proprio DS2 (src/ds2_gpu_wait.cpp). Sobe cada vez que o ponteiro de
++// leitura e publicado de volta ao guest e depois de cada interrupcao; uma thread do guest que nao viu mudanca
++// dorme ate a proxima subida em vez de girar na mesma palavra.
++namespace {
++std::atomic<uint32_t> g_ring_progress{0};
++std::atomic<int> g_ring_waiters{0};
++std::mutex g_ring_mutex;
++std::condition_variable g_ring_cv;
++inline void BumpRingProgress() {
++  g_ring_progress.fetch_add(1);
++  if (g_ring_waiters.load() > 0) {
++    std::lock_guard<std::mutex> lock(g_ring_mutex);
++    g_ring_cv.notify_all();
++  }
++}
++}  // namespace
++
++__attribute__((visibility("default"))) uint32_t SoulsRingProgress() { return g_ring_progress.load(); }
++
++__attribute__((visibility("default"))) void SoulsWaitRingProgress(uint32_t seen, uint32_t max_us) {
++  g_ring_waiters.fetch_add(1);
++  {
++    std::unique_lock<std::mutex> lock(g_ring_mutex);
++    g_ring_cv.wait_for(lock, std::chrono::microseconds(max_us),
++                       [seen] { return g_ring_progress.load() != seen; });
++  }
++  g_ring_waiters.fetch_sub(1);
++}
++
+ namespace {
+ 
+ ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
+@@ -289,6 +321,7 @@
+       memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(read_ptr_writeback_ptr_),
+                                        read_ptr_index_);
+     }
++    BumpRingProgress();
+ 
+     // FIXME: We're supposed to process the WAIT_UNTIL register at this point,
+     // but no games seem to actually use it.
+@@ -717,6 +750,7 @@
+         std::atomic_thread_fence(std::memory_order_release);
+         memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(writeback_ptr),
+                                          uint32_t(reader.read_offset() / sizeof(uint32_t)));
++        BumpRingProgress();
+       }
+       remaining_at_writeback = remaining;
+     }
+@@ -1193,6 +1227,7 @@
+       }
+     }
+   }
++  BumpRingProgress();
+   return true;
+ }
+ 
+--- a/src/system/util/object_table.cpp
++++ b/src/system/util/object_table.cpp
+@@ -15,11 +15,40 @@
+ #include <rex/logging.h>
+ #include <rex/stream.h>
+ #include <rex/system/util/object_table.h>
++
++#include <mutex>
++#include <vector>
++
++#include <rex/cvar.h>
++#include <rex/thread/mutex.h>
+ #include <rex/system/xobject.h>
+ #include <rex/system/xthread.h>
+ 
++REXCVAR_DEFINE_BOOL(kernel_object_table_own_lock, true, "Kernel",
++                    "The kernel's handle table has its own lock instead of the process-wide global critical "
++                    "region. Every handle-based kernel call (NtSetEvent, NtReleaseSemaphore, NtWaitForSingleObjectEx, "
++                    "...) looks its object up in the table, and the GPU command thread holds the global region "
++                    "while it requests shared memory: on the Thor the game thread waited ~1 ms and the command "
++                    "thread ~1.6 ms per frame for each other (Majula, 2026-11-19). Read once at start.")
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ namespace rex::system::util {
+ 
++namespace {
++// The table's lock (kernel_object_table_own_lock), or the global critical region as before. Lock order: the global
++// region may be held when the table lock is taken, never the other way round (objects are released after the
++// table lock is dropped).
++std::recursive_mutex& TableMutex() {
++  static std::recursive_mutex own;
++  static std::recursive_mutex& m =
++      REXCVAR_GET(kernel_object_table_own_lock) ? own : rex::thread::global_critical_region::mutex();
++  return m;
++}
++std::unique_lock<std::recursive_mutex> AcquireTable() {
++  return std::unique_lock<std::recursive_mutex>(TableMutex());
++}
++}  // namespace
++
+ ObjectTable::ObjectTable() {}
+ 
+ ObjectTable::~ObjectTable() {
+@@ -27,20 +56,26 @@
+ }
+ 
+ void ObjectTable::Reset() {
+-  auto global_lock = global_critical_region_.Acquire();
++  std::vector<XObject*> to_release;
++  {
++    auto table_lock = AcquireTable();
+ 
+-  // Release all objects.
+-  for (uint32_t n = 0; n < table_capacity_; n++) {
+-    ObjectTableEntry& entry = table_[n];
+-    if (entry.object) {
+-      entry.object->Release();
++    // Release all objects (after the lock is dropped: an object's destruction may take the global region).
++    for (uint32_t n = 0; n < table_capacity_; n++) {
++      ObjectTableEntry& entry = table_[n];
++      if (entry.object) {
++        to_release.push_back(entry.object);
++      }
+     }
+-  }
+ 
+-  table_capacity_ = 0;
+-  last_free_entry_ = 0;
+-  free(table_);
+-  table_ = nullptr;
++    table_capacity_ = 0;
++    last_free_entry_ = 0;
++    free(table_);
++    table_ = nullptr;
++  }
++  for (XObject* object : to_release) {
++    object->Release();
++  }
+ }
+ 
+ X_STATUS ObjectTable::FindFreeSlot(uint32_t* out_slot) {
+@@ -100,7 +135,7 @@
+ 
+   uint32_t handle = 0;
+   {
+-    auto global_lock = global_critical_region_.Acquire();
++    auto global_lock = AcquireTable();
+ 
+     // Find a free slot.
+     uint32_t slot = 0;
+@@ -146,7 +181,7 @@
+ }
+ 
+ X_STATUS ObjectTable::RetainHandle(X_HANDLE handle) {
+-  auto global_lock = global_critical_region_.Acquire();
++  auto global_lock = AcquireTable();
+ 
+   ObjectTableEntry* entry = LookupTable(handle);
+   if (!entry) {
+@@ -157,38 +192,15 @@
+   return X_STATUS_SUCCESS;
+ }
+ 
+-X_STATUS ObjectTable::ReleaseHandle(X_HANDLE handle) {
+-  auto global_lock = global_critical_region_.Acquire();
+-
+-  ObjectTableEntry* entry = LookupTable(handle);
++namespace {
++// Takes the handle out of the table; the caller holds the table lock. The object loses its last
++// table reference, returned so it can be released once the lock is dropped.
++template <typename Table, typename Entry>
++X_STATUS QuitarHandle(Table* table, Entry* entry, X_HANDLE handle, rex::system::XObject** out_object) {
++  *out_object = nullptr;
+   if (!entry) {
+     return X_STATUS_INVALID_HANDLE;
+   }
+-
+-  if (--entry->handle_ref_count == 0) {
+-    // No more references. Remove it from the table.
+-    return RemoveHandle(handle);
+-  }
+-
+-  // FIXME: Return a status code telling the caller it wasn't released
+-  // (but not a failure code)
+-  return X_STATUS_SUCCESS;
+-}
+-
+-X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
+-  X_STATUS result = X_STATUS_SUCCESS;
+-
+-  handle = TranslateHandle(handle);
+-  if (!handle) {
+-    return X_STATUS_INVALID_HANDLE;
+-  }
+-
+-  ObjectTableEntry* entry = LookupTable(handle);
+-  if (!entry) {
+-    return X_STATUS_INVALID_HANDLE;
+-  }
+-
+-  auto global_lock = global_critical_region_.Acquire();
+   if (entry->object) {
+     auto object = entry->object;
+     entry->object = nullptr;
+@@ -205,17 +217,71 @@
+ 
+     // Remove object name from mapping to prevent naming collision.
+     if (!object->name().empty()) {
+-      RemoveNameMapping(object->name());
++      table->RemoveNameMapping(object->name());
+     }
+-    // Release now that the object has been removed from the table.
+-    object->Release();
++    *out_object = object;
+   }
+-
+   return X_STATUS_SUCCESS;
+ }
++}  // namespace
++
++/*
++ * v120: the last Release() of a closed handle runs after the global lock is dropped.
++ *
++ * Releasing an XFile closes the host file, and closing a file just written on the Switch SD makes the
++ * file system commit it: tens of ms during a save. Done inside the global critical region, which every
++ * handle lookup in every thread also takes, it stopped the whole game (the hitch at each DS2 autosave).
++ * The handle is still removed from the table under the lock; only the object's destruction moves out.
++ * If the caller already holds the region (it is recursive), the release happens under it as before.
++ */
++X_STATUS ObjectTable::ReleaseHandle(X_HANDLE handle) {
++  XObject* to_release = nullptr;
++  X_STATUS result = X_STATUS_SUCCESS;
++  {
++    auto global_lock = AcquireTable();
++
++    ObjectTableEntry* entry = LookupTable(handle);
++    if (!entry) {
++      return X_STATUS_INVALID_HANDLE;
++    }
++
++    if (--entry->handle_ref_count == 0) {
++      // No more references. Remove it from the table.
++      handle = TranslateHandle(handle);
++      if (!handle) {
++        return X_STATUS_INVALID_HANDLE;
++      }
++      result = QuitarHandle(this, LookupTable(handle), handle, &to_release);
++    }
++  }
++  if (to_release) {
++    to_release->Release();
++  }
++
++  // FIXME: Return a status code telling the caller it wasn't released
++  // (but not a failure code)
++  return result;
++}
++
++X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
++  XObject* to_release = nullptr;
++  X_STATUS result;
++  {
++    auto global_lock = AcquireTable();
++    handle = TranslateHandle(handle);
++    if (!handle) {
++      return X_STATUS_INVALID_HANDLE;
++    }
++    result = QuitarHandle(this, LookupTable(handle), handle, &to_release);
++  }
++  if (to_release) {
++    to_release->Release();
++  }
++  return result;
++}
+ 
+ std::vector<object_ref<XObject>> ObjectTable::GetAllObjects() {
+-  auto lock = global_critical_region_.Acquire();
++  auto lock = AcquireTable();
+   std::vector<object_ref<XObject>> results;
+ 
+   for (uint32_t slot = 0; slot < table_capacity_; slot++) {
+@@ -230,16 +296,22 @@
+ }
+ 
+ void ObjectTable::PurgeAllObjects() {
+-  auto lock = global_critical_region_.Acquire();
+-  for (uint32_t slot = 0; slot < table_capacity_; slot++) {
+-    auto& entry = table_[slot];
+-    if (entry.object && !entry.object->is_host_object()) {
+-      entry.handle_ref_count = 0;
+-      entry.object->Release();
++  std::vector<XObject*> to_release;
++  {
++    auto table_lock = AcquireTable();
++    for (uint32_t slot = 0; slot < table_capacity_; slot++) {
++      auto& entry = table_[slot];
++      if (entry.object && !entry.object->is_host_object()) {
++        entry.handle_ref_count = 0;
++        to_release.push_back(entry.object);
+ 
+-      entry.object = nullptr;
++        entry.object = nullptr;
++      }
+     }
+   }
++  for (XObject* object : to_release) {
++    object->Release();
++  }
+ }
+ 
+ ObjectTable::ObjectTableEntry* ObjectTable::LookupTable(X_HANDLE handle) {
+@@ -248,7 +320,7 @@
+     return nullptr;
+   }
+ 
+-  auto global_lock = global_critical_region_.Acquire();
++  auto global_lock = AcquireTable();
+ 
+   // Lower 2 bits are ignored.
+   uint32_t slot = GetHandleSlot(handle);
+@@ -275,7 +347,7 @@
+ 
+   XObject* object = nullptr;
+   if (!already_locked) {
+-    global_critical_region_.mutex().lock();
++    TableMutex().lock();
+   }
+ 
+   // Lower 2 bits are ignored.
+@@ -295,14 +367,14 @@
+   }
+ 
+   if (!already_locked) {
+-    global_critical_region_.mutex().unlock();
++    TableMutex().unlock();
+   }
+ 
+   return object;
+ }
+ 
+ void ObjectTable::GetObjectsByType(XObject::Type type, std::vector<object_ref<XObject>>* results) {
+-  auto global_lock = global_critical_region_.Acquire();
++  auto global_lock = AcquireTable();
+   for (uint32_t slot = 0; slot < table_capacity_; ++slot) {
+     auto& entry = table_[slot];
+     if (entry.object) {
+@@ -348,7 +420,7 @@
+ X_STATUS ObjectTable::GetObjectByName(const std::string_view name, X_HANDLE* out_handle) {
+   // Names are case-insensitive.
+   // Look up handle under name lock only -- do NOT hold name_mutex_ while
+-  // acquiring global lock (RemoveHandle takes global -> name ordering).
++  // acquiring the table lock (RemoveHandle takes table -> name ordering).
+   X_HANDLE handle;
+   {
+     std::lock_guard<std::mutex> name_lock(name_mutex_);
+@@ -361,9 +433,9 @@
+   }
+   *out_handle = handle;
+ 
+-  // Retain under global lock via normal LookupObject path.
++  // Retain under the table lock via normal LookupObject path.
+   // The handle may have been removed between releasing name_mutex_ and
+-  // acquiring global lock -- LookupObject returns nullptr in that case.
++  // acquiring the table lock -- LookupObject returns nullptr in that case.
+   auto obj = LookupObject(handle, false);
+   if (obj) {
+     obj->RetainHandle();
+--- a/include/rex/graphics/vulkan/pipeline_cache.h
++++ b/include/rex/graphics/vulkan/pipeline_cache.h
+@@ -91,6 +91,8 @@
+ 
+   bool EnsureShadersTranslated(VulkanShader::VulkanTranslation* vertex_shader,
+                                VulkanShader::VulkanTranslation* pixel_shader);
++  // Bonfire 0217: shaders novos sao traduzidos nas threads de criacao (o draw nao espera).
++  bool TranslatesShadersOnCreationThreads() const;
+   // TODO(Triang3l): Return a deferred creation handle.
+   bool ConfigurePipeline(
+       VulkanShader::VulkanTranslation* vertex_shader, VulkanShader::VulkanTranslation* pixel_shader,
+@@ -376,7 +378,14 @@
+   bool TryGetPipelineCreationArgumentsForDescription(
+       const PipelineDescription& description,
+       std::pair<const PipelineDescription, Pipeline>* pipeline,
+-      PipelineCreationArguments& creation_arguments, bool for_placeholder = false);
++      PipelineCreationArguments& creation_arguments, bool for_placeholder = false,
++      bool allow_untranslated = false);
++  // Bonfire 0217 (vulkan_async_shader_translation): nas threads de criacao, traduz os shaders
++  // ainda nao traduzidos e escolhe o layout do pipeline antes de cria-lo.
++  bool TranslateShadersForCreation(PipelineCreationArguments& creation_arguments);
++  // Mascara das texturas usadas pela analise do ucode (nao precisa da traducao), para a descricao
++  // do pipeline ser a mesma antes e depois da traducao.
++  static uint32_t AnalyzedTextureMask(const Shader& shader);
+ 
+   // Can be called from creation threads - all needed data must be fully set up
+   // at the point of the call: shaders must be translated, and the pipeline
+@@ -397,6 +406,12 @@
+   string::StringBuffer ucode_disasm_buffer_;
+   // Reusable shader translator on the command processor thread.
+   std::unique_ptr<SpirvShaderTranslator> shader_translator_;
++  // Bonfire 0217: tradutor das threads de criacao de pipelines (um de cada vez, sob o mutex; a
++  // traducao do command processor tambem o toma para nao traduzir o mesmo shader ao mesmo tempo).
++  std::unique_ptr<SpirvShaderTranslator> async_shader_translator_;
++  std::mutex async_translation_mutex_;
++  // Os mapas de layout de bindings de textura sao escritos pelas duas traducoes.
++  std::mutex texture_binding_layouts_mutex_;
+ 
+   struct LayoutUID {
+     size_t uid;
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -87,6 +87,15 @@
+                     "stutters on mobile Adreno/Mali drivers)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++// Bonfire 0217 (portado do ds2-sotfs-recomp, GPL-3.0): issue #10, render tardio e travadas de ate 722 ms
++// no Mali-G615 eram a traducao de shaders na thread da GPU.
++REXCVAR_DEFINE_BOOL(vulkan_async_shader_translation, true, "GPU/Vulkan",
++                    "Traduz os shaders do guest para SPIR-V nas threads de criacao de pipelines, em vez "
++                    "da thread da GPU, quando o pipeline ja e criado de forma assincrona (uma traducao "
++                    "leva 10-25 ms num celular; os draws esperam o pipeline de qualquer jeito). Tambem "
++                    "deixa os draws sem pixel shader no caminho assincrono")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++
+ REXCVAR_DEFINE_BOOL(dbz3_spec_texture_signs, true, "GPU/Vulkan",
+                     "DBZ3-Android: sinais das texturas como specialization constants (o driver "
+                     "elimina os ramos por componente, a amostragem signed e o gamma por pixel)")
+@@ -545,15 +554,31 @@
+     REXGPU_INFO("VulkanPipelineCache: relaxed math in pixel shaders {}, vertex shaders {}",
+                 REXCVAR_GET(spirv_ps_relaxed_math), REXCVAR_GET(spirv_vs_relaxed_math));
+   }
+-  {
+-    const int32_t mul_zero_bits = REXCVAR_GET(swordman_mul_zero_on_bits);
+-    const bool turnip = command_processor_.GetVulkanDevice()->properties().driverID ==
+-                        VK_DRIVER_ID_MESA_TURNIP;
+-    const bool on = mul_zero_bits > 0 || (mul_zero_bits < 0 && turnip);
+-    shader_translator_->SwordManSetMulZeroOnBits(on);
+-    REXGPU_INFO("swordman: teste de zero da multiplicacao nos bits: {}", on);
+-  }
++  const bool mul_zero_on_bits =
++      REXCVAR_GET(swordman_mul_zero_on_bits) > 0 ||
++      (REXCVAR_GET(swordman_mul_zero_on_bits) < 0 &&
++       command_processor_.GetVulkanDevice()->properties().driverID == VK_DRIVER_ID_MESA_TURNIP);
++  shader_translator_->SwordManSetMulZeroOnBits(mul_zero_on_bits);
++  REXGPU_INFO("swordman: teste de zero da multiplicacao nos bits: {}", mul_zero_on_bits);
+   shader_translator_->Dbz3SetIgnoreFetchLodBias(REXCVAR_GET(dbz3_ignore_fetch_lod_bias));
++  // Bonfire 0217: o tradutor das threads de criacao, com exatamente a mesma configuracao.
++  async_shader_translator_ = std::make_unique<SpirvShaderTranslator>(
++      translator_features, render_target_cache_.msaa_2x_attachments_supported(),
++      render_target_cache_.msaa_2x_no_attachments_supported(), edram_fragment_shader_interlock,
++      render_target_cache_.draw_resolution_scale_x(),
++      render_target_cache_.draw_resolution_scale_y());
++  async_shader_translator_->SetDrawResolutionPercent(
++      render_target_cache_.draw_resolution_percent());
++  async_shader_translator_->SetDrawResolutionDownscaleMode(
++      render_target_cache_.IsDrawResolutionDownscaleMode());
++  async_shader_translator_->Dbz3SetSpecTextureSigns(REXCVAR_GET(dbz3_spec_texture_signs));
++  async_shader_translator_->Dbz3SetImplicitLod(REXCVAR_GET(dbz3_tex_implicit_lod));
++  async_shader_translator_->SetTextureExpAdjustSpecialization(
++      REXCVAR_GET(spirv_texture_exp_adjust_specialization));
++  async_shader_translator_->SetMathRelaxations(uint32_t(REXCVAR_GET(spirv_ps_relaxed_math)),
++                                               uint32_t(REXCVAR_GET(spirv_vs_relaxed_math)));
++  async_shader_translator_->SwordManSetMulZeroOnBits(mul_zero_on_bits);
++  async_shader_translator_->Dbz3SetIgnoreFetchLodBias(REXCVAR_GET(dbz3_ignore_fetch_lod_bias));
+   if (REXCVAR_GET(dbz3_ignore_fetch_lod_bias)) {
+     REXGPU_INFO("dbz3: LOD bias dos fetch constants ignorado (diagnostico)");
+   }
+@@ -1233,6 +1258,7 @@
+   texture_binding_layouts_.clear();
+ 
+   // Shut down shader translation.
++  async_shader_translator_.reset();
+   shader_translator_.reset();
+ }
+ 
+@@ -1375,6 +1401,12 @@
+               register_file_.Get<reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
+                   xenos::VertexShaderExportMode::kPosition2VectorsEdgeKill);
+   assert_false(register_file_.Get<reg::SQ_PROGRAM_CNTL>().gen_index_vtx);
++  // Bonfire 0217: uma thread de criacao pode estar traduzindo um destes shaders.
++  std::unique_lock<std::mutex> async_translation_lock(async_translation_mutex_, std::defer_lock);
++  if (async_shader_translator_ &&
++      (!vertex_shader->is_translated() || (pixel_shader && !pixel_shader->is_translated()))) {
++    async_translation_lock.lock();
++  }
+   if (!vertex_shader->is_translated()) {
+     dbz3_hitch::Scope dbz3_scope(dbz3_hitch::kShaderTranslate);
+     vertex_shader->shader().AnalyzeUcode(ucode_disasm_buffer_);
+@@ -1414,8 +1446,28 @@
+   SCOPE_profile_cpu_f("gpu");
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+ 
+-  // Ensure shaders are translated - needed now for GetCurrentStateDescription.
+-  if (!EnsureShadersTranslated(vertex_shader, pixel_shader)) {
++  // Bonfire 0217: com a criacao assincrona sem placeholder, a traducao vai para as threads de
++  // criacao (vulkan_async_shader_translation); a descricao do estado so precisa da analise do ucode.
++  const bool async_no_placeholder = REXCVAR_GET(async_shader_compilation) &&
++                                    !creation_threads_.empty() &&
++                                    REXCVAR_GET(souls_async_no_placeholder);
++  const bool async_translation = async_no_placeholder && async_shader_translator_ &&
++                                 REXCVAR_GET(vulkan_async_shader_translation);
++  if (async_translation &&
++      (!vertex_shader->is_translated() || (pixel_shader && !pixel_shader->is_translated()))) {
++    for (VulkanShader::VulkanTranslation* translation : {vertex_shader, pixel_shader}) {
++      if (!translation) {
++        continue;
++      }
++      if (translation->is_translated() && !translation->is_valid()) {
++        // Translation attempted previously, but not valid.
++        return false;
++      }
++      if (!translation->shader().is_ucode_analyzed()) {
++        translation->shader().AnalyzeUcode(ucode_disasm_buffer_);
++      }
++    }
++  } else if (!EnsureShadersTranslated(vertex_shader, pixel_shader)) {
+     return false;
+   }
+   if (shader_storage_file_ &&
+@@ -1471,7 +1523,8 @@
+   }
+ 
+   bool use_async = REXCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
+-                   pixel_shader && placeholder_pixel_shader_ != VK_NULL_HANDLE;
++                   ((pixel_shader && placeholder_pixel_shader_ != VK_NULL_HANDLE) ||
++                    async_translation);
+   uint8_t async_priority = pipeline_util::kPriorityLowest;
+   if (use_async) {
+     uint32_t bound_rts =
+@@ -1518,7 +1571,8 @@
+   auto& pipeline = *pipelines_.emplace(description, Pipeline()).first;
+   PipelineCreationArguments creation_arguments_real;
+   if (!TryGetPipelineCreationArgumentsForDescription(description, &pipeline,
+-                                                     creation_arguments_real)) {
++                                                     creation_arguments_real, false,
++                                                     use_async && async_translation)) {
+     pipelines_.erase(description);
+     return false;
+   }
+@@ -1595,6 +1649,12 @@
+   return pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr;
+ }
+ 
++bool VulkanPipelineCache::TranslatesShadersOnCreationThreads() const {
++  return REXCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
++         REXCVAR_GET(souls_async_no_placeholder) && async_shader_translator_ &&
++         REXCVAR_GET(vulkan_async_shader_translation);
++}
++
+ bool VulkanPipelineCache::IsCreatingPipelines() const {
+   std::lock_guard<std::mutex> lock(creation_request_lock_);
+   if (creation_threads_.empty()) {
+@@ -1641,6 +1701,7 @@
+ 
+   // Set up the texture binding layout.
+   if (shader.EnterBindingLayoutUserUIDSetup()) {
++    std::lock_guard<std::mutex> texture_binding_layouts_lock(texture_binding_layouts_mutex_);
+     // Obtain the unique IDs of the binding layout if there are any texture
+     // bindings, for invalidation in the command processor.
+     size_t texture_binding_layout_uid = kLayoutUIDEmpty;
+@@ -1767,11 +1828,9 @@
+   description_out.vertex_shader_hash = vertex_shader->shader().ucode_data_hash();
+   description_out.vertex_shader_modification = vertex_shader->modification();
+   if (shader_translator_->dbz3_spec_texture_signs() && dbz3_texture_cache_) {
+-    uint32_t dbz3_textures =
+-        static_cast<const SpirvShader&>(vertex_shader->shader()).GetUsedTextureMaskAfterTranslation();
++    uint32_t dbz3_textures = AnalyzedTextureMask(vertex_shader->shader());
+     if (pixel_shader) {
+-      dbz3_textures |= static_cast<const SpirvShader&>(pixel_shader->shader())
+-                           .GetUsedTextureMaskAfterTranslation();
++      dbz3_textures |= AnalyzedTextureMask(pixel_shader->shader());
+     }
+     uint32_t dbz3_texture_index;
+     while (rex::bit_scan_forward(dbz3_textures, &dbz3_texture_index)) {
+@@ -1808,8 +1867,7 @@
+     // exponent adjustment (fetch constant word 3 bits 13:18). Only for shaders with textures, so
+     // the pipelines of the others keep their descriptions.
+     if (shader_translator_->texture_exp_adjust_specialization()) {
+-      uint32_t textures = static_cast<const SpirvShader&>(pixel_shader->shader())
+-                              .GetUsedTextureMaskAfterTranslation();
++      uint32_t textures = AnalyzedTextureMask(pixel_shader->shader());
+       bool exp_adjust_zero = textures != 0;
+       uint32_t texture_index;
+       while (exp_adjust_zero && rex::bit_scan_forward(textures, &texture_index)) {
+@@ -3313,7 +3371,7 @@
+ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
+     const PipelineDescription& description,
+     std::pair<const PipelineDescription, Pipeline>* pipeline,
+-    PipelineCreationArguments& creation_arguments, bool for_placeholder) {
++    PipelineCreationArguments& creation_arguments, bool for_placeholder, bool allow_untranslated) {
+   auto fail = [&](const char* reason) {
+     REXGPU_ERROR(
+         "VulkanPipelineCache: TryGetPipelineCreationArgumentsForDescription "
+@@ -3339,7 +3397,9 @@
+   }
+   auto* vertex_shader = static_cast<VulkanShader::VulkanTranslation*>(
+       vertex_shader_it->second->GetTranslation(description.vertex_shader_modification));
+-  if (!vertex_shader || !vertex_shader->is_translated() || !vertex_shader->is_valid()) {
++  // allow_untranslated (0217): a thread de criacao traduz antes de criar o pipeline.
++  if (!vertex_shader ||
++      (vertex_shader->is_translated() ? !vertex_shader->is_valid() : !allow_untranslated)) {
+     return fail("vertex_shader_translation_missing_or_invalid");
+   }
+   SpirvShaderTranslator::Modification vertex_shader_modification(
+@@ -3356,7 +3416,8 @@
+     }
+     pixel_shader = static_cast<VulkanShader::VulkanTranslation*>(
+         pixel_shader_it->second->GetTranslation(description.pixel_shader_modification));
+-    if (!pixel_shader || !pixel_shader->is_translated() || !pixel_shader->is_valid()) {
++    if (!pixel_shader ||
++        (pixel_shader->is_translated() ? !pixel_shader->is_valid() : !allow_untranslated)) {
+       return fail("pixel_shader_translation_missing_or_invalid");
+     }
+   }
+@@ -3409,6 +3470,21 @@
+     }
+   }
+ 
++  creation_arguments.pipeline = pipeline;
++  creation_arguments.pipeline_layout = nullptr;
++  creation_arguments.vertex_shader = vertex_shader;
++  creation_arguments.pixel_shader = for_placeholder ? nullptr : pixel_shader;
++  creation_arguments.tessellation_vertex_shader = tessellation_vertex_shader;
++  creation_arguments.tessellation_control_shader = tessellation_control_shader;
++  creation_arguments.tessellation_patch_control_points = tessellation_patch_control_points;
++  creation_arguments.geometry_shader = geometry_shader;
++  creation_arguments.render_pass = render_pass;
++  if (!vertex_shader->is_translated() || (pixel_shader && !for_placeholder &&
++                                          !pixel_shader->is_translated())) {
++    // O layout depende das bindings da traducao: escolhido em TranslateShadersForCreation.
++    return true;
++  }
++
+   const PipelineLayoutProvider* pipeline_layout = command_processor_.GetPipelineLayout(
+       (!for_placeholder && pixel_shader) ? static_cast<const VulkanShader&>(pixel_shader->shader())
+                                                .GetTextureBindingsAfterTranslation()
+@@ -3427,16 +3503,69 @@
+   if (!pipeline_layout) {
+     return fail("pipeline_layout_unavailable");
+   }
+-
+-  creation_arguments.pipeline = pipeline;
+   creation_arguments.pipeline_layout = pipeline_layout;
+-  creation_arguments.vertex_shader = vertex_shader;
+-  creation_arguments.pixel_shader = for_placeholder ? nullptr : pixel_shader;
+-  creation_arguments.tessellation_vertex_shader = tessellation_vertex_shader;
+-  creation_arguments.tessellation_control_shader = tessellation_control_shader;
+-  creation_arguments.tessellation_patch_control_points = tessellation_patch_control_points;
+-  creation_arguments.geometry_shader = geometry_shader;
+-  creation_arguments.render_pass = render_pass;
++  return true;
++}
++
++uint32_t VulkanPipelineCache::AnalyzedTextureMask(const Shader& shader) {
++  uint32_t mask = 0;
++  for (const Shader::TextureBinding& binding : shader.texture_bindings()) {
++    mask |= UINT32_C(1) << (binding.fetch_constant & 31);
++  }
++  return mask;
++}
++
++bool VulkanPipelineCache::TranslateShadersForCreation(
++    PipelineCreationArguments& creation_arguments) {
++  VulkanShader::VulkanTranslation* translations[2] = {
++      const_cast<VulkanShader::VulkanTranslation*>(creation_arguments.vertex_shader),
++      const_cast<VulkanShader::VulkanTranslation*>(creation_arguments.pixel_shader)};
++  for (VulkanShader::VulkanTranslation* translation : translations) {
++    if (!translation) {
++      continue;
++    }
++    if (!translation->is_translated()) {
++      if (!async_shader_translator_) {
++        return false;
++      }
++      std::lock_guard<std::mutex> lock(async_translation_mutex_);
++      if (!translation->is_translated()) {
++        assert_true(translation->shader().is_ucode_analyzed());
++        const auto start = std::chrono::steady_clock::now();
++        const bool translated = TranslateAnalyzedShader(*async_shader_translator_, *translation);
++        static std::atomic<uint32_t> logged{0};
++        if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
++          REXGPU_INFO("VulkanPipelineCache: shader {:016X} traduzido numa thread de criacao em {} us",
++                      translation->shader().ucode_data_hash(),
++                      std::chrono::duration_cast<std::chrono::microseconds>(
++                          std::chrono::steady_clock::now() - start)
++                          .count());
++        }
++        if (!translated) {
++          return false;
++        }
++      }
++    }
++    if (!translation->is_valid()) {
++      return false;
++    }
++  }
++  if (!creation_arguments.pipeline_layout) {
++    const auto& vertex_shader =
++        static_cast<const VulkanShader&>(creation_arguments.vertex_shader->shader());
++    const VulkanShader* pixel_shader =
++        creation_arguments.pixel_shader
++            ? &static_cast<const VulkanShader&>(creation_arguments.pixel_shader->shader())
++            : nullptr;
++    creation_arguments.pipeline_layout = command_processor_.GetPipelineLayout(
++        pixel_shader ? pixel_shader->GetTextureBindingsAfterTranslation().size() : 0,
++        pixel_shader ? pixel_shader->GetSamplerBindingsAfterTranslation().size() : 0,
++        vertex_shader.GetTextureBindingsAfterTranslation().size(),
++        vertex_shader.GetSamplerBindingsAfterTranslation().size());
++    if (!creation_arguments.pipeline_layout) {
++      return false;
++    }
++  }
+   return true;
+ }
+ 
+@@ -4043,7 +4172,8 @@
+       ++creation_threads_busy_;
+     }
+ 
+-    bool created = EnsurePipelineCreated(creation_arguments);
++    bool created = TranslateShadersForCreation(creation_arguments) &&
++                   EnsurePipelineCreated(creation_arguments);
+     if (!created) {
+       bool has_placeholder =
+           creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
+@@ -4077,7 +4207,8 @@
+       creation_arguments = creation_queue_.top();
+       creation_queue_.pop();
+     }
+-    bool created = EnsurePipelineCreated(creation_arguments);
++    bool created = TranslateShadersForCreation(creation_arguments) &&
++                   EnsurePipelineCreated(creation_arguments);
+     if (!created) {
+       bool has_placeholder =
+           creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -17,6 +17,7 @@
+ #include <deque>
+ #include <functional>
+ #include <memory>
++#include <mutex>
+ #include <string>
+ #include <string_view>
+ #include <unordered_map>
+@@ -649,6 +650,8 @@
+   // Pipeline layouts are referenced by VulkanPipelineCache.
+   std::unordered_map<PipelineLayoutKey, PipelineLayout, PipelineLayoutKey::Hasher>
+       pipeline_layouts_;
++  // Bonfire 0217: GetPipelineLayout tambem e chamado pelas threads de criacao de pipelines.
++  std::recursive_mutex pipeline_layouts_mutex_;
+ 
+   // No specific reason for 32768, just the "too much" descriptor count from
+   // Direct3D 12 PIX warnings.
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -5367,6 +5367,7 @@
+   pipeline_layout_key.sampler_count_pixel = uint16_t(sampler_count_pixel);
+   pipeline_layout_key.texture_count_vertex = uint16_t(texture_count_vertex);
+   pipeline_layout_key.sampler_count_vertex = uint16_t(sampler_count_vertex);
++  std::lock_guard<std::recursive_mutex> layouts_lock(pipeline_layouts_mutex_);
+   {
+     auto it = pipeline_layouts_.find(pipeline_layout_key);
+     if (it != pipeline_layouts_.end()) {
+@@ -6594,6 +6595,14 @@
+   VulkanShader::VulkanTranslation* vertex_shader_translation;
+   VulkanShader::VulkanTranslation* pixel_shader_translation;
+   bool memexport_writes_possible = memexport_used_vertex || memexport_used_pixel;
++  // Bonfire 0217 (vulkan_async_shader_translation): um shader ainda nao traduzido e traduzido junto
++  // com o pipeline numa thread de criacao. Ate la, as bindings dele ficam vazias e o draw e pulado
++  // como o de um pipeline pendente (retrato por draw: uma thread de criacao pode publicar a
++  // traducao a qualquer momento, e as bindings nao podem ser lidas enquanto ela escreve).
++  const bool translate_on_creation_threads =
++      pipeline_cache_->TranslatesShadersOnCreationThreads();
++  bool vertex_shader_translated = false;
++  bool pixel_shader_translated = false;
+ 
+   // Two iterations because a submission (even the current one - in which case
+   // it needs to be ended, and a new one must be started) may need to be awaited
+@@ -6652,9 +6661,22 @@
+         pixel_shader ? static_cast<VulkanShader::VulkanTranslation*>(
+                            pixel_shader->GetOrCreateTranslation(pixel_shader_modification.value))
+                      : nullptr;
+-    if (!pipeline_cache_->EnsureShadersTranslated(vertex_shader_translation,
+-                                                  pixel_shader_translation)) {
+-      DBZ3_DRAW_RET(draw_fail("shader_translation"));
++    if (translate_on_creation_threads) {
++      // ConfigurePipeline analisa o ucode e manda a traducao junto com o pipeline.
++      vertex_shader_translated = vertex_shader_translation->is_translated();
++      pixel_shader_translated =
++          pixel_shader_translation != nullptr && pixel_shader_translation->is_translated();
++      if ((vertex_shader_translated && !vertex_shader_translation->is_valid()) ||
++          (pixel_shader_translated && !pixel_shader_translation->is_valid())) {
++        DBZ3_DRAW_RET(draw_fail("shader_translation"));
++      }
++    } else {
++      if (!pipeline_cache_->EnsureShadersTranslated(vertex_shader_translation,
++                                                    pixel_shader_translation)) {
++        DBZ3_DRAW_RET(draw_fail("shader_translation"));
++      }
++      vertex_shader_translated = true;
++      pixel_shader_translated = pixel_shader_translation != nullptr;
+     }
+ 
+     // Obtain the samplers. Note that the bindings don't depend on the shader
+@@ -6684,7 +6706,7 @@
+       const VulkanShader*& cached_samplers_shader =
+           j ? current_samplers_shader_pixel_ : current_samplers_shader_vertex_;
+       const VulkanShader* shader = j ? pixel_shader : vertex_shader;
+-      if (!shader) {
++      if (!shader || !(j ? pixel_shader_translated : vertex_shader_translated)) {
+         shader_samplers.clear();
+         cached_samplers_shader = nullptr;
+         continue;
+@@ -6804,9 +6826,12 @@
+   // Update the textures before most other work in the submission because
+   // samplers depend on this (and in case of sampler overflow in a submission,
+   // submissions must be split) - may perform dispatches and copying.
++  const bool shaders_pending_translation =
++      !vertex_shader_translated ||
++      (pixel_shader_translation != nullptr && !pixel_shader_translated);
+   uint32_t used_texture_mask =
+-      vertex_shader->GetUsedTextureMaskAfterTranslation() |
+-      (pixel_shader != nullptr ? pixel_shader->GetUsedTextureMaskAfterTranslation() : 0);
++      (vertex_shader_translated ? vertex_shader->GetUsedTextureMaskAfterTranslation() : 0) |
++      (pixel_shader_translated ? pixel_shader->GetUsedTextureMaskAfterTranslation() : 0);
+   texture_cache_->RequestTextures(used_texture_mask);
+ 
+   const VulkanPipelineCache::PipelineLayoutProvider* pipeline_layout_provider;
+@@ -6832,6 +6857,11 @@
+                                           pipeline, pipeline_layout_provider, &pipeline_handle)) {
+     DBZ3_DRAW_RET(draw_fail("configure_pipeline"));
+   }
++  if (shaders_pending_translation) {
++    // Traduzido e publicado por uma thread de criacao entre a preparacao das texturas e aqui:
++    // as bindings deste draw estao vazias, ele e pulado como um pendente.
++    DBZ3_DRAW_RET(true);
++  }
+   bool pipeline_is_placeholder = false;
+   // Reload the current handle state to observe async hot-swap completions that
+   // may happen between pipeline configuration and binding.

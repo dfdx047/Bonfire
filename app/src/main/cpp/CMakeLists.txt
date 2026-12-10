@@ -106,7 +106,8 @@ if(DS_BUILD_DS2)
     ds_add_game(game_ds2 "${DS_ROOT}/src/ds2_main.cpp" "${DS_ROOT}/generated/ds2" "ds2_pch.h")
     # Hooks de jogo do DS2 (portados do ds2-sotfs-recomp, GPL-3.0).
     target_sources(game_ds2 PRIVATE "${DS_ROOT}/src/ds2_audio_threads.cpp"
-                                     "${DS_ROOT}/src/ds2_render_size.cpp")
+                                     "${DS_ROOT}/src/ds2_render_size.cpp"
+                                     "${DS_ROOT}/src/ds2_gpu_wait.cpp")
 endif()
 
 # Biblioteca leve (sem runtime) usada pela launcher e overlay para ler conquistas XDBF + icones PNG dos XEX.
