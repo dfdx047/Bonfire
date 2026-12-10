@@ -1,8 +1,11 @@
 # 07 — Validação final, issues e releases v0.5.0 / v0.6.0
 
-Data: 2026-12-10 · Branch `dev/bonfire-0.5` (36 commits sobre a `main` pública `4e33f19`, que é o v0.4.5).
+Data: 2026-12-10 · Branch `dev/bonfire-0.5` (41 commits até `242f7e7` sobre a `main` pública `4e33f19`, que é o v0.4.5).
 
-## APK
+Estado: a v0.6.0 é a versão a publicar. A v0.5.0 ficou só como base de validação e não será publicada. Nada foi
+enviado ao GitHub ainda: push, release e respostas às issues aguardam autorização do desenvolvedor.
+
+## APK v0.5.0 (base da validação nos 5 aparelhos; não publicada)
 
 | Campo | Valor |
 |---|---|
@@ -49,8 +52,8 @@ do debug. A navegação de teste foi feita por toque.
 
 ## Issues
 
-Nenhuma resposta foi postada ainda: os commits estão só na branch local `dev/bonfire-0.5`, e o v0.5.0 ainda não foi
-publicado. Os textos abaixo estão prontos para quando a branch e o release subirem.
+Nenhuma resposta foi postada ainda: os commits estão só na branch local `dev/bonfire-0.5`, e a v0.6.0 ainda não foi
+publicada. Os textos abaixo estão prontos para quando a branch e o release subirem.
 
 | Issue | Correção | Validada em aparelho? | Resposta |
 |---|---|---|---|
@@ -137,6 +140,9 @@ Validação da release (`adb install -r` por cima, dados preservados):
   retestado.
 
 ## Pendências para a próxima versão
+
+- **Aguardando autorização:** push da branch `dev/bonfire-0.5`, release v0.6.0 no GitHub com o APK (chega aos
+  usuários pelo atualizador automático) e as respostas de #7, #9 e #10 (textos acima).
 
 - #10: tradução de shaders assíncrona + cache de shaders (reports/02, itens 5 e 6).
 - #12: pedir log e local ao autor; testar num Adreno 750.
