@@ -1,0 +1,70 @@
+From c50650e7220b3a9192b7b10c52237cc510d4695a Mon Sep 17 00:00:00 2001
+From: lab <lab@local>
+Date: Thu, 10 Dec 2026 21:28:42 +0000
+Subject: [PATCH] bonfire: publicar o nivel de menu (menu=, menuskip=) no
+ DS3_HUD_FILE
+
+O Bonfire troca os controles de toque entre MENU e COMBATE pelo nivel de menu do novo sistema de menus
+(B+0x3001 do FE probe 0430: 3 normal, 0/2 com janela de menu aberta). So leitura, 8 bytes alinhados.
+---
+ src/runtime_hud.c | 30 +++++++++++++++++++++++++++++-
+ 1 file changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/src/runtime_hud.c b/src/runtime_hud.c
+index 6f04947..6753bd6 100755
+--- a/src/runtime_hud.c
++++ b/src/runtime_hud.c
+@@ -798,6 +798,27 @@ static void hud_publish(uint32_t flags, uint64_t player, uint32_t serial, const
+ 
+ #define BODY(...) do { if (k < (int)sizeof(body)) k += snprintf(body + k, sizeof(body) - (size_t)k, __VA_ARGS__); } while (0)
+ 
++/* Bonfire (2026-12-10): the new menu system's menu level for the app's touch layouts (MENU while a menu window is
++ * open, COMBAT otherwise). The FE probe's fields (0430, below): S = [image+0x4aacc38], B = S+0x170; the level is
++ * B+0x3001 (3 normal, 0 or 2 with a menu window open) and the skip byte S+0x3265 (the filler is skipped while it is
++ * not 0). heap_read takes 8-byte-aligned addresses only: the qword holding each byte is read. "menu=<level>;
++ * menuskip=<byte>;" in the body, or nothing when the chain is not readable (title screen, loading). */
++enum { HudMenuSlot = 0x4aacc38, HudMenuLevelAt = 0x170 + 0x3001, HudMenuSkipAt = 0x3265 };
++static int hud_menu_byte(uint64_t s, uint32_t at) {
++    uint64_t q = 0;
++    const uint64_t a = s + at;
++    if (!heap_read((uintptr_t)(a & ~(uint64_t)7), &q, 8)) return -1;
++    return (int)((q >> (8u * (unsigned)(a & 7u))) & 0xffu);
++}
++static int hud_menu_fields(char *out, size_t cap) {
++    uint64_t s = 0;
++    if (!static_read(HudMenuSlot, &s, 8) || !s || (s & 7u)) return 0;
++    const int level = hud_menu_byte(s, HudMenuLevelAt), skip = hud_menu_byte(s, HudMenuSkipAt);
++    if (level < 0) return 0;
++    const int n = snprintf(out, cap, "menu=%d;menuskip=%d;", level, skip < 0 ? 0 : skip);
++    return n > 0 && (size_t)n < cap ? n : 0;
++}
++
+ /* 0312 (the review): each heap_read takes the runtime's VMA read lock twice, and 0307 took ~30 a tick. Now: the full
+  * checked chain (read_chain) once a second or when the player pointer changes; in between a tick reads the player
+  * pointer, the data module's values (with its owner, so a reused block is noticed), PlayerGameData's first 0x600
+@@ -835,7 +856,9 @@ static void *hud_publish_thread(void *arg) {
+         }
+         if (!ok) {
+             if (++misses >= 3) {
+-                hud_publish(world ? 1u : 0u, 0, serial, "", 0);
++                char menu[48];
++                const int mn = hud_menu_fields(menu, sizeof(menu)); /* Bonfire */
++                hud_publish(world ? 1u : 0u, 0, serial, menu, (uint32_t)mn);
+                 last_player = 0;
+                 memset(&c, 0, sizeof(c));
+                 last_len = 0;
+@@ -860,6 +883,11 @@ static void *hud_publish_thread(void *arg) {
+         int32_t dv[8];
+         memcpy(dv, d + 0xd8, sizeof(dv));
+         BODY("hp=%d;hpmax=%d;fp=%d;fpmax=%d;st=%d;stmax=%d;", dv[0], dv[1], dv[3], dv[4], dv[6], dv[7]);
++        {
++            char menu[48];
++            const int mn = hud_menu_fields(menu, sizeof(menu)); /* Bonfire */
++            if (mn > 0) BODY("%s", menu);
++        }
+         if (!c.game || !heap_read(c.game, g, sizeof(g))) {
+             partial = 1;
+         } else {
+-- 
+2.56.1
+
