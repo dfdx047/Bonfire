@@ -1,0 +1,58 @@
+Subject: [PATCH] bb-recomp: perfil de host armv8.0 (sem LSE/LRCPC/FCMA) para o Mi A3
+
+O Snapdragon 665 (Cortex-A73/A53) e Armv8.0: as instrucoes LSE (cas, ldadd, swp),
+LRCPC (ldapr) e FCMA geradas pelos perfis armv8.2+ dao SIGILL. --host armv8.0 desliga
+essas features no FEX e usa +v8a no LLVM (atomics viram loops LDXR/STXR).
+Validacao: libbbaot.so do DS3 gerada com 0 instrucoes LSE/RCPC/FCMA (llvm-objdump).
+---
+diff --git a/src/lifter.cpp b/src/lifter.cpp
+index 44c313e..62fe7aa 100644
+--- a/src/lifter.cpp
++++ b/src/lifter.cpp
+@@ -133,12 +133,18 @@ HostFeatures makeHost(const std::string& profile) {
+   f.Supports3DNow = 1;
+   f.SupportsSSE4a = 1; // Jaguar
+   f.CPUMIDRs.assign(8, 0x410fd4e0); // Cortex-X3
++  if (profile == "armv8.0") {
++    // Bonfire: Armv8.0 phones (Snapdragon 665: Cortex-A73/A53, the Mi A3): no LSE, no LRCPC, no FCMA. LLVM lowers the
++    // atomics to LDXR/STXR loops and acquire loads to LDAR (codegen.cpp: the armv8.0 target features).
++    f.SupportsAtomics = 0; f.SupportsRCPC = 0; f.SupportsFCMA = 0;
++    return f;
++  }
+   if (profile == "armv8.2") return f;
+   f.SupportsFlagM = 1; f.SupportsTSOImm9 = 1; f.SupportsRCPC = 1; // Armv8.4
+   if (profile == "armv8.4") return f;
+   f.SupportsFlagM2 = 1; f.SupportsFRINTTS = 1; // Armv8.5 / Armv9.0 (8 Gen 2: X3, A715, A510)
+   if (profile == "armv9") return f;
+-  fprintf(stderr, "unknown host profile '%s' (armv8.2, armv8.4, armv9)\n", profile.c_str());
++  fprintf(stderr, "unknown host profile '%s' (armv8.0, armv8.2, armv8.4, armv9)\n", profile.c_str());
+   exit(2);
+ }
+ 
+diff --git a/src/main.cpp b/src/main.cpp
+index f9731ef..857fe19 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -205,9 +217,20 @@ static int recompRun(int argc, char** argv) {
+     else if (is("--limit")) co.limit = strtoull(arg(), nullptr, 0);
+     else if (is("--every")) co.every = std::max<uint64_t>(1, strtoull(arg(), nullptr, 0));
+     else if (is("--base")) { base = strtoull(arg(), nullptr, 16); baseSet = true; }
+-    else if (is("--host")) co.lift.host = arg();
++    else if (is("--host")) {
++      co.lift.host = arg();
++      const std::string sfx = "+rcpc-immo";
++      if (co.lift.host.size() > sfx.size() && co.lift.host.compare(co.lift.host.size() - sfx.size(), sfx.size(), sfx) == 0) { co.lift.host.resize(co.lift.host.size() - sfx.size()); rcpcImmo = true; }
++      if (co.lift.host == "armv9") rcpcImmo = true;
++      if (co.lift.host == "armv8.0") cc.target.features = "+v8a,+crc,+fp-armv8,+neon,+aes,+sha2"; // Bonfire: no LSE/LRCPC (Mi A3)
++    }
+     else if (is("--no-multiblock")) co.lift.multiblock = false;
+-    else if (is("--tso")) co.lift.tso = true;
++    else if (is("--tso")) co.lift.tso = TsoLevel::Full;
++    else if (!strncmp(argv[i], "--tso=", 6)) { if (!parseTsoLevel(argv[i] + 6, co.lift.tso)) usageExit(); }
++    else if (is("--tso-ranges")) tsoRangesFile = arg();
++    else if (is("--tso-unaligned=check")) tsoAlignCheck = true;
++    else if (is("--tso-unaligned=trap")) tsoAlignCheck = false;
++    else if (is("--lock-dmb")) lockDmb = true;
+     else if (is("--no-gap-units")) co.lift.gapUnits = false;
+     else if (is("--no-switch-tables")) co.lift.switchTables = false;
+     else if (is("--no-secondary")) noSecondary = true;
