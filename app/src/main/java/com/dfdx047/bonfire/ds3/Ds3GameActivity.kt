@@ -307,6 +307,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     private fun quitGameSequence(): Boolean {
         val h = hud ?: return false
         if (game == null || h.inWorld() != true) return false
+        AppLog.i("ds3", "saida limpa: no mundo, menu=${h.menuLevel()}")
         val queue = Ds3PadQueue(File(Ds3Runtime.base(this), "android-pad.queue"))
         fun waitFor(ms: Long, cond: () -> Boolean): Boolean {
             val end = System.currentTimeMillis() + ms
@@ -317,25 +318,45 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         for (i in 0 until 8) {
             val lvl = h.menuLevel() ?: break
             if (lvl == 3) break
-            queue.run(3000L, "press circle 6", "wait 30")
+            queue.run(3000L, "press circle 2", "wait 30")
         }
-        for (attempt in 0 until 2) {
+        // logo depois de carregar o mundo (ou de uma cena) o jogo ignora o OPTIONS por alguns segundos: tenta abrir o
+        // menu a cada ~2 s por ate ~12 s, e so aperta de novo com o menu fechado (nivel 3), para nao fecha-lo
+        var sequences = 0
+        var opens = 0
+        while (sequences < 2 && opens < 6) {
             if (h.inWorld() != true) return true
-            queue.run(3000L, "press options 6", "wait 20")
-            if (!waitFor(1500L) { (h.menuLevel() ?: 3) != 3 }) continue // o menu nao abriu: tenta de novo
+            opens++
+            queue.run(3000L, "press options 2", "wait 20")
+            if (!waitFor(1500L) { (h.menuLevel() ?: 3) != 3 }) {
+                AppLog.w("ds3", "saida limpa: o menu nao abriu (tentativa $opens, menu=${h.menuLevel()})")
+                continue
+            }
+            Thread.sleep(600L)
+            if ((h.menuLevel() ?: 3) != 1) {
+                AppLog.w("ds3", "saida limpa: menu=${h.menuLevel()} depois de abrir (tentativa $opens)")
+                for (i in 0 until 4) { if ((h.menuLevel() ?: 3) == 3) break; queue.run(3000L, "press circle 2", "wait 30") }
+                continue
+            }
+            sequences++
+            AppLog.i("ds3", "saida limpa: menu aberto, Quit Game (sequencia $sequences)")
             queue.run(
-                8000L,
-                "wait 15",
-                "press right 6", "wait 10", "press right 6", "wait 10", "press right 6", "wait 10", "press right 6", "wait 15",
-                "press cross 6", "wait 50",   // System (abre em Game Options)
-                "press l1 6", "wait 30",      // ultima aba: Quit Game
-                "press cross 6", "wait 40",   // "Save the game and return to title menu?" (cursor em NO)
-                "press left 6", "wait 15",
-                "press cross 6",
+                10_000L,
+                "wait 20",
+                // toques de 2 leituras: a ~25 fps um toque de 6 leituras (240 ms) ja dispara a repeticao do menu e o
+                // cursor anda duas casas (no Odin 3 a 1a tentativa abria Status em vez de System). Da Equipment, uma
+                // vez para a esquerda da a volta ate System, qualquer que seja o estado de Messages.
+                "press left 2", "wait 30",
+                "press cross 2", "wait 50",   // System (abre em Game Options)
+                "press l1 2", "wait 30",      // ultima aba: Quit Game
+                "press cross 2", "wait 40",   // "Save the game and return to title menu?" (cursor em NO)
+                "press left 2", "wait 20",
+                "press cross 2",
             )
-            if (waitFor(20_000L) { h.inWorld() == false }) return true
+            if (waitFor(10_000L) { h.inWorld() == false }) return true
+            AppLog.w("ds3", "saida limpa: a sequencia $sequences nao voltou ao titulo (menu=${h.menuLevel()})")
             // nao saiu: fecha o que ficou aberto e tenta uma segunda vez
-            for (i in 0 until 6) { if ((h.menuLevel() ?: 3) == 3) break; queue.run(3000L, "press circle 6", "wait 30") }
+            for (i in 0 until 6) { if ((h.menuLevel() ?: 3) == 3) break; queue.run(3000L, "press circle 2", "wait 30") }
         }
         return h.inWorld() == false
     }
