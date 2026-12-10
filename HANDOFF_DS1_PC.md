@@ -1,7 +1,7 @@
 # HANDOFF — Port Dark Souls PTDE (PC) → Android ARM64 (DFDRecomp + Bonfire)
 
 > **Leia este arquivo primeiro.** É o ponto de partida para qualquer IA/dev continuar o trabalho.
-> Atualizado em: 2026-12-05. Atualize a seção **Status atual** e **Próximos passos** sempre que avançar.
+> Atualizado em: 2026-12-10. Atualize a seção **Status atual** e **Próximos passos** sempre que avançar.
 
 ---
 
@@ -105,6 +105,14 @@ adb -s <aparelho> install -r APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
 - **Gargalo atual no Mi A3:** CPU (`cpu(work)` ~55–61 ms com ~480–550 draws/frame em DXVK + DFDRecomp single-thread main loop no SD665). O GPU/Present (`~20 ms` em `800x450`) não é o único limitante; reduzir sobrecarga de CPU por draw/frame é necessário para subir além de ~13 FPS no Mi A3.
 
 ## 8. Próximos passos (ordem)
+
+> **Estado em 2026-12-10:** o DS1 PC está no release `APK/versao-jogavel/Bonfire-v0.5.0.apk`, validado por cima
+> da versão anterior. RG Cube 40–42 FPS (DXVK 1.9.2b), RP5 47–48, Odin 3 60 (Turnip), Mi A3 13. Os itens 1 e 4
+> abaixo estão cumpridos. Visão geral e pendências: `reports/00`–`07` e `PROGRESS.md`. Suporte x64 no DFDRecomp:
+> só o front end (`fe981f8`, `DFDRecomp/docs/x64.md`). O `--emit` do DS1 continua idêntico.
+> No release o receptor de comandos por broadcast não existe: navegue por toque (botões do overlay segurados
+> por 200–250 ms, porque o `input keyevent` é rápido demais para o jogo ler).
+
 1. **RG Cube (60 FPS unlock):** retestar no RG Cube com o APK atual (`APK/teste/DarkSoulsAndroid-PC-test.apk`) para medir ganho após unlock 60 FPS e fast-path `host_ptr`.
 2. **Otimização CPU (`cpu(work)`):** reduzir overhead D3D9→DXVK e dispatch DFDRecomp por draw para destravar FPS no SD665 e RG Cube; investigar suporte opcional a downscale abaixo de `800x450` caso queira `640x360` real.
 3. **Launcher & UX:** auto-troca `A·MENU` ↔ `FULL` ao entrar no 3D no modo PC, botão IME no `InGameSideMenu.kt`, importação de pasta PC e `.zip` direto na UI.

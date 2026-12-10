@@ -2,6 +2,19 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Plano mestre, Fases 2–6 e release v0.5.0 (2026-12-10, branch dev/bonfire-0.5)
+
+- **Release:** `APK/versao-jogavel/Bonfire-v0.5.0.apk` (versionCode 13, mesma chave do 0.4.5). `adb install -r` nos 5
+  aparelhos com saves preservados. FPS iguais à base: Odin 3 DS2 60, Mi A3 DS2 20,4, Poco DS2 29 (teto 30),
+  RG Cube DS1 PC 40–42, RP5 DS1 PC 47–48. Detalhes em `reports/07`.
+- Feito nesta etapa: preset Mali (`b5e4aab`), DS2 1080p (`88f1beb`), log P2 (`50e4e1f`, patch 0214), /RTC do DS1 PC
+  (`4401928`), áudio do DS2 (`f47dc08`), fixação de núcleos (`da34d10`), DS2 itens 1/2/9 (`4c36c45`), chip DS3.
+- Relatórios 00–07 em `reports/`. DFDRecomp: front end x64 em `fe981f8` (o x32 gera saída idêntica).
+- **Branch não publicada; nenhuma issue respondida ainda.** Respostas prontas para #7, #9 e #10 em `reports/07`.
+  Elas dependem de push + release v0.5.0 no GitHub (o app tem atualizador automático).
+- Não respondidas por falta de validação: #5 (DS1 no Poco), #8, #11 e #12 (nova; não reproduz no Odin 3).
+- Adiados (com análise): ZeroFG 3x, DRS, DS2 itens 5/6 (shaders assíncronos, #10), pre-rotation, codegen x64.
+
 ## Atualização — Plano mestre, Fase 0/1 (2026-12-09, branch dev/bonfire-0.5)
 
 - Relatório: `reports/00-git-adb-issues-logs.md` (bancada, 6 issues × 19 logs, padrões P1–P8, bloqueios).
