@@ -177,6 +177,39 @@ PFN_vkGetInstanceProcAddr SystemLoaderGipa() {
     return gipa;
 }
 
+// ---- optional Khronos validation under the layer (proxy mode only; diagnosis) ----
+// BONFIRE_MALI_VALIDATION=<path of libVkLayer_khronos_validation.so>: the layer chains it between itself and the
+// system loader (a user build loads no debug layers into a native process). Messages go to logcat (VALIDATION).
+struct Vvl {
+    PFN_vkGetInstanceProcAddr gipa = nullptr;
+};
+const Vvl* ValidationLayer() {
+    static const Vvl* v = []() -> const Vvl* {
+        const char* path = std::getenv("BONFIRE_MALI_VALIDATION");
+        if (!path || !*path) return nullptr;
+        void* lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        auto g = lib ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr")) : nullptr;
+        if (!g) {
+            Log("validation: cannot load %s: %s", path, dlerror());
+            return nullptr;
+        }
+        Log("validation: %s chained under the layer", path);
+        static Vvl vvl;
+        vvl.gipa = g;
+        return &vvl;
+    }();
+    return v;
+}
+// The desktop vk_layer.h link (the validation layer's build) has a third member.
+struct VvlInstanceLink {
+    VvlInstanceLink* pNext;
+    PFN_vkGetInstanceProcAddr pfnNextGetInstanceProcAddr;
+    void* pfnNextGetPhysicalDeviceProcAddr;
+};
+VKAPI_ATTR VkResult VKAPI_CALL NoopSetLoaderData(void*, void*) { return VK_SUCCESS; }
+
+const char* DumpDir();
+
 // ---- SPIR-V reflection: (set, binding) -> image dimension / numeric class ----
 enum Cls : uint8_t { kFloat = 0, kUint = 1, kSint = 2, kDepth = 3, kNumCls = 4 };
 struct ImgInfo {
@@ -188,6 +221,35 @@ struct ReflEntry {
     uint32_t set, binding;
     ImgInfo info;
 };
+
+// Diagnosis: BONFIRE_MALI_TRACE=1 logs facts about the first pipelines (stages, topology, clip/cull use).
+bool Trace() {
+    static const bool on = [] {
+        const char* e = std::getenv("BONFIRE_MALI_TRACE");
+        return e && *e && *e != '0';
+    }();
+    return on;
+}
+enum : uint32_t { kCapClip = 1, kCapCull = 2, kCapTess = 4, kCapGeom = 8 };
+uint32_t SpirvCaps(const uint32_t* code, size_t words) {
+    uint32_t caps = 0;
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        if (len == 0 || i + len > words) break;
+        if (op == 17 && len >= 2) { // OpCapability
+            switch (code[i + 1]) {
+            case 32: caps |= kCapClip; break;
+            case 33: caps |= kCapCull; break;
+            case 3: caps |= kCapTess; break;
+            case 2: caps |= kCapGeom; break;
+            }
+        } else if (op != 17 && op != 11 && op != 14 && op != 15 && op != 16 && op != 10) {
+            break; // past the capability/extension/memory model/entry point header
+        }
+        i += len;
+    }
+    return caps;
+}
 
 std::vector<ReflEntry> ReflectSpirv(const uint32_t* code, size_t words) {
     std::vector<ReflEntry> out;
@@ -248,6 +310,7 @@ std::vector<ReflEntry> ReflectSpirv(const uint32_t* code, size_t words) {
 struct InstanceData {
     VkInstance instance = VK_NULL_HANDLE;
     bool proxy = false;
+    bool vvl = false; // validation chained under us (proxy mode)
     bool anyArm = false;
     PFN_vkGetInstanceProcAddr nextGipa = nullptr;
     PFN_vkDestroyInstance DestroyInstance = nullptr;
@@ -257,6 +320,11 @@ struct InstanceData {
     PFN_vkGetPhysicalDeviceMemoryProperties GetMemoryProperties = nullptr;
     PFN_vkEnumerateDeviceExtensionProperties EnumerateDeviceExtensionProperties = nullptr;
     PFN_vkCreateDevice CreateDevice = nullptr;
+    PFN_vkGetPhysicalDeviceFeatures GetFeatures = nullptr;
+    PFN_vkGetPhysicalDeviceFormatProperties GetFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceFormatProperties2 GetFormatProperties2 = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties GetImageFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 GetImageFormatProperties2 = nullptr;
     std::unordered_map<VkPhysicalDevice, bool> arm; // physical device -> Arm proprietary driver
 };
 
@@ -321,9 +389,56 @@ struct TemplateInfo {
     uint32_t set;
     VkDescriptorSetLayout dsl;
 };
+struct ParamChunk {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint8_t* map = nullptr;
+};
+// One vkCmdBindDescriptorSets (compute), kept to put the application's state back after a BC decode.
+struct BindRec {
+    VkPipelineLayout layout;
+    uint32_t first;
+    std::vector<VkDescriptorSet> sets;
+    std::vector<uint32_t> dynamic;
+    uint64_t seq;
+};
+struct DumpJob {
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    uint32_t w, h;
+    VkFormat fmt;
+    uint32_t pass, att;
+};
+struct ImgRec {
+    VkFormat format;
+    VkExtent3D extent;
+    VkImageUsageFlags usage;
+};
+struct ViewRec {
+    VkImage image;
+    VkFormat format;
+    uint32_t mip, layer;
+};
 struct CbState {
     VkCommandPool cmdPool = VK_NULL_HANDLE;
+    // pass dump (BONFIRE_MALI_DUMP_DIR)
+    bool dumping = false, passSuspends = false;
+    std::vector<std::pair<VkImageView, VkImageLayout>> passViews;
+    std::vector<std::pair<VkImageView, VkImageLayout>> passSampled; // dumped too, as attachments 8+
+    std::vector<DumpJob> jobs;
     std::vector<VkDescriptorPool> pools;
+    std::vector<ParamChunk> params;
+    uint32_t paramUsed = 0;
+    VkPipeline computePipeline = VK_NULL_HANDLE;
+    std::vector<std::shared_ptr<BindRec>> computeSets; // by set index
+    uint64_t seq = 0;
+};
+struct BcImage {
+    uint8_t kind;
+    VkFormat bcFormat, subst;
+    VkImageType type;
+    uint32_t mips, layers;
+    std::vector<VkImageView> storageViews; // by mip, made on first upload
 };
 
 struct DeviceData {
@@ -344,23 +459,51 @@ struct DeviceData {
     X(CmdPipelineBarrier) X(CmdFillBuffer) X(CreateBuffer) X(DestroyBuffer) X(CreateBufferView) X(DestroyBufferView) \
     X(CreateImage) X(DestroyImage) X(CreateImageView) X(DestroyImageView) X(CreateSampler) X(DestroySampler)         \
     X(GetBufferMemoryRequirements) X(GetImageMemoryRequirements) X(AllocateMemory) X(FreeMemory) X(BindBufferMemory) \
-    X(BindImageMemory) X(MapMemory)
+    X(BindImageMemory) X(MapMemory) X(CmdBindPipeline) X(CmdDispatch) X(CmdCopyBufferToImage) X(CmdCopyImage)         \
+    X(CmdCopyImageToBuffer) X(DestroyPipeline) X(QueueWaitIdle) X(UnmapMemory)
 #define BM_MEMBER(name) PFN_vk##name name = nullptr;
     BM_DEVICE_FUNCS(BM_MEMBER)
 #undef BM_MEMBER
     PFN_vkCmdBindVertexBuffers2 CmdBindVertexBuffers2EXT = nullptr;
     PFN_vkCreateDescriptorUpdateTemplate CreateDescriptorUpdateTemplateKHR = nullptr;
+    PFN_vkCmdCopyBufferToImage2 CmdCopyBufferToImage2 = nullptr;
+    PFN_vkCmdCopyBufferToImage2 CmdCopyBufferToImage2KHR = nullptr;
+    VkPhysicalDevice physical = VK_NULL_HANDLE;
 
     std::mutex mtx;
     std::unordered_map<VkDescriptorSetLayout, LayoutInfo> layouts;
     std::unordered_map<VkPipelineLayout, std::vector<VkDescriptorSetLayout>> pipelineLayouts;
     std::unordered_map<VkShaderModule, std::vector<ReflEntry>> modules;
+    std::unordered_map<VkShaderModule, uint32_t> moduleCaps; // SpirvCaps bits
+    // pass dump (BONFIRE_MALI_DUMP_DIR only)
+    std::unordered_map<VkImage, ImgRec> imgRecs;
+    std::unordered_map<VkImageView, ViewRec> viewRecs;
+    int dumpLeft = 0;
+    uint32_t dumpPass = 0;
+    std::atomic<uint32_t> dumpSeq{0};
+    PFN_vkCmdBeginRendering CmdBeginRendering = nullptr, CmdBeginRenderingKHR = nullptr;
+    PFN_vkCmdEndRendering CmdEndRendering = nullptr, CmdEndRenderingKHR = nullptr;
+    PFN_vkQueueSubmit2 QueueSubmit2 = nullptr, QueueSubmit2KHR = nullptr;
+    std::atomic<uint32_t> pipelinesMade{0}, pipelinesFailed{0}, pipelinesTraced{0};
+    std::atomic<uint32_t> ioFixed{0};
     std::unordered_map<VkDescriptorSet, VkDescriptorSetLayout> sets;
     std::unordered_map<VkDescriptorPool, std::vector<VkDescriptorSet>> poolSets;
     std::unordered_map<VkDescriptorUpdateTemplate, TemplateInfo> pushTemplates;
     std::unordered_map<VkCommandBuffer, CbState> cbs;
     std::vector<VkDescriptorPool> freePools;
     uint32_t poolsCreated = 0;
+    std::vector<ParamChunk> freeParams;
+    std::unordered_map<VkImage, BcImage> bcImages;
+    // BC decode pipelines (made on the first BC upload)
+    std::mutex decodeMtx;
+    bool decodeReady = false, decodeFailed = false;
+    VkDescriptorSetLayout decodeDsl = VK_NULL_HANDLE;
+    VkPipelineLayout decodePl = VK_NULL_HANDLE;
+    VkPipeline decodePipes[16] = {};
+    VkShaderModule decodeModules[8] = {};
+    std::atomic<uint64_t> bcCreated{0}, bcUploads{0}, bcRegions{0}, bcSkipped{0}, bcOtherViews{0};
+    std::atomic<bool> warnedBcCopy{false}, warnedBcDownload{false}, warnedBcView{false}, warnedBc3d{false},
+        warnedBcSnorm{false};
 
     // dummies
     VkDeviceMemory dummyMem[16] = {};
@@ -373,6 +516,7 @@ struct DeviceData {
 
     std::atomic<uint64_t> pushes{0}, templatePushes{0}, nullPatched{0}, nullVertex{0}, unwrittenFilled{0};
     std::atomic<uint64_t> divisorOther{0};
+    std::atomic<bool> warnedInlineIo{false};
     std::atomic<bool> warnedDivisor{false}, warnedTemplateNull{false}, warnedPushAlloc{false};
 };
 
@@ -736,6 +880,11 @@ void RecycleLocked(DeviceData* d, CbState& st) {
         d->freePools.push_back(p);
     }
     st.pools.clear();
+    for (const ParamChunk& c : st.params) d->freeParams.push_back(c);
+    st.params.clear();
+    st.paramUsed = 0;
+    st.computePipeline = VK_NULL_HANDLE;
+    st.computeSets.clear();
 }
 
 VkDescriptorSet AllocatePushSet(DeviceData* d, VkCommandBuffer cb, VkDescriptorSetLayout dsl) {
@@ -762,6 +911,554 @@ VkDescriptorSet AllocatePushSet(DeviceData* d, VkCommandBuffer cb, VkDescriptorS
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// BC emulation: the Arm driver has no BC formats. BC images are made in an uncompressed format (RGBA8 for
+// BC1/2/3/7, R8 for BC4, RG8 for BC5, RGBA16F for BC6H) and every vkCmdCopyBufferToImage into one becomes a
+// compute decode (Granite's decoders, MIT) from the copy's source buffer straight into the image.
+
+enum BcKind : uint8_t { kBcNone, kBc1Rgb, kBc1Rgba, kBc2, kBc3, kBc4, kBc5, kBc6U, kBc6S, kBc7, kBcKinds };
+
+const uint32_t kSpvS3tc[] = {
+#include "s3tc.spv.inc"
+};
+const uint32_t kSpvRgtcR8[] = {
+#include "rgtc_r8.spv.inc"
+};
+const uint32_t kSpvRgtcRg8[] = {
+#include "rgtc_rg8.spv.inc"
+};
+const uint32_t kSpvBc6[] = {
+#include "bc6.spv.inc"
+};
+const uint32_t kSpvBc7[] = {
+#include "bc7.spv.inc"
+};
+
+bool IsBcFormat(VkFormat f) { return f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_BC7_SRGB_BLOCK; }
+
+BcKind KindOf(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK: case VK_FORMAT_BC1_RGB_SRGB_BLOCK: return kBc1Rgb;
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return kBc1Rgba;
+    case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK: return kBc2;
+    case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK: return kBc3;
+    case VK_FORMAT_BC4_UNORM_BLOCK: case VK_FORMAT_BC4_SNORM_BLOCK: return kBc4;
+    case VK_FORMAT_BC5_UNORM_BLOCK: case VK_FORMAT_BC5_SNORM_BLOCK: return kBc5;
+    case VK_FORMAT_BC6H_UFLOAT_BLOCK: return kBc6U;
+    case VK_FORMAT_BC6H_SFLOAT_BLOCK: return kBc6S;
+    case VK_FORMAT_BC7_UNORM_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK: return kBc7;
+    default: return kBcNone;
+    }
+}
+
+VkFormat Substitute(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK: case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: case VK_FORMAT_BC2_UNORM_BLOCK:
+    case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC7_UNORM_BLOCK: return VK_FORMAT_R8G8B8A8_UNORM;
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK: return VK_FORMAT_R8G8B8A8_SRGB;
+    case VK_FORMAT_BC4_UNORM_BLOCK: return VK_FORMAT_R8_UNORM;
+    case VK_FORMAT_BC4_SNORM_BLOCK: return VK_FORMAT_R8_SNORM;
+    case VK_FORMAT_BC5_UNORM_BLOCK: return VK_FORMAT_R8G8_UNORM;
+    case VK_FORMAT_BC5_SNORM_BLOCK: return VK_FORMAT_R8G8_SNORM;
+    case VK_FORMAT_BC6H_UFLOAT_BLOCK: case VK_FORMAT_BC6H_SFLOAT_BLOCK: return VK_FORMAT_R16G16B16A16_SFLOAT;
+    default: return f;
+    }
+}
+
+// The format the decoder writes through (a view of the substitute: same size class, MUTABLE image).
+VkFormat StorageViewFormat(uint8_t kind) {
+    switch (kind) {
+    case kBc4: return VK_FORMAT_R8_UNORM;
+    case kBc5: return VK_FORMAT_R8G8_UNORM;
+    case kBc6U: case kBc6S: return VK_FORMAT_R16G16B16A16_UINT;
+    case kBc7: return VK_FORMAT_R8G8B8A8_UINT;
+    default: return VK_FORMAT_R8G8B8A8_UNORM;
+    }
+}
+
+uint32_t BlockWords(uint8_t kind) { return (kind == kBc1Rgb || kind == kBc1Rgba || kind == kBc4) ? 2 : 4; }
+
+constexpr VkFormatFeatureFlags kBcFeatureMask =
+    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+    VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT;
+
+bool EnsureDecodePipelines(DeviceData* d) {
+    std::lock_guard l(d->decodeMtx);
+    if (d->decodeReady || d->decodeFailed) return d->decodeReady;
+    VkDevice dev = d->device;
+    VkDescriptorSetLayoutBinding b[3] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 3, b};
+    VkPipelineLayoutCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    bool ok = d->CreateDescriptorSetLayout(dev, &dci, nullptr, &d->decodeDsl) == VK_SUCCESS;
+    pci.setLayoutCount = 1;
+    pci.pSetLayouts = &d->decodeDsl;
+    ok = ok && d->CreatePipelineLayout(dev, &pci, nullptr, &d->decodePl) == VK_SUCCESS;
+    struct Src {
+        const uint32_t* code;
+        size_t size;
+    } srcs[5] = {{kSpvS3tc, sizeof(kSpvS3tc)}, {kSpvRgtcR8, sizeof(kSpvRgtcR8)}, {kSpvRgtcRg8, sizeof(kSpvRgtcRg8)},
+                 {kSpvBc6, sizeof(kSpvBc6)}, {kSpvBc7, sizeof(kSpvBc7)}};
+    for (int i = 0; ok && i < 5; ++i) {
+        VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, srcs[i].size, srcs[i].code};
+        ok = d->CreateShaderModule(dev, &mci, nullptr, &d->decodeModules[i]) == VK_SUCCESS;
+    }
+    struct Variant {
+        uint8_t kind;
+        int module;
+        uint32_t c0, c1;
+        uint32_t constants;
+    } variants[] = {{kBc1Rgb, 0, 0, 1, 2}, {kBc1Rgba, 0, 1, 1, 2}, {kBc2, 0, 1, 2, 2}, {kBc3, 0, 1, 3, 2},
+                    {kBc4, 1, 0, 0, 1},    {kBc5, 2, 1, 0, 1},     {kBc6U, 3, 0, 0, 1}, {kBc6S, 3, 1, 0, 1},
+                    {kBc7, 4, 0, 0, 0}};
+    for (const auto& v : variants) {
+        if (!ok) break;
+        const uint32_t data[2] = {v.c0, v.c1};
+        const VkSpecializationMapEntry entries[2] = {{0, 0, 4}, {1, 4, 4}};
+        VkSpecializationInfo spec{v.constants, entries, v.constants * 4u, data};
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT,
+                    d->decodeModules[v.module], "main", v.constants ? &spec : nullptr};
+        ci.layout = d->decodePl;
+        ok = d->CreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &d->decodePipes[v.kind]) == VK_SUCCESS;
+    }
+    if (ok) d->decodeReady = true;
+    else d->decodeFailed = true;
+    Log("BC emulation: decode pipelines %s", ok ? "ready (Granite BC1-7 decoders)" : "FAILED");
+    return ok;
+}
+
+// Caller holds d->mtx. 256 bytes of host-visible UBO memory for one decode's parameters.
+bool TakeParamsLocked(DeviceData* d, CbState& st, VkBuffer* buf, VkDeviceSize* off, uint8_t** ptr) {
+    constexpr VkDeviceSize kChunk = 64 * 1024, kSlot = 256;
+    if (st.params.empty() || st.paramUsed + kSlot > kChunk) {
+        ParamChunk c;
+        if (!d->freeParams.empty()) {
+            c = d->freeParams.back();
+            d->freeParams.pop_back();
+        } else {
+            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bi.size = kChunk;
+            bi.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+            if (d->CreateBuffer(d->device, &bi, nullptr, &c.buffer) != VK_SUCCESS) return false;
+            VkMemoryRequirements req;
+            d->GetBufferMemoryRequirements(d->device, c.buffer, &req);
+            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size,
+                                    PickMemoryType(d, d->physical, req.memoryTypeBits,
+                                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+            if (d->AllocateMemory(d->device, &ai, nullptr, &c.memory) != VK_SUCCESS ||
+                d->BindBufferMemory(d->device, c.buffer, c.memory, 0) != VK_SUCCESS ||
+                d->MapMemory(d->device, c.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&c.map)) != VK_SUCCESS)
+                return false;
+        }
+        st.params.push_back(c);
+        st.paramUsed = 0;
+    }
+    const ParamChunk& c = st.params.back();
+    *buf = c.buffer;
+    *off = st.paramUsed;
+    *ptr = c.map + st.paramUsed;
+    st.paramUsed += kSlot;
+    return true;
+}
+
+// Caller holds d->mtx.
+void NoteComputeBindLocked(CbState& st, VkPipelineLayout layout, uint32_t first, uint32_t count,
+                           const VkDescriptorSet* sets, uint32_t ndyn, const uint32_t* dyn) {
+    auto rec = std::make_shared<BindRec>();
+    rec->layout = layout;
+    rec->first = first;
+    rec->sets.assign(sets, sets + count);
+    if (ndyn) rec->dynamic.assign(dyn, dyn + ndyn);
+    rec->seq = ++st.seq;
+    if (st.computeSets.size() < first + count) st.computeSets.resize(first + count);
+    for (uint32_t i = 0; i < count; ++i) st.computeSets[first + i] = rec;
+}
+
+// Pass dump: whether `cb` is inside a pass being dumped (its binds and pushes are logged). Caller holds d->mtx.
+bool DumpLogLocked(DeviceData* d, VkCommandBuffer cb) {
+    if (!DumpDir()) return false;
+    auto it = d->cbs.find(cb);
+    return it != d->cbs.end() && it->second.dumping && !it->second.passViews.empty();
+}
+void DumpLogWrites(DeviceData* d, VkCommandBuffer cb, uint32_t setIndex, uint32_t count, const VkWriteDescriptorSet* w) {
+    std::lock_guard l(d->mtx);
+    if (!DumpLogLocked(d, cb)) return;
+    for (uint32_t i = 0; i < count; ++i) {
+        const VkWriteDescriptorSet& x = w[i];
+        if (x.pImageInfo && (x.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+                             x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+                             x.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)) {
+            for (uint32_t k = 0; k < x.descriptorCount; ++k) {
+                const VkDescriptorImageInfo& ii = x.pImageInfo[k];
+                auto vi = d->viewRecs.find(ii.imageView);
+                const ImgRec* ir = nullptr;
+                if (vi != d->viewRecs.end()) {
+                    auto it = d->imgRecs.find(vi->second.image);
+                    if (it != d->imgRecs.end()) ir = &it->second;
+                }
+                auto& sampled = d->cbs[cb].passSampled;
+                if (ii.imageView && sampled.size() < 8 &&
+                    std::find(sampled.begin(), sampled.end(), std::make_pair(ii.imageView, ii.imageLayout)) == sampled.end())
+                    sampled.emplace_back(ii.imageView, ii.imageLayout);
+                Log("dump:   push set %u binding %u[%u] type %d view %p fmt %d image fmt %d %ux%u layout %d sampler %p",
+                    setIndex, x.dstBinding, x.dstArrayElement + k, x.descriptorType, (void*)ii.imageView,
+                    vi != d->viewRecs.end() ? (int)vi->second.format : -1, ir ? (int)ir->format : -1,
+                    ir ? ir->extent.width : 0, ir ? ir->extent.height : 0, ii.imageLayout, (void*)ii.sampler);
+            }
+        } else if (x.pBufferInfo && (x.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+                                     x.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)) {
+            for (uint32_t k = 0; k < x.descriptorCount; ++k)
+                Log("dump:   push set %u binding %u[%u] type %d buffer %p +%llu size %lld", setIndex, x.dstBinding,
+                    x.dstArrayElement + k, x.descriptorType, (void*)x.pBufferInfo[k].buffer,
+                    (unsigned long long)x.pBufferInfo[k].offset, (long long)x.pBufferInfo[k].range);
+        } else {
+            Log("dump:   push set %u binding %u type %d count %u", setIndex, x.dstBinding, x.descriptorType,
+                x.descriptorCount);
+        }
+    }
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline pipeline) {
+    DeviceData* d = FindDevice(cb);
+    if (DumpDir()) {
+        std::lock_guard l(d->mtx);
+        if (DumpLogLocked(d, cb)) Log("dump:   bind pipeline %p (bind point %d)", (void*)pipeline, bp);
+    }
+    if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
+        std::lock_guard l(d->mtx);
+        d->cbs[cb].computePipeline = pipeline;
+    }
+    d->CmdBindPipeline(cb, bp, pipeline);
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout layout,
+                                                 uint32_t first, uint32_t count, const VkDescriptorSet* sets,
+                                                 uint32_t ndyn, const uint32_t* dyn) {
+    DeviceData* d = FindDevice(cb);
+    if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
+        std::lock_guard l(d->mtx);
+        NoteComputeBindLocked(d->cbs[cb], layout, first, count, sets, ndyn, dyn);
+    }
+    d->CmdBindDescriptorSets(cb, bp, layout, first, count, sets, ndyn, dyn);
+}
+
+// Every buffer that can be a copy source may also be read by the BC decoder as an SSBO.
+VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBufferCreateInfo* ci,
+                                            const VkAllocationCallbacks* alloc, VkBuffer* out) {
+    DeviceData* d = FindDevice(device);
+    if (!(ci->usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) || (ci->usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+        return d->CreateBuffer(device, ci, alloc, out);
+    VkBufferCreateInfo copy = *ci;
+    copy.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    return d->CreateBuffer(device, &copy, alloc, out);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateInfo* ci,
+                                           const VkAllocationCallbacks* alloc, VkImage* out) {
+    DeviceData* d = FindDevice(device);
+    if (!IsBcFormat(ci->format)) {
+        const VkResult r = d->CreateImage(device, ci, alloc, out);
+        if (r == VK_SUCCESS && DumpDir()) {
+            std::lock_guard l(d->mtx);
+            d->imgRecs[*out] = {ci->format, ci->extent, ci->usage};
+        }
+        return r;
+    }
+    VkImageCreateInfo copy = *ci;
+    copy.format = Substitute(ci->format);
+    copy.flags &= ~VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT;
+    copy.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    copy.usage |= VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    Unlinker un;
+    static const uint32_t kStrip[] = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+    un.Strip(&copy, kStrip);
+    const VkResult r = d->CreateImage(device, &copy, alloc, out);
+    if (r != VK_SUCCESS) {
+        Log("BC emulation: vkCreateImage %u -> %u failed (%d)", ci->format, copy.format, r);
+        return r;
+    }
+    BcImage bi{KindOf(ci->format), ci->format, copy.format, ci->imageType, ci->mipLevels, ci->arrayLayers, {}};
+    bi.storageViews.assign(ci->mipLevels, VK_NULL_HANDLE);
+    {
+        std::lock_guard l(d->mtx);
+        d->bcImages[*out] = std::move(bi);
+    }
+    const uint64_t n = d->bcCreated.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1)
+        Log("BC emulation: first BC image (format %u -> %u, %ux%u, %u mips)", ci->format, copy.format,
+            ci->extent.width, ci->extent.height, ci->mipLevels);
+    if (ci->format == VK_FORMAT_BC4_SNORM_BLOCK || ci->format == VK_FORMAT_BC5_SNORM_BLOCK) {
+        if (!d->warnedBcSnorm.exchange(true))
+            Log("BC emulation: WARNING BC4/BC5 SNORM decoded as UNORM (format %u)", ci->format);
+    }
+    return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks* alloc) {
+    DeviceData* d = FindDevice(device);
+    std::vector<VkImageView> views;
+    {
+        std::lock_guard l(d->mtx);
+        auto it = d->bcImages.find(image);
+        if (it != d->bcImages.end()) {
+            views = std::move(it->second.storageViews);
+            d->bcImages.erase(it);
+        }
+        d->imgRecs.erase(image);
+    }
+    for (VkImageView v : views)
+        if (v) d->DestroyImageView(device, v, nullptr);
+    d->DestroyImage(device, image, alloc);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device, const VkImageViewCreateInfo* ci,
+                                               const VkAllocationCallbacks* alloc, VkImageView* out) {
+    DeviceData* d = FindDevice(device);
+    VkFormat subst = VK_FORMAT_UNDEFINED;
+    {
+        std::lock_guard l(d->mtx);
+        auto it = d->bcImages.find(ci->image);
+        if (it == d->bcImages.end()) {
+            const VkResult r = d->CreateImageView(device, ci, alloc, out);
+            if (r == VK_SUCCESS && DumpDir())
+                d->viewRecs[*out] = {ci->image, ci->format, ci->subresourceRange.baseMipLevel,
+                                     ci->subresourceRange.baseArrayLayer};
+            return r; // (d->mtx held: the driver call takes no layer lock)
+        }
+        subst = it->second.subst;
+    }
+    VkImageViewCreateInfo copy = *ci;
+    if (IsBcFormat(ci->format)) {
+        copy.format = Substitute(ci->format);
+    } else {
+        d->bcOtherViews.fetch_add(1, std::memory_order_relaxed);
+        if (!d->warnedBcView.exchange(true))
+            Log("BC emulation: WARNING view format %u on a BC image: made as %u (holds decoded texels, not blocks)",
+                ci->format, subst);
+        copy.format = subst;
+    }
+    // An sRGB view of a STORAGE image: restrict the view's usage (sRGB has no storage).
+    VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, copy.pNext,
+                                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                         VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+    if (copy.format == VK_FORMAT_R8G8B8A8_SRGB &&
+        !FindInChain<VkImageViewUsageCreateInfo>(ci->pNext, VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO))
+        copy.pNext = &usage;
+    return d->CreateImageView(device, &copy, alloc, out);
+}
+
+struct BcRegion {
+    VkDeviceSize bufferOffset;
+    uint32_t rowLength, imageHeight;
+    VkImageSubresourceLayers sub;
+    VkOffset3D offset;
+    VkExtent3D extent;
+};
+
+// Records the decode of `regions` from `src` into the BC image `dst` (in `layout`). True when handled.
+bool DecodeUpload(DeviceData* d, VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout,
+                  const std::vector<BcRegion>& regions) {
+    if (!EnsureDecodePipelines(d)) return false;
+    uint8_t kind;
+    std::vector<VkImageView> views(regions.size());
+    std::vector<VkDescriptorSet> sets(regions.size());
+    VkPipeline savedPipe;
+    std::vector<std::shared_ptr<BindRec>> savedSets;
+    struct P {
+        VkBuffer buf;
+        VkDeviceSize off;
+    };
+    std::vector<P> params(regions.size());
+    {
+        std::lock_guard l(d->mtx);
+        auto it = d->bcImages.find(dst);
+        if (it == d->bcImages.end()) return false;
+        BcImage& bi = it->second;
+        kind = bi.kind;
+        if (bi.type != VK_IMAGE_TYPE_2D) {
+            if (!d->warnedBc3d.exchange(true))
+                Log("BC emulation: WARNING non-2D BC image upload skipped (type %d)", bi.type);
+            return false;
+        }
+        for (size_t i = 0; i < regions.size(); ++i) {
+            const uint32_t mip = regions[i].sub.mipLevel;
+            if (mip >= bi.storageViews.size()) return false;
+            if (!bi.storageViews[mip]) {
+                VkImageViewUsageCreateInfo vu{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, nullptr,
+                                              VK_IMAGE_USAGE_STORAGE_BIT};
+                VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                vi.pNext = &vu;
+                vi.image = dst;
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+                vi.format = StorageViewFormat(kind);
+                vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, bi.layers};
+                if (d->CreateImageView(d->device, &vi, nullptr, &bi.storageViews[mip]) != VK_SUCCESS) return false;
+            }
+            views[i] = bi.storageViews[mip];
+        }
+        CbState& st = d->cbs[cb];
+        savedPipe = st.computePipeline;
+        savedSets = st.computeSets;
+        for (size_t i = 0; i < regions.size(); ++i) {
+            const BcRegion& r = regions[i];
+            uint8_t* ptr;
+            if (!TakeParamsLocked(d, st, &params[i].buf, &params[i].off, &ptr)) return false;
+            const uint32_t rowTexels = r.rowLength ? r.rowLength : r.extent.width;
+            const uint32_t heightTexels = r.imageHeight ? r.imageHeight : r.extent.height;
+            const uint32_t rowBlocks = (rowTexels + 3) / 4;
+            const int32_t p[4] = {int32_t(r.extent.width), int32_t(r.extent.height), r.offset.x, r.offset.y};
+            const uint32_t u[5] = {uint32_t((r.bufferOffset & 63) / 4), rowBlocks,
+                                   rowBlocks * ((heightTexels + 3) / 4), BlockWords(kind), r.sub.baseArrayLayer};
+            std::memcpy(ptr, p, sizeof(p));
+            std::memcpy(ptr + sizeof(p), u, sizeof(u));
+        }
+    }
+    for (size_t i = 0; i < regions.size(); ++i) {
+        sets[i] = AllocatePushSet(d, cb, d->decodeDsl);
+        if (!sets[i]) return false;
+    }
+    // Writes: image, the source buffer from a 64-byte aligned offset, the parameters.
+    for (size_t i = 0; i < regions.size(); ++i) {
+        VkDescriptorImageInfo img{VK_NULL_HANDLE, views[i], VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorBufferInfo in{src, regions[i].bufferOffset & ~VkDeviceSize(63), VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo par{params[i].buf, params[i].off, 256};
+        VkWriteDescriptorSet w[3] = {
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &img},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+             nullptr, &in},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 2, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+             nullptr, &par}};
+        d->UpdateDescriptorSets(d->device, 3, w, 0, nullptr);
+    }
+    // To GENERAL (from the layout the copy names), after whatever wrote the source buffer, and back.
+    std::vector<VkImageMemoryBarrier> to, back;
+    std::vector<std::pair<uint32_t, uint32_t>> seen; // (mip, base layer) already in the list
+    for (const BcRegion& r : regions) {
+        auto key = std::make_pair(r.sub.mipLevel, r.sub.baseArrayLayer);
+        if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+        seen.push_back(key);
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        b.oldLayout = layout;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = dst;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, r.sub.mipLevel, 1, r.sub.baseArrayLayer, r.sub.layerCount};
+        to.push_back(b);
+        b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = layout;
+        back.push_back(b);
+    }
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                       VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT};
+    d->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0,
+                          nullptr, static_cast<uint32_t>(to.size()), to.data());
+    d->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, d->decodePipes[kind]);
+    for (size_t i = 0; i < regions.size(); ++i) {
+        const BcRegion& r = regions[i];
+        d->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, d->decodePl, 0, 1, &sets[i], 0, nullptr);
+        d->CmdDispatch(cb, (r.extent.width + 7) / 8, (r.extent.height + 7) / 8, r.sub.layerCount);
+    }
+    d->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                          0, nullptr, static_cast<uint32_t>(back.size()), back.data());
+    // The application's compute state, as it was.
+    if (savedPipe) d->CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, savedPipe);
+    std::vector<BindRec*> recs;
+    for (auto& r : savedSets)
+        if (r && std::find(recs.begin(), recs.end(), r.get()) == recs.end()) recs.push_back(r.get());
+    std::sort(recs.begin(), recs.end(), [](BindRec* a, BindRec* b) { return a->seq < b->seq; });
+    for (BindRec* r : recs)
+        d->CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, r->layout, r->first,
+                                 static_cast<uint32_t>(r->sets.size()), r->sets.data(),
+                                 static_cast<uint32_t>(r->dynamic.size()), r->dynamic.data());
+    {
+        std::lock_guard l(d->mtx);
+        CbState& st = d->cbs[cb];
+        st.computePipeline = savedPipe;
+        st.computeSets = std::move(savedSets);
+    }
+    const uint64_t n = d->bcUploads.fetch_add(1, std::memory_order_relaxed) + 1;
+    d->bcRegions.fetch_add(regions.size(), std::memory_order_relaxed);
+    if ((n & (n - 1)) == 0)
+        Log("BC emulation: %llu uploads decoded (%llu regions, %llu BC images made)", (unsigned long long)n,
+            (unsigned long long)d->bcRegions.load(), (unsigned long long)d->bcCreated.load());
+    return true;
+}
+
+bool IsBcImage(DeviceData* d, VkImage image) {
+    std::lock_guard l(d->mtx);
+    return d->bcImages.count(image) != 0;
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout,
+                                                uint32_t n, const VkBufferImageCopy* regions) {
+    DeviceData* d = FindDevice(cb);
+    if (!IsBcImage(d, dst)) return d->CmdCopyBufferToImage(cb, src, dst, layout, n, regions);
+    std::vector<BcRegion> r(n);
+    for (uint32_t i = 0; i < n; ++i)
+        r[i] = {regions[i].bufferOffset, regions[i].bufferRowLength, regions[i].bufferImageHeight,
+                regions[i].imageSubresource, regions[i].imageOffset, regions[i].imageExtent};
+    if (!DecodeUpload(d, cb, src, dst, layout, r)) d->bcSkipped.fetch_add(1, std::memory_order_relaxed);
+}
+
+void CopyBufferToImage2(DeviceData* d, PFN_vkCmdCopyBufferToImage2 next, VkCommandBuffer cb,
+                        const VkCopyBufferToImageInfo2* info) {
+    if (!IsBcImage(d, info->dstImage)) return next(cb, info);
+    std::vector<BcRegion> r(info->regionCount);
+    for (uint32_t i = 0; i < info->regionCount; ++i) {
+        const auto& g = info->pRegions[i];
+        r[i] = {g.bufferOffset, g.bufferRowLength, g.bufferImageHeight, g.imageSubresource, g.imageOffset, g.imageExtent};
+    }
+    if (!DecodeUpload(d, cb, info->srcBuffer, info->dstImage, info->dstImageLayout, r))
+        d->bcSkipped.fetch_add(1, std::memory_order_relaxed);
+}
+VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage2(VkCommandBuffer cb, const VkCopyBufferToImageInfo2* info) {
+    DeviceData* d = FindDevice(cb);
+    CopyBufferToImage2(d, d->CmdCopyBufferToImage2 ? d->CmdCopyBufferToImage2 : d->CmdCopyBufferToImage2KHR, cb, info);
+}
+VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage2KHR(VkCommandBuffer cb, const VkCopyBufferToImageInfo2* info) {
+    DeviceData* d = FindDevice(cb);
+    CopyBufferToImage2(d, d->CmdCopyBufferToImage2KHR ? d->CmdCopyBufferToImage2KHR : d->CmdCopyBufferToImage2, cb,
+                       info);
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout srcLayout, VkImage dst,
+                                        VkImageLayout dstLayout, uint32_t n, const VkImageCopy* regions) {
+    DeviceData* d = FindDevice(cb);
+    VkFormat s = VK_FORMAT_UNDEFINED, t = VK_FORMAT_UNDEFINED;
+    {
+        std::lock_guard l(d->mtx);
+        auto a = d->bcImages.find(src), b = d->bcImages.find(dst);
+        if (a != d->bcImages.end()) s = a->second.subst;
+        if (b != d->bcImages.end()) t = b->second.subst;
+    }
+    if (s == VK_FORMAT_UNDEFINED && t == VK_FORMAT_UNDEFINED)
+        return d->CmdCopyImage(cb, src, srcLayout, dst, dstLayout, n, regions);
+    auto cls = [](VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : f; };
+    if (s != VK_FORMAT_UNDEFINED && t != VK_FORMAT_UNDEFINED && cls(s) == cls(t))
+        return d->CmdCopyImage(cb, src, srcLayout, dst, dstLayout, n, regions); // BC to BC: texel coordinates
+    d->bcSkipped.fetch_add(1, std::memory_order_relaxed);
+    if (!d->warnedBcCopy.exchange(true))
+        Log("BC emulation: WARNING image copy between a BC image and another format skipped (%u -> %u)", s, t);
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb, VkImage src, VkImageLayout layout, VkBuffer dst,
+                                                uint32_t n, const VkBufferImageCopy* regions) {
+    DeviceData* d = FindDevice(cb);
+    if (!IsBcImage(d, src)) return d->CmdCopyImageToBuffer(cb, src, layout, dst, n, regions);
+    d->bcSkipped.fetch_add(1, std::memory_order_relaxed);
+    if (!d->warnedBcDownload.exchange(true)) Log("BC emulation: WARNING download of a BC image skipped (it holds decoded texels)");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Device-level entry points (only reached for an active device).
 
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout layout,
@@ -778,6 +1475,7 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelin
         if (li_it != d->layouts.end()) li = &li_it->second; // stable: entries erased only when the app destroys it
     }
     if (!dsl) return;
+    if (DumpDir()) DumpLogWrites(d, cb, setIndex, count, writes);
     VkDescriptorSet set = AllocatePushSet(d, cb, dsl);
     if (!set) return;
     Scratch s;
@@ -789,6 +1487,10 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelin
     FillUnwritten(d, set, li, w, s);
     d->UpdateDescriptorSets(d->device, static_cast<uint32_t>(w.size()), w.data(), 0, nullptr);
     d->CmdBindDescriptorSets(cb, bp, layout, setIndex, 1, &set, 0, nullptr);
+    if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
+        std::lock_guard l(d->mtx);
+        NoteComputeBindLocked(d->cbs[cb], layout, setIndex, 1, &set, 0, nullptr);
+    }
     if (d->pushes.fetch_add(1, std::memory_order_relaxed) == 0)
         Log("push emulation: first vkCmdPushDescriptorSetKHR (set %u, %u writes) -> allocated set bound", setIndex, count);
 }
@@ -809,6 +1511,10 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer c
     if (!set) return;
     d->UpdateDescriptorSetWithTemplate(d->device, set, templ, data);
     d->CmdBindDescriptorSets(cb, ti.bindPoint, layout, setIndex, 1, &set, 0, nullptr);
+    if (ti.bindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
+        std::lock_guard l(d->mtx);
+        NoteComputeBindLocked(d->cbs[cb], layout, setIndex, 1, &set, 0, nullptr);
+    }
     if (d->templatePushes.fetch_add(1, std::memory_order_relaxed) == 0)
         Log("push emulation: first vkCmdPushDescriptorSetWithTemplateKHR (null handles in template data are NOT patched)");
 }
@@ -1027,14 +1733,140 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2EXT(VkCommandBuffer cb, uint32_t
                        n, buffers, offsets, sizes, strides);
 }
 
+// ---- shared input/output block fallback ----
+// The Arm driver (r44p1, Mali-G615) mis-compiles a shader whose input and output interface variables share one
+// Block struct type (the renderer's rect/quad list passthrough tessellation evaluation shader declares gl_in[] and
+// gl_PerVertex with the same gl_PerVertex type): nothing is drawn. Each such type gets a twin (same members and
+// decorations) for the Output side, as glslang emits; arrays of it on the Output side get a twin array.
+// Returns true with `out` when the module was rewritten.
+bool SplitSharedIoBlocks(const uint32_t* code, size_t words, std::vector<uint32_t>& out) {
+    if (words < 5 || code[0] != 0x07230203) return false;
+    std::unordered_set<uint32_t> blocks, structs;
+    std::unordered_map<uint32_t, uint32_t> arrayElem; // array type -> element type
+    struct Ptr {
+        uint32_t storage, type;
+    };
+    std::vector<Ptr> ptrs;
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        if (len == 0 || i + len > words) return false;
+        const uint32_t* w = code + i;
+        if (op == 71 && len >= 3 && w[2] == 2) blocks.insert(w[1]); // OpDecorate x Block
+        if (op == 30) structs.insert(w[1]);
+        if (op == 28 && len >= 4) arrayElem[w[1]] = w[2];
+        if (op == 32 && len >= 4) ptrs.push_back({w[2], w[3]});
+        i += len;
+    }
+    auto blockOf = [&](uint32_t t) -> uint32_t { // the Block struct of t or of an array of it
+        if (blocks.count(t) && structs.count(t)) return t;
+        auto a = arrayElem.find(t);
+        return a != arrayElem.end() && blocks.count(a->second) && structs.count(a->second) ? a->second : 0;
+    };
+    std::unordered_set<uint32_t> in, outSide;
+    for (const auto& p : ptrs) {
+        const uint32_t b = blockOf(p.type);
+        if (!b) continue;
+        if (p.storage == 1) in.insert(b);       // Input
+        if (p.storage == 3) outSide.insert(b);  // Output
+    }
+    std::unordered_map<uint32_t, uint32_t> twin; // block struct -> twin; output array -> twin array
+    uint32_t bound = code[3];
+    for (uint32_t b : in)
+        if (outSide.count(b)) twin[b] = bound++;
+    if (twin.empty()) return false;
+    for (const auto& p : ptrs) {
+        if (p.storage != 3 || twin.count(p.type)) continue;
+        auto a = arrayElem.find(p.type);
+        if (a != arrayElem.end() && twin.count(a->second) && blocks.count(a->second)) twin[p.type] = bound++;
+    }
+    // Safety: no whole value of a split type (loaded, built, copied) — its two sides would no longer match.
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        const uint32_t* w = code + i;
+        if ((op == 61 || op == 80 || op == 81 || op == 82 || op == 44 || op == 1 || op == 83 || op == 245 ||
+             op == 169 || op == 63) &&
+            len >= 2 && blockOf(w[1]) && twin.count(blockOf(w[1])))
+            return false;
+        if (op == 63) return false; // OpCopyMemory: types not looked at, refuse
+        i += len;
+    }
+    out.assign(code, code + 5);
+    out[3] = bound;
+    out.reserve(words + 64);
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        const uint32_t* w = code + i;
+        i += len;
+        if (op == 32 && len >= 4 && w[2] == 3) { // OpTypePointer Output T -> T's twin
+            auto t = twin.find(w[3]);
+            if (t != twin.end() && (structs.count(w[3]) || arrayElem.count(w[3]))) {
+                out.insert(out.end(), w, w + len);
+                out[out.size() - len + 3] = t->second;
+                continue;
+            }
+        }
+        out.insert(out.end(), w, w + len);
+        if ((op == 71 || op == 72) && len >= 3 && structs.count(w[1])) { // decorations: the twin gets them too
+            auto t = twin.find(w[1]);
+            if (t != twin.end()) {
+                out.insert(out.end(), w, w + len);
+                out[out.size() - len + 1] = t->second;
+            }
+        } else if (op == 30) { // OpTypeStruct: its twin right after
+            auto t = twin.find(w[1]);
+            if (t != twin.end()) {
+                out.insert(out.end(), w, w + len);
+                out[out.size() - len + 1] = t->second;
+            }
+        } else if (op == 28 && len >= 4) { // OpTypeArray of a twinned block, used by an Output pointer
+            auto t = twin.find(w[1]);
+            if (t != twin.end()) {
+                const uint32_t e = twin.at(w[2]);
+                out.insert(out.end(), w, w + len);
+                out[out.size() - len + 1] = t->second;
+                out[out.size() - len + 2] = e;
+            }
+        }
+    }
+    return true;
+}
+
+bool IoFixOn() {
+    static const bool on = [] {
+        const char* e = std::getenv("BONFIRE_MALI_IOFIX");
+        return !(e && *e == '0');
+    }();
+    return on;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* ci,
                                                   const VkAllocationCallbacks* alloc, VkShaderModule* out) {
     DeviceData* d = FindDevice(device);
-    const VkResult r = d->CreateShaderModule(device, ci, alloc, out);
+    std::vector<uint32_t> fixed;
+    VkShaderModuleCreateInfo copy = *ci;
+    if (IoFixOn() && SplitSharedIoBlocks(ci->pCode, ci->codeSize / 4, fixed)) {
+        copy.pCode = fixed.data();
+        copy.codeSize = fixed.size() * 4;
+        if (d->ioFixed.fetch_add(1, std::memory_order_relaxed) == 0)
+            Log("I/O block fallback: a Block type shared by input and output variables split in two (first "
+                "shader; the Arm driver draws nothing with it: rect/quad list passes)");
+    }
+    const VkResult r = d->CreateShaderModule(device, &copy, alloc, out);
+    static const char* spvDir = std::getenv("BONFIRE_MALI_SPV_DIR"); // diagnosis: every module as given
+    if (spvDir && r == VK_SUCCESS) {
+        char path[512];
+        std::snprintf(path, sizeof(path), "%s/m%p%s.spv", spvDir, (void*)*out, fixed.empty() ? "" : "_orig");
+        if (FILE* f = std::fopen(path, "wb")) {
+            std::fwrite(ci->pCode, 1, ci->codeSize, f);
+            std::fclose(f);
+        }
+    }
     if (r == VK_SUCCESS) {
         auto refl = ReflectSpirv(ci->pCode, ci->codeSize / 4);
+        const uint32_t caps = SpirvCaps(ci->pCode, ci->codeSize / 4);
         std::lock_guard l(d->mtx);
         d->modules[*out] = std::move(refl);
+        d->moduleCaps[*out] = caps;
     }
     return r;
 }
@@ -1044,6 +1876,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m
     {
         std::lock_guard l(d->mtx);
         d->modules.erase(m);
+        d->moduleCaps.erase(m);
     }
     d->DestroyShaderModule(device, m, a);
 }
@@ -1060,6 +1893,9 @@ void NoteStageLocked(DeviceData* d, VkPipelineLayout layout, const VkPipelineSha
     } else if (auto* sm = FindInChain<const VkShaderModuleCreateInfo>(stage.pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO)) {
         inlineRefl = ReflectSpirv(sm->pCode, sm->codeSize / 4);
         refl = &inlineRefl;
+        std::vector<uint32_t> probe;
+        if (IoFixOn() && SplitSharedIoBlocks(sm->pCode, sm->codeSize / 4, probe) && !d->warnedInlineIo.exchange(true))
+            Log("I/O block fallback: WARNING an inline (module-less) stage shares a block type: not rewritten");
     }
     if (!refl) return;
     for (const auto& e : *refl) {
@@ -1102,7 +1938,47 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
         for (uint32_t i = 0; i < n; ++i)
             for (uint32_t s = 0; s < cis[i].stageCount; ++s) NoteStageLocked(d, cis[i].layout, cis[i].pStages[s]);
     }
-    return d->CreateGraphicsPipelines(device, cache, n, cis, alloc, out);
+    const VkResult r = d->CreateGraphicsPipelines(device, cache, n, cis, alloc, out);
+    for (uint32_t i = 0; i < n; ++i) {
+        const bool failed = r != VK_SUCCESS || out[i] == VK_NULL_HANDLE;
+        if (failed) d->pipelinesFailed.fetch_add(1, std::memory_order_relaxed);
+        else d->pipelinesMade.fetch_add(1, std::memory_order_relaxed);
+        if (!failed && !(Trace() && d->pipelinesTraced.fetch_add(1, std::memory_order_relaxed) < 400)) continue;
+        if (failed && d->pipelinesFailed.load(std::memory_order_relaxed) > 40) continue;
+        uint32_t stages = 0, caps = 0;
+        std::string mods;
+        {
+            std::lock_guard l(d->mtx);
+            for (uint32_t k = 0; k < cis[i].stageCount; ++k) {
+                stages |= cis[i].pStages[k].stage;
+                char m[48];
+                std::snprintf(m, sizeof(m), " %x:%p", cis[i].pStages[k].stage, (void*)cis[i].pStages[k].module);
+                mods += m;
+                auto it = d->moduleCaps.find(cis[i].pStages[k].module);
+                if (it != d->moduleCaps.end()) caps |= it->second;
+            }
+        }
+        const auto* ia = cis[i].pInputAssemblyState;
+        const auto* ms = cis[i].pMultisampleState;
+        const auto* rs = cis[i].pRasterizationState;
+        uint32_t nColor = 0, fmt0 = 0, depthFmt = 0;
+        if (auto* pr = FindInChain<const VkPipelineRenderingCreateInfo>(cis[i].pNext,
+                                                                         VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)) {
+            nColor = pr->colorAttachmentCount;
+            fmt0 = nColor && pr->pColorAttachmentFormats ? pr->pColorAttachmentFormats[0] : 0;
+            depthFmt = pr->depthAttachmentFormat;
+        }
+        Log("pipeline %p %s (result %d): stages 0x%x, topology %d, patch %u, samples %u, raster discard %u, polygon %d, "
+            "colors %u fmt0 %u depth %u, caps%s%s%s%s, renderPass %p, modules%s, cull %d front %d",
+            failed ? nullptr : (void*)out[i], failed ? "FAILED" : "made", static_cast<int>(r), stages, ia ? static_cast<int>(ia->topology) : -1,
+            cis[i].pTessellationState ? cis[i].pTessellationState->patchControlPoints : 0u,
+            ms ? static_cast<uint32_t>(ms->rasterizationSamples) : 0u, rs ? rs->rasterizerDiscardEnable : 0u,
+            rs ? static_cast<int>(rs->polygonMode) : -1, nColor, fmt0, depthFmt, caps & kCapClip ? " clip" : "",
+            caps & kCapCull ? " cull" : "", caps & kCapTess ? " tess" : "", caps & kCapGeom ? " geom" : "",
+            reinterpret_cast<void*>(cis[i].renderPass), mods.c_str(), rs ? (int)rs->cullMode : -1,
+            rs ? (int)rs->frontFace : -1);
+    }
+    return r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
@@ -1141,12 +2017,226 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool poo
     d->FreeCommandBuffers(device, pool, n, cbs);
 }
 
+// ---- pass dump (diagnosis) ----
+// BONFIRE_MALI_DUMP_DIR=<dir> BONFIRE_MALI_DUMP_TRIGGER=<file>: creating the trigger file makes the command
+// buffers begun next copy the colour attachments of their next BONFIRE_MALI_DUMP_PASSES (48) dynamic rendering
+// passes, at vkCmdEndRendering, into <dir>/dNNNN_pPPP_aA_WxH_fFMT.raw (tightly packed texels of mip/layer of the
+// view). The queue waits after the submit that carries them. Off (no tracking at all) without the variables.
+const char* DumpDir() {
+    static const char* dir = [] {
+        const char* e = std::getenv("BONFIRE_MALI_DUMP_DIR");
+        return e && *e ? e : nullptr;
+    }();
+    return dir;
+}
+
+uint32_t TexelBytes(VkFormat f) {
+    const uint32_t v = static_cast<uint32_t>(f);
+    if (v >= 9 && v <= 15) return 1;
+    if (v >= 16 && v <= 22) return 2;
+    if (v >= 37 && v <= 69) return 4;
+    if (v >= 70 && v <= 76) return 2;
+    if (v >= 77 && v <= 83) return 4;
+    if (v >= 91 && v <= 97) return 8;
+    if (v >= 98 && v <= 100) return 4;
+    if (v >= 101 && v <= 103) return 8;
+    if (v >= 107 && v <= 109) return 16;
+    if (v == 122 || v == 123) return 4;
+    return 0;
+}
+
+void DumpBeginLocked(DeviceData* d, CbState& st) {
+    st.dumping = false;
+    st.passViews.clear();
+    for (auto& j : st.jobs) {
+        d->DestroyBuffer(d->device, j.buf, nullptr);
+        d->FreeMemory(d->device, j.mem, nullptr);
+    }
+    st.jobs.clear();
+    if (!DumpDir()) return;
+    static const char* trigger = std::getenv("BONFIRE_MALI_DUMP_TRIGGER");
+    if (trigger && std::remove(trigger) == 0) {
+        const char* n = std::getenv("BONFIRE_MALI_DUMP_PASSES");
+        d->dumpLeft = n ? std::max(1, std::atoi(n)) : 48;
+        Log("dump: armed for %d passes into %s", d->dumpLeft, DumpDir());
+    }
+    st.dumping = d->dumpLeft > 0;
+}
+
+void BeginRenderingCommon(PFN_vkCmdBeginRendering next, VkCommandBuffer cb, const VkRenderingInfo* ri) {
+    DeviceData* d = FindDevice(cb);
+    if (DumpDir()) {
+        std::lock_guard l(d->mtx);
+        CbState& st = d->cbs[cb];
+        st.passViews.clear();
+        st.passSampled.clear();
+        st.passSuspends = (ri->flags & VK_RENDERING_SUSPENDING_BIT) != 0;
+        if (st.dumping && d->dumpLeft > 0) {
+            Log("dump: pass %u begins: %u colours, area %ux%u, flags 0x%x, load0 %d view0 %p, depth %p", d->dumpPass,
+                ri->colorAttachmentCount, ri->renderArea.extent.width, ri->renderArea.extent.height, ri->flags,
+                ri->colorAttachmentCount ? (int)ri->pColorAttachments[0].loadOp : -1,
+                ri->colorAttachmentCount ? (void*)ri->pColorAttachments[0].imageView : nullptr,
+                ri->pDepthAttachment ? (void*)ri->pDepthAttachment->imageView : nullptr);
+        }
+        if (st.dumping)
+            for (uint32_t i = 0; i < ri->colorAttachmentCount && i < 4; ++i)
+                if (ri->pColorAttachments[i].imageView)
+                    st.passViews.emplace_back(ri->pColorAttachments[i].imageView, ri->pColorAttachments[i].imageLayout);
+    }
+    next(cb, ri);
+}
+VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo* ri) {
+    BeginRenderingCommon(FindDevice(cb)->CmdBeginRendering, cb, ri);
+}
+VKAPI_ATTR void VKAPI_CALL CmdBeginRenderingKHR(VkCommandBuffer cb, const VkRenderingInfo* ri) {
+    BeginRenderingCommon(FindDevice(cb)->CmdBeginRenderingKHR, cb, ri);
+}
+
+void EndRenderingCommon(PFN_vkCmdEndRendering next, VkCommandBuffer cb) {
+    DeviceData* d = FindDevice(cb);
+    next(cb);
+    if (!DumpDir()) return;
+    std::lock_guard l(d->mtx);
+    CbState& st = d->cbs[cb];
+    if (!st.dumping || st.passViews.empty() || st.passSuspends) return;
+    if (d->dumpLeft <= 0) {
+        st.dumping = false;
+        return;
+    }
+    const uint32_t pass = d->dumpPass++;
+    --d->dumpLeft;
+    std::vector<std::pair<VkImageView, VkImageLayout>> all = st.passViews;
+    const size_t nColor = all.size();
+    all.insert(all.end(), st.passSampled.begin(), st.passSampled.end());
+    for (size_t idx = 0; idx < all.size(); ++idx) {
+        const auto [view, layout] = all[idx];
+        const bool sampledImg = idx >= nColor;
+        const uint32_t a = sampledImg ? 8 + uint32_t(idx - nColor) : uint32_t(idx);
+        auto vi = d->viewRecs.find(view);
+        if (vi == d->viewRecs.end()) continue;
+        auto ii = d->imgRecs.find(vi->second.image);
+        if (ii == d->imgRecs.end()) continue;
+        const ImgRec& img = ii->second;
+        const uint32_t bpp = TexelBytes(vi->second.format);
+        if (!bpp || !(img.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+            Log("dump: pass %u attachment %u skipped (format %u, usage 0x%x)", pass, a, vi->second.format, img.usage);
+            continue;
+        }
+        const uint32_t w = std::max(1u, img.extent.width >> vi->second.mip);
+        const uint32_t h = std::max(1u, img.extent.height >> vi->second.mip);
+        DumpJob j{VK_NULL_HANDLE, VK_NULL_HANDLE, w, h, vi->second.format, pass, a};
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, VkDeviceSize(w) * h * bpp,
+                               VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};
+        if (d->CreateBuffer(d->device, &bci, nullptr, &j.buf) != VK_SUCCESS) continue;
+        VkMemoryRequirements req;
+        d->GetBufferMemoryRequirements(d->device, j.buf, &req);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size,
+                                 PickMemoryType(d, d->physical, req.memoryTypeBits,
+                                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+        if (d->AllocateMemory(d->device, &mai, nullptr, &j.mem) != VK_SUCCESS ||
+            d->BindBufferMemory(d->device, j.buf, j.mem, 0) != VK_SUCCESS) {
+            d->DestroyBuffer(d->device, j.buf, nullptr);
+            if (j.mem) d->FreeMemory(d->device, j.mem, nullptr);
+            continue;
+        }
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, vi->second.mip, 1, vi->second.layer, 1};
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+                               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                               VK_ACCESS_TRANSFER_READ_BIT, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, vi->second.image, range};
+        d->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                              nullptr, 0, nullptr, 1, &b);
+        VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, vi->second.mip, vi->second.layer, 1}, {0, 0, 0},
+                            {w, h, 1}};
+        d->CmdCopyImageToBuffer(cb, vi->second.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, j.buf, 1, &c);
+        b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        b.newLayout = layout;
+        d->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+                              nullptr, 1, &b);
+        st.jobs.push_back(j);
+    }
+    st.passViews.clear();
+    st.passSampled.clear();
+}
+VKAPI_ATTR void VKAPI_CALL CmdEndRendering(VkCommandBuffer cb) { EndRenderingCommon(FindDevice(cb)->CmdEndRendering, cb); }
+VKAPI_ATTR void VKAPI_CALL CmdEndRenderingKHR(VkCommandBuffer cb) {
+    EndRenderingCommon(FindDevice(cb)->CmdEndRenderingKHR, cb);
+}
+
+// After a submit carrying dumps: wait, write the files, free.
+void DumpAfterSubmit(DeviceData* d, VkQueue queue, const std::vector<VkCommandBuffer>& cbs) {
+    std::vector<DumpJob> jobs;
+    {
+        std::lock_guard l(d->mtx);
+        for (VkCommandBuffer cb : cbs) {
+            auto it = d->cbs.find(cb);
+            if (it == d->cbs.end() || it->second.jobs.empty()) continue;
+            for (auto& j : it->second.jobs) jobs.push_back(j);
+            it->second.jobs.clear();
+        }
+    }
+    if (jobs.empty()) return;
+    d->QueueWaitIdle(queue);
+    const uint32_t seq = d->dumpSeq++;
+    for (auto& j : jobs) {
+        void* p = nullptr;
+        const size_t size = size_t(j.w) * j.h * TexelBytes(j.fmt);
+        if (d->MapMemory(d->device, j.mem, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS) {
+            char path[512];
+            std::snprintf(path, sizeof(path), "%s/d%04u_p%03u_a%u_%ux%u_f%u.raw", DumpDir(), seq, j.pass, j.att, j.w,
+                          j.h, static_cast<uint32_t>(j.fmt));
+            if (FILE* f = std::fopen(path, "wb")) {
+                std::fwrite(p, 1, size, f);
+                std::fclose(f);
+            }
+            d->UnmapMemory(d->device, j.mem);
+        }
+        d->DestroyBuffer(d->device, j.buf, nullptr);
+        d->FreeMemory(d->device, j.mem, nullptr);
+    }
+    Log("dump: %zu attachments written (submit %u)", jobs.size(), seq);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo* si, VkFence fence) {
+    DeviceData* d = FindDevice(queue);
+    const VkResult r = d->QueueSubmit(queue, n, si, fence);
+    if (DumpDir() && r == VK_SUCCESS) {
+        std::vector<VkCommandBuffer> cbs;
+        for (uint32_t i = 0; i < n; ++i)
+            for (uint32_t k = 0; k < si[i].commandBufferCount; ++k) cbs.push_back(si[i].pCommandBuffers[k]);
+        DumpAfterSubmit(d, queue, cbs);
+    }
+    return r;
+}
+VkResult QueueSubmit2Common(PFN_vkQueueSubmit2 next, VkQueue queue, uint32_t n, const VkSubmitInfo2* si,
+                            VkFence fence) {
+    DeviceData* d = FindDevice(queue);
+    const VkResult r = next(queue, n, si, fence);
+    if (DumpDir() && r == VK_SUCCESS) {
+        std::vector<VkCommandBuffer> cbs;
+        for (uint32_t i = 0; i < n; ++i)
+            for (uint32_t k = 0; k < si[i].commandBufferInfoCount; ++k)
+                cbs.push_back(si[i].pCommandBufferInfos[k].commandBuffer);
+        DumpAfterSubmit(d, queue, cbs);
+    }
+    return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue queue, uint32_t n, const VkSubmitInfo2* si, VkFence fence) {
+    return QueueSubmit2Common(FindDevice(queue)->QueueSubmit2, queue, n, si, fence);
+}
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue queue, uint32_t n, const VkSubmitInfo2* si, VkFence fence) {
+    return QueueSubmit2Common(FindDevice(queue)->QueueSubmit2KHR, queue, n, si, fence);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo* bi) {
     DeviceData* d = FindDevice(cb);
     {
         std::lock_guard l(d->mtx);
         auto it = d->cbs.find(cb);
-        if (it != d->cbs.end() && !it->second.pools.empty()) RecycleLocked(d, it->second);
+        if (it != d->cbs.end()) RecycleLocked(d, it->second);
+        if (DumpDir()) DumpBeginLocked(d, d->cbs[cb]);
     }
     return d->BeginCommandBuffer(cb, bi);
 }
@@ -1207,6 +2297,23 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
         (unsigned long long)d->unwrittenFilled.load(), (unsigned long long)d->divisorOther.load(), d->poolsCreated);
     for (auto& [cb, st] : d->cbs) RecycleLocked(d, st);
     for (VkDescriptorPool p : d->freePools) d->DestroyDescriptorPool(device, p, nullptr);
+    for (const ParamChunk& c : d->freeParams) {
+        d->DestroyBuffer(device, c.buffer, nullptr);
+        d->FreeMemory(device, c.memory, nullptr);
+    }
+    for (auto& [img, bi] : d->bcImages)
+        for (VkImageView v : bi.storageViews)
+            if (v) d->DestroyImageView(device, v, nullptr);
+    for (VkPipeline p : d->decodePipes)
+        if (p) d->DestroyPipeline(device, p, nullptr);
+    for (VkShaderModule m : d->decodeModules)
+        if (m) d->DestroyShaderModule(device, m, nullptr);
+    if (d->decodePl) d->DestroyPipelineLayout(device, d->decodePl, nullptr);
+    if (d->decodeDsl) d->DestroyDescriptorSetLayout(device, d->decodeDsl, nullptr);
+    Log("BC emulation: %llu BC images, %llu uploads (%llu regions) decoded, %llu copies skipped, %llu non-BC views",
+        (unsigned long long)d->bcCreated.load(), (unsigned long long)d->bcUploads.load(),
+        (unsigned long long)d->bcRegions.load(), (unsigned long long)d->bcSkipped.load(),
+        (unsigned long long)d->bcOtherViews.load());
     DestroyDummies(d);
     d->DestroyDevice(device, alloc);
 }
@@ -1264,6 +2371,7 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhy
         un.Strip(f, kStrip);
         inst->GetFeatures2(pd, f);
     }
+    f->features.textureCompressionBC = VK_TRUE; // decoded in compute (BC emulation)
     for (auto* s = reinterpret_cast<VkBaseOutStructure*>(f->pNext); s; s = s->pNext) {
         if (static_cast<uint32_t>(s->sType) == kStRobust2Features) {
             auto* r2 = reinterpret_cast<VkPhysicalDeviceRobustness2FeaturesEXT*>(s);
@@ -1318,6 +2426,64 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkP
     }
 }
 
+
+VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures(VkPhysicalDevice pd, VkPhysicalDeviceFeatures* f) {
+    InstanceData* inst = FindPhys(pd);
+    inst->GetFeatures(pd, f);
+    if (IsArm(inst, pd)) f->textureCompressionBC = VK_TRUE;
+}
+
+void MaskBcFormatProperties(VkFormatProperties& p) {
+    p.linearTilingFeatures &= kBcFeatureMask;
+    p.optimalTilingFeatures &= kBcFeatureMask;
+    p.bufferFeatures = 0;
+}
+
+VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties(VkPhysicalDevice pd, VkFormat f, VkFormatProperties* p) {
+    InstanceData* inst = FindPhys(pd);
+    if (!IsBcFormat(f) || !IsArm(inst, pd)) return inst->GetFormatProperties(pd, f, p);
+    inst->GetFormatProperties(pd, Substitute(f), p);
+    MaskBcFormatProperties(*p);
+}
+
+VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice pd, VkFormat f, VkFormatProperties2* p) {
+    InstanceData* inst = FindPhys(pd);
+    if (!IsBcFormat(f) || !IsArm(inst, pd)) return inst->GetFormatProperties2(pd, f, p);
+    inst->GetFormatProperties2(pd, Substitute(f), p);
+    MaskBcFormatProperties(p->formatProperties);
+    if (auto* p3 = FindInChain<VkFormatProperties3>(p->pNext, VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3)) {
+        p3->linearTilingFeatures &= VkFormatFeatureFlags2(kBcFeatureMask);
+        p3->optimalTilingFeatures &= VkFormatFeatureFlags2(kBcFeatureMask);
+        p3->bufferFeatures = 0;
+    }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties(VkPhysicalDevice pd, VkFormat f, VkImageType type,
+                                                                      VkImageTiling tiling, VkImageUsageFlags usage,
+                                                                      VkImageCreateFlags flags, VkImageFormatProperties* out) {
+    InstanceData* inst = FindPhys(pd);
+    if (!IsBcFormat(f) || !IsArm(inst, pd)) return inst->GetImageFormatProperties(pd, f, type, tiling, usage, flags, out);
+    if (flags & VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT) return VK_ERROR_FORMAT_NOT_SUPPORTED; // no block views
+    return inst->GetImageFormatProperties(pd, Substitute(f), type, tiling, usage | VK_IMAGE_USAGE_STORAGE_BIT,
+                                          flags | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT, out);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice pd,
+                                                                       const VkPhysicalDeviceImageFormatInfo2* info,
+                                                                       VkImageFormatProperties2* out) {
+    InstanceData* inst = FindPhys(pd);
+    if (!IsBcFormat(info->format) || !IsArm(inst, pd)) return inst->GetImageFormatProperties2(pd, info, out);
+    if (info->flags & VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT) return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    VkPhysicalDeviceImageFormatInfo2 copy = *info;
+    copy.format = Substitute(info->format);
+    copy.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    copy.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    Unlinker un;
+    static const uint32_t kStrip[] = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+    un.Strip(&copy, kStrip);
+    return inst->GetImageFormatProperties2(pd, &copy, out);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo* ci,
                                             const VkAllocationCallbacks* alloc, VkDevice* out) {
     InstanceData* inst = FindPhys(pd);
@@ -1334,6 +2500,24 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         if (info->function == 1) setData = info->u.pfnSetDeviceLoaderData;
     }
     PFN_vkCreateDevice nextCreate = inst->CreateDevice;
+    DeviceLink vLink{};
+    DeviceChainInfo vChain{}, vData{};
+    VkDeviceCreateInfo vci;
+    if (!link && inst->vvl) {
+        PFN_vkGetInstanceProcAddr sys = SystemLoaderGipa();
+        vLink = {nullptr, sys, reinterpret_cast<PFN_vkGetDeviceProcAddr>(sys(inst->instance, "vkGetDeviceProcAddr"))};
+        vChain.sType = static_cast<VkStructureType>(kStLoaderDeviceInfo);
+        vChain.pNext = ci->pNext;
+        vChain.function = 0;
+        vChain.u.pLayerInfo = &vLink;
+        vData.sType = static_cast<VkStructureType>(kStLoaderDeviceInfo);
+        vData.pNext = &vChain;
+        vData.function = 1;
+        vData.u.pfnSetDeviceLoaderData = reinterpret_cast<PFN_SetDeviceLoaderData>(NoopSetLoaderData);
+        vci = *ci;
+        vci.pNext = &vData;
+        ci = &vci;
+    }
     if (link) {
         gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
         gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
@@ -1364,7 +2548,30 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         Unlinker un;
         static const uint32_t kStrip[] = {kStRobust2Features, kStDivisorFeatures};
         un.Strip(&copy, kStrip);
+        // textureCompressionBC is emulated: never asked of the driver.
+        VkPhysicalDeviceFeatures features1;
+        if (copy.pEnabledFeatures) {
+            features1 = *copy.pEnabledFeatures;
+            features1.textureCompressionBC = VK_FALSE;
+            copy.pEnabledFeatures = &features1;
+        }
+        auto* f2 = FindInChain<VkPhysicalDeviceFeatures2>(ci->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+        const VkBool32 bcAsked = f2 ? f2->features.textureCompressionBC : VK_FALSE;
+        if (f2) f2->features.textureCompressionBC = VK_FALSE;
+        {
+            VkPhysicalDeviceFeatures have{};
+            inst->GetFeatures(pd, &have);
+            const VkPhysicalDeviceFeatures* want = f2 ? &f2->features : copy.pEnabledFeatures;
+            if (want)
+                Log("features (asked/driver): clipDistance %u/%u cullDistance %u/%u tessellation %u/%u geometry %u/%u "
+                    "depthClamp %u/%u dualSrcBlend %u/%u logicOp %u/%u multiViewport %u/%u",
+                    want->shaderClipDistance, have.shaderClipDistance, want->shaderCullDistance, have.shaderCullDistance,
+                    want->tessellationShader, have.tessellationShader, want->geometryShader, have.geometryShader,
+                    want->depthClamp, have.depthClamp, want->dualSrcBlend, have.dualSrcBlend, want->logicOp,
+                    have.logicOp, want->multiViewport, have.multiViewport);
+        }
         r = nextCreate(pd, &copy, alloc, out);
+        if (f2) f2->features.textureCompressionBC = bcAsked;
         Log("vkCreateDevice on the Arm driver: %d", static_cast<int>(r));
     }
     if (r != VK_SUCCESS) return r;
@@ -1382,6 +2589,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         d->CmdBindVertexBuffers2EXT = reinterpret_cast<PFN_vkCmdBindVertexBuffers2>(gdpa(*out, "vkCmdBindVertexBuffers2EXT"));
         d->CreateDescriptorUpdateTemplateKHR =
             reinterpret_cast<PFN_vkCreateDescriptorUpdateTemplate>(gdpa(*out, "vkCreateDescriptorUpdateTemplateKHR"));
+        d->CmdCopyBufferToImage2 = reinterpret_cast<PFN_vkCmdCopyBufferToImage2>(gdpa(*out, "vkCmdCopyBufferToImage2"));
+        d->CmdCopyBufferToImage2KHR =
+            reinterpret_cast<PFN_vkCmdCopyBufferToImage2>(gdpa(*out, "vkCmdCopyBufferToImage2KHR"));
+        d->physical = pd;
+#define BM_LOAD2(member, name) d->member = reinterpret_cast<decltype(d->member)>(gdpa(*out, name));
+        BM_LOAD2(CmdBeginRendering, "vkCmdBeginRendering")
+        BM_LOAD2(CmdBeginRenderingKHR, "vkCmdBeginRenderingKHR")
+        BM_LOAD2(CmdEndRendering, "vkCmdEndRendering")
+        BM_LOAD2(CmdEndRenderingKHR, "vkCmdEndRenderingKHR")
+        BM_LOAD2(QueueSubmit2, "vkQueueSubmit2")
+        BM_LOAD2(QueueSubmit2KHR, "vkQueueSubmit2KHR")
+#undef BM_LOAD2
     }
     DeviceData* raw = d.get();
     {
@@ -1442,6 +2661,26 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* ci, co
         gipa = SystemLoaderGipa();
         if (!gipa) return VK_ERROR_INITIALIZATION_FAILED;
     }
+    VvlInstanceLink vLink{};
+    InstanceChainInfo vChain{}, vData{};
+    VkInstanceCreateInfo vci;
+    bool vvl = false;
+    if (!link && ValidationLayer()) {
+        vLink = {nullptr, gipa, nullptr};
+        vChain.sType = static_cast<VkStructureType>(kStLoaderInstanceInfo);
+        vChain.pNext = ci->pNext;
+        vChain.function = 0;
+        vChain.u.pLayerInfo = reinterpret_cast<InstanceLink*>(&vLink);
+        vData.sType = static_cast<VkStructureType>(kStLoaderInstanceInfo);
+        vData.pNext = &vChain;
+        vData.function = 1;
+        vData.u.pfnSetInstanceLoaderData = reinterpret_cast<void*>(NoopSetLoaderData);
+        vci = *ci;
+        vci.pNext = &vData;
+        ci = &vci;
+        gipa = ValidationLayer()->gipa;
+        vvl = true;
+    }
     auto nextCreate = reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
     if (!nextCreate) return VK_ERROR_INITIALIZATION_FAILED;
     const VkResult r = nextCreate(ci, alloc, out);
@@ -1450,6 +2689,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* ci, co
     inst->instance = *out;
     inst->proxy = link == nullptr;
     inst->nextGipa = gipa;
+    inst->vvl = vvl;
 #define BM_IGET(member, name) inst->member = reinterpret_cast<decltype(inst->member)>(gipa(*out, name));
     BM_IGET(DestroyInstance, "vkDestroyInstance")
     BM_IGET(EnumeratePhysicalDevices, "vkEnumeratePhysicalDevices")
@@ -1458,6 +2698,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* ci, co
     BM_IGET(GetMemoryProperties, "vkGetPhysicalDeviceMemoryProperties")
     BM_IGET(EnumerateDeviceExtensionProperties, "vkEnumerateDeviceExtensionProperties")
     BM_IGET(CreateDevice, "vkCreateDevice")
+    BM_IGET(GetFeatures, "vkGetPhysicalDeviceFeatures")
+    BM_IGET(GetFormatProperties, "vkGetPhysicalDeviceFormatProperties")
+    BM_IGET(GetFormatProperties2, "vkGetPhysicalDeviceFormatProperties2")
+    BM_IGET(GetImageFormatProperties, "vkGetPhysicalDeviceImageFormatProperties")
+    BM_IGET(GetImageFormatProperties2, "vkGetPhysicalDeviceImageFormatProperties2")
 #undef BM_IGET
     if (!inst->GetProperties2)
         inst->GetProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(gipa(*out, "vkGetPhysicalDeviceProperties2KHR"));
@@ -1519,6 +2764,38 @@ const DeviceFn kDeviceFns[] = {
     {"vkResetCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(ResetCommandBuffer), false},
     {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(ResetCommandPool), false},
     {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(DestroyCommandPool), false},
+    {"vkCmdBindPipeline", reinterpret_cast<PFN_vkVoidFunction>(CmdBindPipeline), false},
+    {"vkCmdBindDescriptorSets", reinterpret_cast<PFN_vkVoidFunction>(CmdBindDescriptorSets), false},
+    {"vkCreateBuffer", reinterpret_cast<PFN_vkVoidFunction>(CreateBuffer), false},
+    {"vkCreateImage", reinterpret_cast<PFN_vkVoidFunction>(CreateImage), false},
+    {"vkDestroyImage", reinterpret_cast<PFN_vkVoidFunction>(DestroyImage), false},
+    {"vkCreateImageView", reinterpret_cast<PFN_vkVoidFunction>(CreateImageView), false},
+    {"vkCmdCopyBufferToImage", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBufferToImage), false},
+    {"vkCmdCopyBufferToImage2", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBufferToImage2), false},
+    {"vkCmdCopyBufferToImage2KHR", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBufferToImage2KHR), false},
+    {"vkCmdCopyImage", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImage), false},
+    {"vkCmdCopyImageToBuffer", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImageToBuffer), false},
+};
+
+VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice device, VkImageView v, const VkAllocationCallbacks* a) {
+    DeviceData* d = FindDevice(device);
+    {
+        std::lock_guard l(d->mtx);
+        d->viewRecs.erase(v);
+    }
+    d->DestroyImageView(device, v, a);
+}
+
+// The pass dump's hooks: only with BONFIRE_MALI_DUMP_DIR.
+const DeviceFn kDumpFns[] = {
+    {"vkCmdBeginRendering", reinterpret_cast<PFN_vkVoidFunction>(CmdBeginRendering), false},
+    {"vkCmdBeginRenderingKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdBeginRenderingKHR), false},
+    {"vkCmdEndRendering", reinterpret_cast<PFN_vkVoidFunction>(CmdEndRendering), false},
+    {"vkCmdEndRenderingKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdEndRenderingKHR), false},
+    {"vkQueueSubmit", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit), false},
+    {"vkQueueSubmit2", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit2), false},
+    {"vkQueueSubmit2KHR", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit2KHR), false},
+    {"vkDestroyImageView", reinterpret_cast<PFN_vkVoidFunction>(DestroyImageView), false},
 };
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char* name) {
@@ -1529,6 +2806,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
     if (!d->active) return next;
     for (const auto& f : kDeviceFns)
         if (std::strcmp(f.name, name) == 0) return (next || f.always) ? f.fn : nullptr;
+    if (DumpDir())
+        for (const auto& f : kDumpFns)
+            if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
     return next;
 }
 
@@ -1560,6 +2840,13 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
         BM_FN("vkGetPhysicalDeviceFeatures2KHR", GetPhysicalDeviceFeatures2),
         BM_FN("vkGetPhysicalDeviceProperties2", GetPhysicalDeviceProperties2),
         BM_FN("vkGetPhysicalDeviceProperties2KHR", GetPhysicalDeviceProperties2),
+        BM_FN("vkGetPhysicalDeviceFeatures", GetPhysicalDeviceFeatures),
+        BM_FN("vkGetPhysicalDeviceFormatProperties", GetPhysicalDeviceFormatProperties),
+        BM_FN("vkGetPhysicalDeviceFormatProperties2", GetPhysicalDeviceFormatProperties2),
+        BM_FN("vkGetPhysicalDeviceFormatProperties2KHR", GetPhysicalDeviceFormatProperties2),
+        BM_FN("vkGetPhysicalDeviceImageFormatProperties", GetPhysicalDeviceImageFormatProperties),
+        BM_FN("vkGetPhysicalDeviceImageFormatProperties2", GetPhysicalDeviceImageFormatProperties2),
+        BM_FN("vkGetPhysicalDeviceImageFormatProperties2KHR", GetPhysicalDeviceImageFormatProperties2),
     };
     for (const auto& f : kArm)
         if (std::strcmp(f.name, name) == 0) return f.fn;
