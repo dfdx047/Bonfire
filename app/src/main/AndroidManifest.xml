@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -11,10 +12,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Dark Souls III: o runtime le o dump do jogo direto da pasta escolhida (ex.: /sdcard/DS3/CUSA07439). -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <!-- DS3 Recomp: o chip DS3 do launcher precisa ver se o app esta instalado (visibilidade de pacotes, API 30+). -->
     <queries>
-        <package android:name="com.ds3recomp.android" />
+        <package android:name="com.lazaer.ds3" />
     </queries>
     <application
         android:name=".BonfireApp"
@@ -49,6 +54,20 @@
             android:hardwareAccelerated="false"
             android:label="@string/app_name"
             android:exported="false"
+            android:launchMode="singleInstance"
+            android:alwaysRetainTaskState="true"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <!-- Dark Souls III: processo proprio (o jogo e um processo filho; libbbpresent, som e controle aqui). -->
+        <activity
+            android:name=".ds3.Ds3GameActivity"
+            android:process=":ds3"
+            android:hardwareAccelerated="true"
+            android:label="@string/app_name"
+            android:exported="${pcGameExported}"
             android:launchMode="singleInstance"
             android:alwaysRetainTaskState="true"
             android:screenOrientation="sensorLandscape"

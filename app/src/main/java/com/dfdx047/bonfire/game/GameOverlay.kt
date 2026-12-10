@@ -126,8 +126,11 @@ class GameOverlay(
      * Estado do jogador para a troca automatica: no PC le a memoria do DARKSOULS.exe recompilado
      * (libds1pc, PcGameActivity.playControlState); no Xbox, o NativeGameState da libgame_*.
      */
-    private fun probePlayControlState(): Int =
-        if (game.isPc) PcGameActivity.playControlState() else NativeGameState.playControlState(gameIdInt)
+    private fun probePlayControlState(): Int = when {
+        game == SoulsGame.DS3 -> com.dfdx047.bonfire.ds3.Ds3GameActivity.playControlState()
+        game.isPc -> PcGameActivity.playControlState()
+        else -> NativeGameState.playControlState(gameIdInt)
+    }
 
     fun attachTo(root: ViewGroup) {
         rootView = root
@@ -569,7 +572,8 @@ class GameOverlay(
         menuOpen = false
         overlayState?.menuOpen = false
         overlayState?.confirmExit = false
-        NativeGameState.setPaused(false)
+        if (game == SoulsGame.DS3) (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setUserPaused(false)
+        else NativeGameState.setPaused(false)
     }
 
     fun openSideMenu(fromGamepad: Boolean = false) {
@@ -578,7 +582,8 @@ class GameOverlay(
         touchView?.releaseAll()
         releaseAllInputs()
         if (prefs.pauseOnMenus) {
-            NativeGameState.setPaused(true)
+            if (game == SoulsGame.DS3) (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setUserPaused(true)
+            else NativeGameState.setPaused(true)
         }
         overlayState?.let { st ->
             st.syncFromDisk(currentKind, manualOverride)

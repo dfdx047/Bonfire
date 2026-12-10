@@ -1,0 +1,409 @@
+package com.dfdx047.bonfire.ds3
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputFilter
+import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.dfdx047.bonfire.data.AppLog
+import com.dfdx047.bonfire.data.AppPaths
+import com.dfdx047.bonfire.data.GameOrientation
+import com.dfdx047.bonfire.data.LauncherPrefs
+import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.game.GameOverlay
+import org.libsdl.app.SoulsPad
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * Dark Souls III no Bonfire (processo :ds3). O jogo e um processo filho (run-bionic.sh -> bb-probe do runtime do
+ * DS3 Recomp); esta Activity e a "tela" dele: recebe os quadros (BbPresent), toca o som (Ds3Audio), escreve o estado
+ * do controle (Ds3Pad, toque do GameOverlay + controle fisico), atende pedidos de texto (ime.request), pausa o
+ * processo com SIGSTOP em segundo plano e mostra o contador de desempenho (Ds3PerfOverlay).
+ */
+class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "Ds3-start").apply { isDaemon = true } }
+    private lateinit var root: FrameLayout
+    private lateinit var surface: SurfaceView
+    private lateinit var status: TextView
+    private var overlay: GameOverlay? = null
+    private var perf: Ds3PerfOverlay? = null
+    private var pad: Ds3Pad? = null
+    private var audio: Ds3Audio? = null
+    private var hud: Ds3Hud? = null
+    private lateinit var cfg: Ds3Config
+    @Volatile private var game: Process? = null
+    @Volatile private var gamePid = 0
+    @Volatile private var destroyed = false
+    private var presentStarted = false
+    private var started = false
+    private val pauseLock = Any()
+    private var backgrounded = false
+    private var userPaused = false
+    private var stopped = false
+    private var imeOpen = false
+    private var selectHeld = false
+    private var startHeld = false
+    private var comboUsed = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppPaths.init(this)
+        current = this
+        val prefs = LauncherPrefs(this)
+        requestedOrientation = when (prefs.gameOrientation) {
+            GameOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            GameOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        cfg = Ds3Config.load()
+        val problem = when {
+            !Ds3Runtime.runtimePresent(this) -> "Este APK nao traz o runtime do DS3 (build sem -Pds.buildDs3)."
+            !Ds3Runtime.checkGame(cfg.gameDir).ok -> "Pasta do Dark Souls III invalida: ${cfg.gameDir.ifBlank { "(nenhuma)" }}"
+            Ds3Runtime.installedAot(this) == null -> "Codigo nativo (libbbaot.so) nao importado. Use Jogos > Dark Souls III."
+            else -> null
+        }
+        if (problem != null) {
+            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        surface = SurfaceView(this)
+        surface.holder.addCallback(this)
+        root.addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        status = TextView(this).apply {
+            setTextColor(Color.rgb(232, 214, 186)); textSize = 15f; gravity = Gravity.CENTER
+            text = "Dark Souls III: iniciando..."
+        }
+        root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val perfView = TextView(this).apply { visibility = View.GONE }
+        root.addView(perfView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+            .apply { topMargin = 8; leftMargin = 8 })
+        setContentView(root)
+        immersive()
+
+        val base = Ds3Runtime.base(this)
+        hud = Ds3Hud(File(base, "hud.shm"))
+        val p = Ds3Pad(File(base, "android-pad.state"))
+        pad = p
+        SoulsPad.setPcSink(object : SoulsPad.PcSink {
+            override fun onButton(keycode: Int, down: Boolean) = p.touchButton(keycode, down)
+            override fun onAxis(axis: Int, value: Float) = p.touchAxis(axis, value)
+        })
+        overlay = GameOverlay(this, SoulsGame.DS3).also { it.attachTo(root) }
+        perf = Ds3PerfOverlay(perfView, { gamePid }, ::describeImage).also { it.level = cfg.overlayLevel; it.start() }
+        main.postDelayed(::pollIme, 500)
+        main.postDelayed(::watchFrames, 1000)
+    }
+
+    private fun describeImage(): String {
+        val c = cfg
+        val dev = Ds3Device.get()
+        val up = when (val u = c.upscalerInEffect(dev)) { "temporal" -> "GSR 2 (${c.gsr2Res})"; "spatial" -> "FSR 1"; "sharpen" -> "RCAS"; else -> u }
+        return "${c.sceneInEffect(dev)} -> 1080p $up · ${dev.name}"
+    }
+
+    // ------------------------------------------------------------------ inicio do jogo
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (!presentStarted) {
+            presentStarted = true
+            val r = runCatching { BbPresent.start(holder, File(Ds3Runtime.files(this), "bbpresent.sock").path) }
+            AppLog.i("ds3", "present: ${r.getOrElse { it.toString() }}")
+            BbPresent.watchRotation(this)
+        }
+        if (!started) {
+            started = true
+            val w = surface.width.takeIf { it > 0 } ?: 1920
+            val h = surface.height.takeIf { it > 0 } ?: 1080
+            worker.execute { startGame(w, h) }
+        }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+    override fun surfaceDestroyed(holder: SurfaceHolder) {}
+
+    private fun startGame(w: Int, h: Int) {
+        try {
+            Ds3Runtime.ensureFiles(this)
+            val dev = Ds3Device.get()
+            val pick = Ds3Runtime.pickDriver(this, cfg, dev)
+            val real = windowManager.maximumWindowMetrics.bounds
+            Ds3Runtime.writeLaunchFiles(this, cfg, dev, real.width(), real.height(), pick)
+            val base = Ds3Runtime.base(this)
+            File(base, "ime.request").delete(); File(base, "ime.request.result").delete()
+            val fifo = File(base, "audio.fifo")
+            Ds3Runtime.ensureFifo(fifo)
+            audio = Ds3Audio(fifo).also { it.start() }
+            val log = Ds3Runtime.logFile(this)
+            log.parentFile?.mkdirs()
+            val prev = File(log.parentFile, "android-game.prev.log")
+            if (log.length() > 0) { prev.delete(); log.renameTo(prev) }
+            val extra = HashMap<String, String>()
+            if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
+                intent?.getStringExtra("com.dfdx047.bonfire.ENV")?.split(';')?.forEach { kv ->
+                    val i = kv.indexOf('=')
+                    if (i > 0) extra[kv.substring(0, i).trim()] = kv.substring(i + 1).trim()
+                }
+            }
+            val pb = Ds3Runtime.processBuilder(this, File(cfg.gameDir), w, h, pick, File(base, "hud.shm"), extra)
+            pb.redirectErrorStream(true).redirectOutput(log)
+            AppLog.i("ds3", "Iniciando DS3: ${w}x$h, ${pick.why}, perfil ${cfg.profile}, cena ${cfg.scene}, fps ${cfg.fpsLimit}")
+            val proc = pb.start()
+            game = proc
+            synchronized(pauseLock) { gamePid = pidOf(proc) }
+            main.post(::applyPause)
+            val code = proc.waitFor()
+            AppLog.i("ds3", "DS3 terminou com codigo $code")
+            synchronized(pauseLock) { gamePid = 0; stopped = false }
+            game = null
+            if (!destroyed) main.post {
+                if (destroyed) return@post
+                if (code != 0 && BbPresent.frames() == 0L) {
+                    val tail = runCatching { log.readLines().takeLast(12).joinToString("\n") }.getOrDefault("")
+                    AlertDialog.Builder(this).setTitle("Dark Souls III parou (codigo $code)").setMessage(tail)
+                        .setPositiveButton("OK") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+                } else {
+                    finish()
+                }
+            }
+        } catch (e: Throwable) {
+            AppLog.e("ds3", "falha ao iniciar o DS3: ${e.message}", e)
+            main.post { if (!destroyed) { Toast.makeText(this, "DS3: ${e.message}", Toast.LENGTH_LONG).show(); finish() } }
+        }
+    }
+
+    private fun watchFrames() {
+        if (destroyed) return
+        if (BbPresent.frames() > 0) { status.visibility = View.GONE; return }
+        main.postDelayed(::watchFrames, 500)
+    }
+
+    // ------------------------------------------------------------------ pausa (SIGSTOP/SIGCONT)
+
+    fun setUserPaused(paused: Boolean) {
+        synchronized(pauseLock) { userPaused = paused }
+        applyPause()
+    }
+
+    private fun applyPause() {
+        synchronized(pauseLock) {
+            val hold = userPaused || backgrounded
+            val stop = hold && gamePid > 0
+            if (stop && !stopped) { pad?.reset(); android.os.Process.sendSignal(gamePid, SIGSTOP) }
+            else if (!stop && stopped && gamePid > 0) android.os.Process.sendSignal(gamePid, SIGCONT)
+            stopped = stop
+            if (hold) audio?.pause() else audio?.resume()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        overlay?.onResume()
+        immersive()
+    }
+
+    override fun onPause() {
+        overlay?.onPause()
+        pad?.reset()
+        super.onPause()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        synchronized(pauseLock) { backgrounded = false }
+        if (::cfg.isInitialized) { BbPresent.setHold(false); applyPause() }
+    }
+
+    override fun onStop() {
+        synchronized(pauseLock) { backgrounded = true }
+        if (::cfg.isInitialized) { BbPresent.setHold(true); applyPause() }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        if (current === this) current = null
+        SoulsPad.setPcSink(null)
+        overlay?.onDestroy()
+        perf?.stop()
+        main.removeCallbacksAndMessages(null)
+        val g = game
+        if (g != null) {
+            synchronized(pauseLock) { if (stopped && gamePid > 0) android.os.Process.sendSignal(gamePid, SIGCONT) }
+            g.destroy()
+            runCatching { g.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            g.destroyForcibly()
+        }
+        audio?.stop()
+        pad?.quit()
+        runCatching { BbPresent.stop() }
+        super.onDestroy()
+        if (isFinishing) android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    // ------------------------------------------------------------------ configuracao ao vivo (menu lateral)
+
+    /** O menu lateral mudou algo: ctrl-live.state ao vivo; o resto vale no proximo inicio. */
+    fun onDs3ConfigChanged(next: Ds3Config) {
+        cfg = next
+        perf?.level = next.overlayLevel
+        worker.execute { runCatching { next.save(); Ds3Runtime.writeLive(this, next) } }
+    }
+
+    fun ds3Config(): Ds3Config = cfg
+
+    fun setVolume(percent: Int) { audio?.setVolume(percent) }
+
+    // ------------------------------------------------------------------ texto (nome do personagem)
+
+    private fun pollIme() {
+        if (destroyed) return
+        val req = File(Ds3Runtime.base(this), "ime.request")
+        if (!imeOpen && req.isFile) {
+            val lines = runCatching { req.readLines() }.getOrDefault(emptyList())
+            req.delete()
+            val max = lines.getOrNull(0)?.trim()?.toIntOrNull() ?: 16
+            showIme(maxOf(1, max), lines.getOrNull(1) ?: "", lines.getOrNull(2) ?: "")
+        }
+        main.postDelayed(::pollIme, 250)
+    }
+
+    private fun showIme(max: Int, title: String, initial: String) {
+        imeOpen = true
+        pad?.reset()
+        var answered = false
+        val field = EditText(this).apply {
+            setSingleLine(true); setText(initial); setSelection(text.length)
+            filters = arrayOf(InputFilter.LengthFilter(max))
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        fun answer(ok: Boolean) {
+            if (answered) return
+            answered = true
+            val base = Ds3Runtime.base(this)
+            Ds3Runtime.writeText(File(base, "ime.request.result"), (if (ok) "ok" else "cancel") + "\n" + field.text.toString().replace('\n', ' ') + "\n")
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title.ifEmpty { "Texto" }).setView(field)
+            .setPositiveButton("OK") { _, _ -> answer(true) }
+            .setNegativeButton("Cancelar") { _, _ -> answer(false) }
+            .setOnCancelListener { answer(false) }.create()
+        field.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+            answer(true); dialog.dismiss(); true
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.setOnDismissListener { imeOpen = false; immersive() }
+        dialog.show()
+        field.requestFocus()
+    }
+
+    // ------------------------------------------------------------------ entrada
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        overlay?.onScreenTouch(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        val o = overlay
+        if (o != null) {
+            if (o.isMenuOpen() && o.handleGamepadMotion(ev)) return true
+            o.onPhysicalInput(ev.device)
+        }
+        if ((ev.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK && ev.action == MotionEvent.ACTION_MOVE) {
+            if (o?.isMenuOpen() == true) return true
+            pad?.padMotion(
+                ev.getAxisValue(MotionEvent.AXIS_X), ev.getAxisValue(MotionEvent.AXIS_Y),
+                ev.getAxisValue(MotionEvent.AXIS_Z), ev.getAxisValue(MotionEvent.AXIS_RZ),
+                maxOf(ev.getAxisValue(MotionEvent.AXIS_LTRIGGER), ev.getAxisValue(MotionEvent.AXIS_BRAKE)),
+                maxOf(ev.getAxisValue(MotionEvent.AXIS_RTRIGGER), ev.getAxisValue(MotionEvent.AXIS_GAS)),
+                ev.getAxisValue(MotionEvent.AXIS_HAT_X), ev.getAxisValue(MotionEvent.AXIS_HAT_Y),
+            )
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val o = overlay
+        val code = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (o != null) {
+            // SELECT + START abre/fecha o menu lateral (como no DS1/DS2)
+            if (code == KeyEvent.KEYCODE_BUTTON_SELECT) { selectHeld = down; if (!down) comboUsed = false }
+            if (code == KeyEvent.KEYCODE_BUTTON_START) { startHeld = down; if (!down) comboUsed = false }
+            if (selectHeld && startHeld && !comboUsed) {
+                comboUsed = true
+                pad?.reset()
+                o.toggleMenu(true)
+                return true
+            }
+            if (code == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) o.onBackPressed()
+                return true
+            }
+            if (o.isMenuOpen()) {
+                if (o.handleGamepadKey(event)) return true
+                if (isPad(event)) return true
+            }
+            o.onPhysicalInput(event.device)
+        }
+        if (isPad(event) && code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN &&
+            (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
+        ) {
+            if (event.repeatCount == 0 && pad?.padButton(code, down) == true) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isPad(e: KeyEvent): Boolean {
+        val s = e.source
+        return (s and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
+            (s and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+    }
+
+    private fun immersive() {
+        window.insetsController?.let {
+            it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    companion object {
+        private const val SIGSTOP = 19
+        private const val SIGCONT = 18
+        @Volatile private var current: Ds3GameActivity? = null
+
+        /** Estado para a troca MENU <-> COMBATE do GameOverlay (Ds3Hud): -1 desconhecido, 0 menu, 1 jogando. */
+        fun playControlState(): Int = current?.hud?.playControlState() ?: -1
+
+        fun instance(): Ds3GameActivity? = current
+
+        private fun pidOf(p: Process): Int =
+            runCatching { p.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(p) }.getOrDefault(0)
+    }
+}
