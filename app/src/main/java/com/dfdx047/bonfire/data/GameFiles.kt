@@ -75,6 +75,7 @@ object GameFiles {
 
     fun inspect(game: SoulsGame): GameInstallInfo {
         if (game.isPc) return inspectPc(game)
+        if (game.isPs4) return com.dfdx047.bonfire.ds3.Ds3Runtime.inspectInstall()
         val dir = AppPaths.gameDir(game)
         val xex = AppPaths.xexFile(game)
         val iso = IsoSource.current(game)

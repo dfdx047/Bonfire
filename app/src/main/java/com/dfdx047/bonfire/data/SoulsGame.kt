@@ -47,14 +47,28 @@ enum class SoulsGame(
         titleId = 0x465307E4L,
         titleRes = R.string.bonfire_ds2_title,
         isPc = false,
+    ),
+    /** Dark Souls III (PS4, CUSA07439 Fire Fades Edition), pelo runtime do DS3 Recomp (pacote ds3/). */
+    DS3(
+        id = "ds3",
+        dirName = "ds3",
+        tomlName = "ds3.toml",
+        userDataName = "ds3",
+        titleIdHex = "CUSA07439",
+        titleId = 7439L,
+        titleRes = R.string.ds3_title,
+        isPc = false,
     );
+
+    /** Roda no runtime do DS3 (processo :ds3, Ds3GameActivity), nao no ReXGlue nem no DFDRecomp. */
+    val isPs4: Boolean get() = this == DS3
 
     /** SHA-1 do default.xex usado na recompilacao (tools/versions.env). */
     val knownXexSha1: String?
         get() = when (this) {
             DS1 -> "50a6d16f479a75edc28fbd01c0324f7876d50c70"
             DS2 -> "a3e7f5f4970e13d5b5d25f947e393a04afe49449"
-            DS1_PC -> null
+            DS1_PC, DS3 -> null
         }
 
     val libName: String get() = if (isPc) "libds1pc" else "libgame_$id"
@@ -64,6 +78,7 @@ enum class SoulsGame(
             DS1 -> "Dark Souls"
             DS1_PC -> "Dark Souls (PC)"
             DS2 -> "Dark Souls II"
+            DS3 -> "Dark Souls III"
         }
 
     companion object {
