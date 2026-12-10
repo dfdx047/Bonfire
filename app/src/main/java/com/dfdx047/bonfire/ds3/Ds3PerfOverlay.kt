@@ -80,10 +80,11 @@ class Ds3PerfOverlay(private val view: TextView, private val pid: () -> Int, pri
         sb.append(String.format(Locale.ROOT, "%3.0f FPS", fps))
         if (level >= 2) {
             sb.append(String.format(Locale.ROOT, "  %5.1f ms  1%% %5.1f ms", avgMs, worstMs))
-            val busy = gpuBusy()
+            // Com o Turnip o kgsl nao conta a ocupacao (fica em 0 com o jogo a 60 FPS): 0 com quadros saindo = sem medida.
+            val busy = gpuBusy()?.takeIf { it > 0 || fps < 1.0 }
             val cpu = cpuLoad()
             sb.append('\n')
-            sb.append("GPU ").append(busy?.let { "$it%" } ?: "--")
+            sb.append("GPU ").append(busy?.let { "$it%" } ?: read(File(kgsl, "gpuclk"))?.trim()?.toLongOrNull()?.let { "${it / 1_000_000} MHz" } ?: "n/d")
             if (busy != null && avgMs > 0) sb.append(String.format(Locale.ROOT, " (~%.1f ms)", avgMs * busy / 100.0))
             sb.append("  CPU ").append(cpu?.let { String.format(Locale.ROOT, "%.0f%%", it) } ?: "--")
         }
@@ -108,7 +109,10 @@ class Ds3PerfOverlay(private val view: TextView, private val pid: () -> Int, pri
     }
 
     private fun gpuBusy(): Int? {
-        read(File(kgsl, "gpu_busy_percentage"))?.let { s -> s.takeWhile { it.isDigit() }.toIntOrNull()?.let { return it } }
+        // Com o Turnip o contador do kgsl (gpu_busy_percentage/gpubusy) pode ficar em 0; o devfreq ainda mede.
+        val busy = read(File(kgsl, "gpu_busy_percentage"))?.trim()?.takeWhile { it.isDigit() }?.toIntOrNull()
+        val load = read(File(kgsl, "devfreq/gpu_load"))?.trim()?.takeWhile { it.isDigit() }?.toIntOrNull()
+        if (busy != null || load != null) return maxOf(busy ?: 0, load ?: 0)
         val m = maliUtil ?: return null
         return read(m)?.takeWhile { it.isDigit() }?.toIntOrNull()
     }

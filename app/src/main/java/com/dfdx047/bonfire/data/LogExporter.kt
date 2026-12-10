@@ -46,10 +46,18 @@ object LogExporter {
                 AppPaths.lastRunLog(SoulsGame.DS1),
                 AppPaths.lastRunLog(SoulsGame.DS1_PC),
                 AppPaths.lastRunLog(SoulsGame.DS2),
+                AppPaths.userToml(SoulsGame.DS3),
+                File(AppPaths.appDir, "ds3_settings.toml"),
+                // DS3: o log do runtime (run-bionic.sh + bb-probe), o anterior e o que o Bonfire escreveu para ele
+                File(AppPaths.internalDir, "ds3/bbport/logs/android-game.log"),
+                File(AppPaths.internalDir, "ds3/bbport/logs/android-game.prev.log"),
+                File(AppPaths.internalDir, "ds3/bbport/logs/aot-misses.log"),
+                File(AppPaths.internalDir, "ds3/bbport/bionic-local.sh"),
+                File(AppPaths.internalDir, "ds3/bbport/ctrl-live.state"),
             )
             for (f in candidates) {
                 if (!f.isFile) continue
-                z.putNextEntry(ZipEntry(f.name))
+                z.putNextEntry(ZipEntry(if (f.path.contains("/ds3/bbport/")) "ds3/" + f.name else f.name))
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
             }
