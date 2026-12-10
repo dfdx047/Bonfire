@@ -8,8 +8,8 @@ import java.util.Locale
 
 // O renderizador Xenos so multiplica 720p por inteiros (2x = 1440p, 3x = 4K); abaixo de 720p usa
 // draw_resolution_percent (360p = 50%, 540p = 75%). 1080p (1,5x) nao existe no Xenos; no DS2 sai do
-// proprio jogo em 960x540 (ds2_render_height, hook de src/ds2_render_size.cpp) desenhado a 2x. No DS1
-// nao ha esse hook: em telas 1080p usa-se 720p + FSR 1 (ou 1440p em GPUs topo de linha).
+// proprio jogo em 960x540 desenhado a 2x: ds2_render_height (src/ds2_render_size.cpp) no DS2 e
+// ds1_render_height (src/ds1_render_size.cpp, saida 960x540 e cena 768x540) no DS1.
 enum class InternalResolution(
     val label: String,
     val scale: Int,
@@ -28,7 +28,7 @@ enum class InternalResolution(
         get() = (scale * (if (guestHeight > 0) guestHeight / 720.0 else percent / 100.0)).let { it * it }
 
     /** Esta resolucao existe para o jogo? (1080p so no DS2, que tem o hook de tamanho de tela.) */
-    fun availableFor(game: SoulsGame?): Boolean = guestHeight == 0 || game == SoulsGame.DS2
+    fun availableFor(game: SoulsGame?): Boolean = guestHeight == 0 || game == SoulsGame.DS2 || game == SoulsGame.DS1
 
     /** A resolucao que o jogo de fato usa (1080p vira 720p onde nao existe). */
     fun forGame(game: SoulsGame?): InternalResolution = if (availableFor(game)) this else P720
@@ -238,7 +238,11 @@ data class GameConfig(
             "swap_post_effect" to fxaa,
             "anisotropic_override" to anisotropic.coerceIn(-1, 5),
             "souls_fps_limit" to if (game == SoulsGame.DS1) 30 else frameRate.coerceIn(0, 60),
-            *(if (game == SoulsGame.DS2) arrayOf("ds2_render_height" to res.guestHeight) else emptyArray()),
+            *(when (game) {
+                SoulsGame.DS2 -> arrayOf("ds2_render_height" to res.guestHeight)
+                SoulsGame.DS1 -> arrayOf("ds1_render_height" to res.guestHeight)
+                else -> emptyArray()
+            }),
             "souls_zerofg_mode" to frameGen.value,
             "souls_zerofg_max_height" to frameGen.maxHeight,
             "souls_zerofg_multiplier" to (if (frameGenMultiplier >= 3) 4 else 2),
@@ -380,7 +384,9 @@ data class GameConfig(
             val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it, i("souls_zerofg_max_height", 1080)) }
                 ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.BALANCED else FrameGenMode.OFF
             var cfg = GameConfig(
-                resolution = InternalResolution.from(scale, pct, i("ds2_render_height", 0)),
+                resolution = InternalResolution.from(
+                    scale, pct, i(if (game == SoulsGame.DS1) "ds1_render_height" else "ds2_render_height", 0),
+                ),
                 dynamicResolution = i("souls_drs_min_percent", 0) > 0,
                 presentEffect = s("present_effect", "cas"),
                 fsrQuality = s("present_fsr_quality_mode", "auto"),
