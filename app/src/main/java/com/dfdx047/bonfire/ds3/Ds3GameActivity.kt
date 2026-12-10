@@ -67,6 +67,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     private var selectHeld = false
     private var startHeld = false
     private var comboUsed = false
+    @Volatile private var quitting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -270,6 +271,90 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         if (isFinishing) android.os.Process.killProcess(android.os.Process.myPid())
     }
 
+    // ------------------------------------------------------------------ saida limpa ("Quit Game" do jogo)
+
+    /**
+     * "Voltar a Fogueira" do menu lateral. Matar o processo com o personagem no mundo faz o DS3 avisar no inicio
+     * seguinte ("At the end of the previous session, Quit Game might not have been selected"). Com o jogador no mundo
+     * (HUD flags & 2), o app faz o proprio "Quit Game" do jogo pelo controle: fecha janelas abertas (circulo enquanto o
+     * nivel de menu nao for 3), OPTIONS, 4x direita (o menu abre sempre em Equipment; a 5a e System), cruz, L1 (o System
+     * abre sempre em Game Options; L1 volta a ultima aba, Quit Game), cruz, esquerda (o dialogo abre em NO), cruz.
+     * O jogo salva e volta a tela de titulo (flags & 2 cai); o app espera os saves pararem de mudar e so entao encerra.
+     * Sem HUD, fora do mundo ou se o jogo nao chegar ao titulo em 20 s, encerra como antes (os saves ja estao gravados:
+     * o runtime grava com write() direto, sem buffer no processo).
+     */
+    fun quitToBonfire() {
+        if (quitting) return
+        quitting = true
+        setUserPaused(false)
+        pad?.reset()
+        overlay?.closeSideMenu()
+        status.text = "Salvando e saindo (Quit Game)..."
+        status.visibility = View.VISIBLE
+        status.setBackgroundColor(Color.argb(170, 0, 0, 0))
+        status.setPadding(40, 24, 40, 24)
+        Thread({
+            val clean = runCatching { quitGameSequence() }.onFailure { AppLog.w("ds3", "saida limpa: $it") }.getOrDefault(false)
+            waitSavesQuiet()
+            AppLog.i("ds3", "saida pelo menu lateral: ${if (clean) "Quit Game do jogo concluido" else "sem Quit Game (fora do mundo ou sem HUD)"}")
+            main.post { if (!destroyed) finishAndRemoveTask() }
+        }, "Ds3-quit").apply { isDaemon = true }.start()
+    }
+
+    /** true quando o jogo saiu do mundo pelo proprio Quit Game. Os toques vao pela fila do runtime
+     *  (android-pad.queue, runtime_pad.c): cada evento conta leituras do controle pelo jogo (uma por quadro), entao a
+     *  sequencia nao depende do relogio nem de quadros perdidos; o runtime anota "<seq> done" em .done ao fim. */
+    private fun quitGameSequence(): Boolean {
+        val h = hud ?: return false
+        if (game == null || h.inWorld() != true) return false
+        val queue = Ds3PadQueue(File(Ds3Runtime.base(this), "android-pad.queue"))
+        fun waitFor(ms: Long, cond: () -> Boolean): Boolean {
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end) { if (cond()) return true; Thread.sleep(100) }
+            return cond()
+        }
+        // janelas abertas (inventario, fogueira, dialogos): circulo ate o nivel de menu voltar a 3
+        for (i in 0 until 8) {
+            val lvl = h.menuLevel() ?: break
+            if (lvl == 3) break
+            queue.run(3000L, "press circle 6", "wait 30")
+        }
+        for (attempt in 0 until 2) {
+            if (h.inWorld() != true) return true
+            queue.run(3000L, "press options 6", "wait 20")
+            if (!waitFor(1500L) { (h.menuLevel() ?: 3) != 3 }) continue // o menu nao abriu: tenta de novo
+            queue.run(
+                8000L,
+                "wait 15",
+                "press right 6", "wait 10", "press right 6", "wait 10", "press right 6", "wait 10", "press right 6", "wait 15",
+                "press cross 6", "wait 50",   // System (abre em Game Options)
+                "press l1 6", "wait 30",      // ultima aba: Quit Game
+                "press cross 6", "wait 40",   // "Save the game and return to title menu?" (cursor em NO)
+                "press left 6", "wait 15",
+                "press cross 6",
+            )
+            if (waitFor(20_000L) { h.inWorld() == false }) return true
+            // nao saiu: fecha o que ficou aberto e tenta uma segunda vez
+            for (i in 0 until 6) { if ((h.menuLevel() ?: 3) == 3) break; queue.run(3000L, "press circle 6", "wait 30") }
+        }
+        return h.inWorld() == false
+    }
+
+    /** Espera os saves pararem de mudar (1,5 s sem escrita, no maximo 8 s): nada e morto no meio de um save. */
+    private fun waitSavesQuiet() {
+        val dir = Ds3Runtime.savesDir()
+        fun newest(): Long = dir.walkTopDown().filter { it.isFile }.maxOfOrNull { it.lastModified() } ?: 0L
+        val end = System.currentTimeMillis() + 8000L
+        var last = newest()
+        var stableSince = System.currentTimeMillis()
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(250L)
+            val n = newest()
+            if (n != last) { last = n; stableSince = System.currentTimeMillis() }
+            if (System.currentTimeMillis() - stableSince >= 1500L && System.currentTimeMillis() - last >= 1500L) return
+        }
+    }
+
     // ------------------------------------------------------------------ configuracao ao vivo (menu lateral)
 
     /** O menu lateral mudou algo: ctrl-live.state ao vivo; o resto vale no proximo inicio. */
@@ -333,11 +418,13 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     // ------------------------------------------------------------------ entrada
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (quitting) return true
         overlay?.onScreenTouch(ev)
         return super.dispatchTouchEvent(ev)
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (quitting) return true
         val o = overlay
         if (o != null) {
             if (o.isMenuOpen() && o.handleGamepadMotion(ev)) return true
@@ -358,6 +445,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (quitting) return true
         val o = overlay
         val code = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN

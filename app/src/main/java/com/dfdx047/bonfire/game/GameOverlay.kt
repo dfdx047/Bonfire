@@ -294,7 +294,9 @@ class GameOverlay(
 
                 override fun onExitToBonfire() {
                     closeSideMenu()
-                    activity.finishAndRemoveTask()
+                    // DS3: "Quit Game" do proprio jogo antes de encerrar (sem o aviso de sessao no proximo inicio)
+                    val ds3 = activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity
+                    if (ds3 != null) ds3.quitToBonfire() else activity.finishAndRemoveTask()
                 }
 
                 override fun onDs3ConfigChanged(next: com.dfdx047.bonfire.ds3.Ds3Config) {

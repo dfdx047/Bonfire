@@ -49,6 +49,12 @@ class Ds3Hud(private val file: File) {
         return null
     }
 
+    /** O nivel de menu do patch do Bonfire (3 = nenhuma janela aberta), ou null sem ele. */
+    fun menuLevel(): Int? = read()?.let { field(it.body, "menu") }
+
+    /** O jogador esta no mundo (flags & 2), ou null sem dados. */
+    fun inWorld(): Boolean? = read()?.let { it.flags and 2 != 0 }
+
     fun playControlState(): Int {
         val s = read() ?: return -1
         // O publicador escreve 10x/s com jogador e 4x/s sem: um tick parado por ~2 s e jogo pausado/parado.
