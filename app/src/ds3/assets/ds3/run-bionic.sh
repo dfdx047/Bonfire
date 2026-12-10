@@ -14,6 +14,9 @@
 #        BB_GAME_DIR (the chosen game folder), BB_APP0_DIR (the folder to run from: the game with mods),
 #        BB_ANDROID_INPUT=1
 set -eu
+# Bonfire: milliseconds since the script started, for the "Bonfire timing:" lines (the boot measurement of report 12).
+bf_t0=$(date +%s%3N 2>/dev/null) || bf_t0=0
+bf_ms() { echo $(( $(date +%s%3N 2>/dev/null || echo "$bf_t0") - bf_t0 )); }
 # The app's files directory: FXD_FILES from the app (MainActivity: Context.getFilesDir()), else the folder above this
 # script's own (files/bbport/run-bionic.sh), whatever the application ID.
 case $0 in */*) rb_dir=${0%/*} ;; *) rb_dir=. ;; esac
@@ -37,7 +40,26 @@ mkdir -p "$HOME" "$HOME/.local/share" "$TMPDIR" "$base/user" "$base/logs" "$base
 export BB_CONFIG="$base/bbport.ini"
 [ -f "$BB_CONFIG" ] || cp "$base/bbport.default.ini" "$BB_CONFIG"
 # DS3 port (0416b): a carriage return is dropped (a bbport.ini edited on Windows: "ctrl_lod_gen=0\r" must read as 0).
-setting() { sed -n "s/^$1=//p" "$BB_CONFIG" 2>/dev/null | tail -n 1 | tr -d '\r'; }
+# Bonfire: bbport.ini is read once and setting() looks a key up in the shell itself. The sed | tail | tr pipeline cost
+# ~20 ms a call on Android (three programs started) and the script makes about 40 calls; the result is the same: the
+# last "key=" line wins and a carriage return is dropped.
+bf_cr=$(printf '\r')
+bf_ini=
+if [ -f "$BB_CONFIG" ]; then
+    while IFS= read -r bf_line || [ -n "$bf_line" ]; do bf_ini="$bf_ini${bf_line%"$bf_cr"}
+"; done < "$BB_CONFIG"
+fi
+setting() {
+    bf_v=
+    bf_ifs=$IFS
+    IFS='
+'
+    set -f
+    for bf_l in $bf_ini; do case $bf_l in "$1="*) bf_v=${bf_l#"$1="} ;; esac; done
+    set +f
+    IFS=$bf_ifs
+    print -r -- "$bf_v"
+}
 # The app's pad state file (PadBridge.java) and text requests (the character name: its touch keyboard).
 export BB_ANDROID_INPUT=1
 export BB_PAD_FILE="$base/android-pad.state" BB_PAD_QUIET=1
@@ -131,10 +153,16 @@ echo "Scene ${render:-1920x1080} for $output at preset $preset$([ "$big_scene" =
 # texture packs are for its executable only: another game runs at its own render size, without them. If the query
 # fails, the game is taken for Bloodborne, as before it existed.
 game_kind=bloodborne
-if [ "${1:-game}" = game ] && [ -x "$bb_probe" ]; then
+echo "Bonfire timing: settings read at $(bf_ms) ms"
+if [ "${1:-game}" = game ] && [ "${BB_GAME_KIND:-}" = ds3 ]; then
+    # Bonfire: the app checked the folder's param.sfo (Ds3Runtime.checkGame: a Dark Souls III title id), so the query
+    # (a whole bb-probe start) is not needed.
+    game_kind=ds3
+elif [ "${1:-game}" = game ] && [ -x "$bb_probe" ]; then
     game_kind=$(LD_LIBRARY_PATH="$bionic_lib" "$bb_probe" --game-id "${BB_GAME_DIR:-$base/game}" 2>/dev/null | tail -n 1) || game_kind=
     case $game_kind in bloodborne|ds3|other) ;; *) echo "Game: the game query failed: taken for Bloodborne"; game_kind=bloodborne ;; esac
 fi
+echo "Bonfire timing: game kind $game_kind at $(bf_ms) ms"
 if [ "$game_kind" != bloodborne ]; then
     render=; preset=0; big_scene=0
     echo "Game: $game_kind: Bloodborne's patches, cheats and scene size are off; the game's own render size"
@@ -456,11 +484,13 @@ if [ "${1:-game}" = game ]; then
     [ -f "$game_dir/eboot.bin" ] || { echo "Game missing: $game_dir"; exit 2; }
     # bb-prepare's game check (game_check.cpp) accepts Bloodborne 1.09 only: another game's image is checked against
     # its native code library by the runtime instead (cpu/guest_cpu_aot.cpp).
+    bf_p=$(bf_ms)
     if [ "$game_kind" = bloodborne ]; then
         "$bb_prepare" "$game_dir" "$base/data"
     else
         BB_SKIP_GAME_CHECK=1 "$bb_prepare" "$game_dir" "$base/data"
     fi
+    echo "Bonfire timing: bb-prepare took $(( $(bf_ms) - bf_p )) ms"
     # DS3 port (0279): no mods and none of Bloodborne's patch parts (effects, frame rate, cheats): Dark Souls III runs
     # from its own folder with its own code.
     unset BB_MODS_DIR BB_CHEATS_FILE
@@ -1488,6 +1518,7 @@ case ${1:-game} in
         [ -n "${BB_THOR_CPUS:-}" ] && set -- /system/bin/taskset -c "$BB_THOR_CPUS" "$@"
         set -- "$@" "$base/data/boot-linked.bin" $patch_args
         # --eboot: the game's own eboot.bin, whose library tables name its imports (src/runtime_imports.c).
+        echo "Bonfire timing: the game starts at $(bf_ms) ms"
         exec "$@" \
             --content-profile "$base/data/content.bin" --eboot "$game_dir/eboot.bin" \
             --app0 "$app0_dir" --user "$base/user" --timeout "${BB_TIMEOUT:-0}"

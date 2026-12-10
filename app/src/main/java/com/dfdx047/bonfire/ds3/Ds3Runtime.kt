@@ -383,6 +383,8 @@ object Ds3Runtime {
         env["BB_GPU_DRIVER"] = pick.id
         env["BB_GPU_DRIVER_WHY"] = pick.why
         if (hudFile != null) env["DS3_HUD_FILE"] = hudFile.path
+        // A pasta ja foi conferida (checkGame: param.sfo com um title id do DS3): o run-bionic.sh pula o bb-probe --game-id.
+        if (checkGame(gameDir.path).ok) env["BB_GAME_KIND"] = "ds3"
         env.putAll(extra)
         return b
     }
