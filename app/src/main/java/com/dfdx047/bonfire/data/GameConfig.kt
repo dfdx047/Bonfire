@@ -47,15 +47,21 @@ enum class InternalResolution(
     }
 }
 
-enum class FrameGenMode(val value: String) {
-    OFF("off"),
-    REALLY_ZERO("reallyzero"),
-    ZERO("zero");
+/**
+ * Qualidade do ZeroFG. Cada preset fixa o modo do ZeroFG (`value`), a altura de trabalho do fluxo optico
+ * (`maxHeight`) e a qualidade da interpolacao de reserva usada em Vulkan < 1.3 (`fallbackQuality`, 0..2).
+ */
+enum class FrameGenMode(val value: String, val maxHeight: Int, val fallbackQuality: Int) {
+    OFF("off", 1080, 1),
+    PERFORMANCE("reallyzero", 720, 1),
+    BALANCED("reallyzero", 1080, 1),
+    QUALITY("zero", 1080, 2);
 
     companion object {
-        fun from(raw: String): FrameGenMode = when (raw.lowercase()) {
-            "reallyzero" -> REALLY_ZERO
-            "zero" -> ZERO
+        /** Le o preset do toml; os nomes antigos (reallyzero/zero com 1080) viram Equilibrado/Qualidade. */
+        fun from(raw: String, maxHeight: Int = 1080): FrameGenMode = when (raw.lowercase()) {
+            "reallyzero" -> if (maxHeight in 1..720) PERFORMANCE else BALANCED
+            "zero" -> QUALITY
             else -> OFF
         }
     }
@@ -93,7 +99,8 @@ data class GameConfig(
     val fxaa: String = "none",                  // none | fxaa | fxaa_extreme
     val anisotropic: Int = -1,                  // -1 (jogo), 1..5 (1x..16x)
     val frameRate: Int = 30,                    // 30 | 60 | 0 (DS1 sempre 30)
-    val frameGen: FrameGenMode = FrameGenMode.OFF, // ZeroFG v1.1.0: off | reallyzero | zero
+    val frameGen: FrameGenMode = FrameGenMode.OFF, // ZeroFG v1.1.0: desligado ou preset de qualidade
+    val frameGenMultiplier: Int = 2,            // 2 (30->60) | 4 (30->120; tela de 120 Hz)
     val showFps: Boolean = false,
     val fpsDetail: String = "full",             // simple | full
     val aspect: String = "original",            // original | stretch
@@ -229,7 +236,10 @@ data class GameConfig(
             "souls_fps_limit" to if (game == SoulsGame.DS1) 30 else frameRate.coerceIn(0, 60),
             *(if (game == SoulsGame.DS2) arrayOf("ds2_render_height" to res.guestHeight) else emptyArray()),
             "souls_zerofg_mode" to frameGen.value,
+            "souls_zerofg_max_height" to frameGen.maxHeight,
+            "souls_zerofg_multiplier" to (if (frameGenMultiplier >= 3) 4 else 2),
             "dbz3_frame_interpolation" to (frameGen != FrameGenMode.OFF),
+            "dbz3_frame_interpolation_quality" to frameGen.fallbackQuality,
             "dbz3_frameskip" to 0,
             "debug_overlay" to showFps,
             "debug_overlay_detail" to fpsDetail,
@@ -363,8 +373,8 @@ data class GameConfig(
             val loadedFps = m["souls_fps_limit"]?.toIntOrNull()
                 ?: m["frame_rate"]?.toIntOrNull()
                 ?: 30
-            val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it) }
-                ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.REALLY_ZERO else FrameGenMode.OFF
+            val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it, i("souls_zerofg_max_height", 1080)) }
+                ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.BALANCED else FrameGenMode.OFF
             var cfg = GameConfig(
                 resolution = InternalResolution.from(scale, pct, i("ds2_render_height", 0)),
                 presentEffect = s("present_effect", "cas"),
@@ -375,6 +385,7 @@ data class GameConfig(
                 anisotropic = i("anisotropic_override", -1),
                 frameRate = if (game == SoulsGame.DS1) 30 else loadedFps,
                 frameGen = loadedFg,
+                frameGenMultiplier = if (i("souls_zerofg_multiplier", 2) >= 3) 4 else 2,
                 showFps = b("debug_overlay", false),
                 fpsDetail = s("debug_overlay_detail", "full"),
                 aspect = if (s("souls_aspect", "original") == "stretch") "stretch" else "original",

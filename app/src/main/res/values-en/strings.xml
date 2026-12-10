@@ -124,10 +124,13 @@
     <string name="fps_unlimited">Unlimited</string>
     <string name="fps_120_interp">120 (Interp.)</string>
     <string name="settings_framegen">Frame Gen (ZeroFG)</string>
-    <string name="settings_framegen_sub">Generates intermediate frames on GPU (30→60 FPS on 60 Hz; 30→60 or 60→120 FPS on 120 Hz). Requires Vulkan 1.3.</string>
+    <string name="settings_framegen_sub">Generates intermediate frames on the GPU: 2x (30→60 on 60 Hz, 60→120 on 120 Hz) or 4x (30→120 on 120 Hz displays). Performance works at 720p, Balanced and Quality at 1080p; Quality uses the more precise flow mode. Requires Vulkan 1.3 (simple interpolation below that).</string>
     <string name="framegen_off">Off</string>
-    <string name="framegen_reallyzero">ReallyZero</string>
-    <string name="framegen_zero">Zero</string>
+    <string name="framegen_performance">Performance</string>
+    <string name="framegen_balanced">Balanced</string>
+    <string name="framegen_quality">Quality</string>
+    <string name="settings_framegen_mult">Frame Gen multiplier</string>
+    <string name="settings_framegen_mult_sub">4x generates three frames per game frame (30→120). Needs a 120 Hz display; otherwise it falls back to 2x.</string>
     <string name="settings_resolution">Internal resolution</string>
     <string name="perf_resolution_sub">Lower resolutions significantly reduce GPU load on mid-range devices.</string>
     <string name="perf_resolution_low">Rendering at %1$d%% of 720p pixels.</string>

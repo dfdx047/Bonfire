@@ -1,0 +1,263 @@
+diff --git a/include/rex/ui/vulkan/presenter.h b/include/rex/ui/vulkan/presenter.h
+index 11c9892..9ea2fa8 100644
+--- a/include/rex/ui/vulkan/presenter.h
++++ b/include/rex/ui/vulkan/presenter.h
+@@ -514,6 +514,10 @@ class VulkanPresenter final : public Presenter {
+   std::atomic<uint64_t> dbz3_refresh_counter_{0};
+   // Painting only.
+   uint64_t dbz3_last_painted_serial_ = 0;
++  // ZeroFG frames generated per game frame + 1 (2 = midpoint; 4 = 1/4, 1/2, 3/4 from chained
++  // midpoints), chosen per frame, and which of the generated frames is being painted (0..mult-2).
++  uint32_t dbz3_multiplier_ = 2;
++  uint32_t dbz3_gen_step_ = 0;
+   Dbz3FrameInterp* dbz3_frame_interp_ = nullptr;
+ 
+   // Accessible only by painting and by surface connection lifetime management
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 97e97ea..b2d8047 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -122,6 +122,13 @@ REXCVAR_DEFINE_STRING(souls_zerofg_mode, "off", "UI/Presenter",
+                       "ZeroFG v1.1.0 frame generation mode: off, reallyzero (fast), zero (quality)")
+     .allowed({"off", "reallyzero", "zero"})
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
++// Bonfire: the ZeroFG engines only synthesize the midpoint (phase 0.5), so the multiplier above 2x
++// is 4x from chained midpoints: M = mid(A, B), then mid(A, M) = 1/4 and mid(M, B) = 3/4.
++REXCVAR_DEFINE_INT32(souls_zerofg_multiplier, 2, "UI/Presenter",
++                     "ZeroFG multiplier: 2 (30->60, 60->120) or 4 (30->120: three generated frames per "
++                     "game frame; needs a display of at least 3.6x the game FPS, else 2x). 3 is read as 4")
++    .range(2, 4)
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ REXCVAR_DEFINE_INT32(souls_zerofg_max_height, 1080, "UI/Presenter",
+                      "Maximum working height for ZeroFG (1080 = native 1080p / no FSR toggle on 1440p; 0 = native)")
+     .range(0, 2160)
+@@ -1858,7 +1865,9 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+     dbz3_last_painted_serial_ = serial;
+     mode = Dbz3ChooseFrameMode(*source.image);
+   }
+-  if (mode == Dbz3PaintMode::kGenerated) {
++  const uint32_t gen_frames = mode == Dbz3PaintMode::kGenerated ? dbz3_multiplier_ - 1 : 0;
++  for (uint32_t gen = 0; gen < gen_frames; ++gen) {
++    dbz3_gen_step_ = gen;
+     const auto gen_present_start = std::chrono::steady_clock::now();
+     const PaintResult result = PaintAndPresentOnce(execute_ui_drawers, source, mode);
+     if (result != PaintResult::kPresented && result != PaintResult::kPresentedSuboptimal) {
+@@ -1878,9 +1887,11 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+     const std::string fps_lim_str = rex::cvar::GetFlagByName("souls_fps_limit");
+     const int fps_lim = fps_lim_str.empty() ? 0 : std::atoi(fps_lim_str.c_str());
+     const double eff_fps = fps_lim > 0 ? double(fps_lim) : 30.0;
+-    if (display_hz >= float(1.8 * eff_fps)) {
++    const double mult = double(dbz3_multiplier_);
++    if (display_hz >= float((mult - 0.2) * eff_fps)) {
++      // One display slot per frame: half a game frame at 2x, a quarter at 4x.
+       const auto target_gap = std::chrono::microseconds(
+-          std::max<int64_t>(0, int64_t(1000000.0 / (2.0 * eff_fps)) - 2000));
++          std::max<int64_t>(0, int64_t(1000000.0 / (mult * eff_fps)) - 2000));
+       const auto elapsed = std::chrono::steady_clock::now() - gen_present_start;
+       if (elapsed < target_gap) {
+         std::this_thread::sleep_for(target_gap - elapsed);
+@@ -1888,6 +1899,9 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+     }
+     // FIFO: this present waits for a free swapchain image, so the real frame reaches the
+     // screen one vblank after the generated one.
++  }
++  dbz3_gen_step_ = 0;
++  if (mode == Dbz3PaintMode::kGenerated) {
+     mode = Dbz3PaintMode::kNormal;
+   }
+   const PaintResult result = PaintAndPresentOnce(execute_ui_drawers, source, mode);
+@@ -2819,7 +2833,9 @@ struct VulkanPresenter::Dbz3FrameInterp {
+   std::string zfg_mode;
+   bool zfg_unsupported = false;
+   bool zfg_active = false;
+-  std::unique_ptr<GuestOutputImage> zfg_hist[kZfgHistCount];
++  // shared: at 4x the free entry holds the midpoint M, which is also presented.
++  std::shared_ptr<GuestOutputImage> zfg_hist[kZfgHistCount];
++  bool zfg_mid_ok = false;
+   std::shared_ptr<GuestOutputImage> zfg_out[kSlots];
+   bool zfg_hist_init[kZfgHistCount] = {};
+   bool zfg_out_init[kSlots] = {};
+@@ -3065,6 +3081,7 @@ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestO
+   std::string state;
+   Dbz3PaintMode mode = Dbz3PaintMode::kNormal;
+   bool use_zfg = false;
++  dbz3_multiplier_ = 2;
+   if (!enabled) {
+     state = "desligada";
+   } else if (!fifo) {
+@@ -3133,7 +3150,8 @@ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestO
+                                      dev_name.find("Purple") != std::string::npos;
+               const bool use_compat = is_mali || (dev_props.vendorID == 0x5143u && !is_turnip);
+               ci.backend = use_compat ? zerofg::Backend::kCompat : zerofg::Backend::kAuto;
+-              ci.frame_context_count = Dbz3FrameInterp::kSlots;
++              // Two contexts per submission: at 4x the first generated frame records two pairs.
++              ci.frame_context_count = 2 * Dbz3FrameInterp::kSlots;
+               ci.capabilities.effective_api_version = dev_props.apiVersion;
+               ci.capabilities.synchronization2_enabled = true;
+               ci.capabilities.shader_storage_image_extended_formats_enabled =
+@@ -3207,8 +3225,13 @@ VulkanPresenter::Dbz3PaintMode VulkanPresenter::Dbz3ChooseFrameMode(const GuestO
+           if (fi.zfg && !fi.zfg_unsupported) {
+             use_zfg = true;
+             fi.zfg_active = true;
+-            state = fmt::format("ZeroFG '{}' (tela {:.0f} Hz, jogo {:.0f} FPS -> {:.0f}, {}x{})",
+-                                zfg_mode, display_hz, game_fps, 2.0 * game_fps, fi.zfg_w, fi.zfg_h);
++            const bool want4 = REXCVAR_GET(souls_zerofg_multiplier) >= 3;
++            dbz3_multiplier_ = want4 && double(display_hz) >= 3.6 * game_fps ? 4 : 2;
++            state = fmt::format("ZeroFG '{}' {}x{} (tela {:.0f} Hz, jogo {:.0f} FPS -> {:.0f}, {}x{})",
++                                zfg_mode, dbz3_multiplier_,
++                                want4 && dbz3_multiplier_ < 4 ? " (4x pedido; tela lenta demais)" : "",
++                                display_hz, game_fps, double(dbz3_multiplier_) * game_fps, fi.zfg_w,
++                                fi.zfg_h);
+             if (fi.history_valid) {
+               mode = Dbz3PaintMode::kGenerated;
+             } else {
+@@ -3274,6 +3297,85 @@ std::shared_ptr<VulkanPresenter::GuestOutputImage> VulkanPresenter::Dbz3RecordFr
+     const uint32_t prev_idx = (cur_idx + Dbz3FrameInterp::kZfgHistCount - 1) %
+                               Dbz3FrameInterp::kZfgHistCount;
+     const uint32_t next_idx = (cur_idx + 1) % Dbz3FrameInterp::kZfgHistCount;
++    const bool quad = dbz3_multiplier_ == 4;
++
++    auto make_zfg_image = [&](const GuestOutputImage& img, uint64_t seq) {
++      zerofg::Image zi{};
++      zi.image = img.image();
++      zi.view = img.view();
++      zi.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++      zi.format = Dbz3FrameInterp::kFormat;
++      zi.width = fi.zfg_w;
++      zi.height = fi.zfg_h;
++      zi.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
++                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
++                 VK_IMAGE_USAGE_STORAGE_BIT;
++      zi.tiling = VK_IMAGE_TILING_OPTIMAL;
++      zi.view_type = VK_IMAGE_VIEW_TYPE_2D;
++      zi.creation_facts_known = true;
++      zi.sequence = seq;
++      return zi;
++    };
++    // A never written target goes to the layout the engine expects for its output.
++    auto init_target = [&](VkImage image) {
++      VkImageMemoryBarrier init = {};
++      init.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++      init.srcAccessMask = 0;
++      init.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
++      init.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++      init.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++      init.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      init.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      init.image = image;
++      init.subresourceRange = util::InitializeSubresourceRange();
++      dfn.vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
++                               &init);
++    };
++    // Midpoint of a pair into `out`, then make the writes visible to the present and to the next
++    // pass. Sequence 0 = an image the engine must not retain (the generated midpoint).
++    auto midpoint = [&](uint32_t context, const zerofg::Image& a, const zerofg::Image& b,
++                        const GuestOutputImage& out) {
++      const zerofg::Status st =
++          fi.zfg->Interpolate(command_buffer, context, a, b, 0.5f, make_zfg_image(out, 0));
++      if (st != zerofg::Status::kSuccess) {
++        static uint32_t err_log = 0;
++        if (err_log++ < 8) {
++          REXLOG_WARN("ZeroFG: Interpolate falhou (status {})", int(st));
++        }
++        return false;
++      }
++      VkMemoryBarrier out_barrier = {};
++      out_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
++      out_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
++      out_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
++      dfn.vkCmdPipelineBarrier(
++          command_buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
++          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
++          &out_barrier, 0, nullptr, 0, nullptr);
++      return true;
++    };
++
++    // 4x, second and third generated frames: the history already advanced in the first one, so
++    // the free entry (cur_idx) holds M and prev_idx the newest real frame.
++    if (generate && dbz3_gen_step_ > 0) {
++      if (!quad || !fi.history_valid || !fi.zfg_mid_ok) {
++        return nullptr;
++      }
++      if (dbz3_gen_step_ == 1) {
++        return fi.zfg_hist[cur_idx];
++      }
++      if (!fi.zfg_out_init[slot_index]) {
++        init_target(fi.zfg_out[slot_index]->image());
++        fi.zfg_out_init[slot_index] = true;
++      }
++      fi.last_submission = submission_index;
++      if (!midpoint(slot_index * 2, make_zfg_image(*fi.zfg_hist[cur_idx], 0),
++                    make_zfg_image(*fi.zfg_hist[prev_idx], fi.zfg_seq), *fi.zfg_out[slot_index])) {
++        return nullptr;
++      }
++      return fi.zfg_out[slot_index];
++    }
+ 
+     // 1. Copy/downscale `cur` into `fi.zfg_hist[cur_idx]`.
+     {
+@@ -3363,45 +3465,29 @@ std::shared_ptr<VulkanPresenter::GuestOutputImage> VulkanPresenter::Dbz3RecordFr
+       return nullptr;
+     }
+ 
+-    auto make_zfg_image = [&](const GuestOutputImage& img, uint64_t seq) {
+-      zerofg::Image zi{};
+-      zi.image = img.image();
+-      zi.view = img.view();
+-      zi.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+-      zi.format = Dbz3FrameInterp::kFormat;
+-      zi.width = fi.zfg_w;
+-      zi.height = fi.zfg_h;
+-      zi.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+-                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+-                 VK_IMAGE_USAGE_STORAGE_BIT;
+-      zi.tiling = VK_IMAGE_TILING_OPTIMAL;
+-      zi.view_type = VK_IMAGE_VIEW_TYPE_2D;
+-      zi.creation_facts_known = true;
+-      zi.sequence = seq;
+-      return zi;
+-    };
+-
+     const zerofg::Image prev_img = make_zfg_image(*fi.zfg_hist[prev_idx], fi.zfg_seq - 1);
+     const zerofg::Image cur_img = make_zfg_image(*fi.zfg_hist[cur_idx], fi.zfg_seq);
+-    const zerofg::Image out_img = make_zfg_image(*fi.zfg_out[slot_index], 0);
+-    const zerofg::Status st =
+-        fi.zfg->Interpolate(command_buffer, slot_index, prev_img, cur_img, 0.5f, out_img);
+-    if (st != zerofg::Status::kSuccess) {
+-      static uint32_t err_log = 0;
+-      if (err_log++ < 8) {
+-        REXLOG_WARN("ZeroFG: Interpolate falhou (status {})", int(st));
++    if (!quad) {
++      if (!midpoint(slot_index * 2, prev_img, cur_img, *fi.zfg_out[slot_index])) {
++        return nullptr;
+       }
++      return fi.zfg_out[slot_index];
++    }
++    // 4x, first generated frame: M = mid(A, B) into the free entry (next_idx), shown second, and
++    // mid(A, M) = 1/4, shown now.
++    fi.zfg_mid_ok = false;
++    if (!fi.zfg_hist_init[next_idx]) {
++      init_target(fi.zfg_hist[next_idx]->image());
++      fi.zfg_hist_init[next_idx] = true;
++    }
++    if (!midpoint(slot_index * 2, prev_img, cur_img, *fi.zfg_hist[next_idx])) {
++      return nullptr;
++    }
++    fi.zfg_mid_ok = true;
++    if (!midpoint(slot_index * 2 + 1, prev_img, make_zfg_image(*fi.zfg_hist[next_idx], 0),
++                  *fi.zfg_out[slot_index])) {
+       return nullptr;
+     }
+-    // Ensure output image writes are visible to the fragment shader sampling it in present.
+-    VkMemoryBarrier out_barrier = {};
+-    out_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+-    out_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+-    out_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+-    dfn.vkCmdPipelineBarrier(
+-        command_buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+-        &out_barrier, 0, nullptr, 0, nullptr);
+     return fi.zfg_out[slot_index];
+   }
+ #endif

@@ -227,7 +227,10 @@ class InGameOverlayState(
             NativeGameState.setCvar("souls_fps_limit", c.frameRate.coerceIn(0, 60).toString())
         }
         NativeGameState.setCvar("souls_zerofg_mode", c.frameGen.value)
+        NativeGameState.setCvar("souls_zerofg_max_height", c.frameGen.maxHeight.toString())
+        NativeGameState.setCvar("souls_zerofg_multiplier", (if (c.frameGenMultiplier >= 3) 4 else 2).toString())
         NativeGameState.setCvar("dbz3_frame_interpolation", (c.frameGen != FrameGenMode.OFF).toString())
+        NativeGameState.setCvar("dbz3_frame_interpolation_quality", c.frameGen.fallbackQuality.toString())
         NativeGameState.setCvar("present_effect", c.presentEffect)
         NativeGameState.setCvar("present_cas_additional_sharpness", c.casSharpness.coerceIn(0.0, 1.0).toString())
         NativeGameState.setCvar("present_fsr_sharpness_reduction", c.fsrSharpness.coerceIn(0.0, 2.0).toString())
@@ -754,8 +757,9 @@ private fun buildGraphicsRows(state: InGameOverlayState): List<MenuRowSpec> {
     val fgOpts = FrameGenMode.entries
     val fgLabel = when (c.frameGen) {
         FrameGenMode.OFF -> stringResource(R.string.framegen_off)
-        FrameGenMode.REALLY_ZERO -> stringResource(R.string.framegen_reallyzero)
-        FrameGenMode.ZERO -> stringResource(R.string.framegen_zero)
+        FrameGenMode.PERFORMANCE -> stringResource(R.string.framegen_performance)
+        FrameGenMode.BALANCED -> stringResource(R.string.framegen_balanced)
+        FrameGenMode.QUALITY -> stringResource(R.string.framegen_quality)
     }
     list += MenuRowSpec.Cycle(
         key = "gfx_fg",
@@ -767,6 +771,19 @@ private fun buildGraphicsRows(state: InGameOverlayState): List<MenuRowSpec> {
             state.updateConfig(refreshRateDirty = true) { it.copy(frameGen = next) }
         },
     )
+    if (c.frameGen != FrameGenMode.OFF) {
+        list += MenuRowSpec.Cycle(
+            key = "gfx_fg_mult",
+            title = stringResource(R.string.settings_framegen_mult),
+            subtitle = stringResource(R.string.settings_framegen_mult_sub),
+            valueLabel = "${c.frameGenMultiplier}x",
+            onStep = { _ ->
+                state.updateConfig(refreshRateDirty = true) {
+                    it.copy(frameGenMultiplier = if (it.frameGenMultiplier >= 3) 2 else 4)
+                }
+            },
+        )
+    }
 
     // Upscaler
     val upOpts = listOf("bilinear", "cas", "fsr")

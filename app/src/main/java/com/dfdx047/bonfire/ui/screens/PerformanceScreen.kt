@@ -214,12 +214,22 @@ fun PerformanceScreen(vm: LauncherViewModel) {
                 subtitle = stringResource(R.string.settings_framegen_sub),
                 options = listOf(
                     FrameGenMode.OFF to stringResource(R.string.framegen_off),
-                    FrameGenMode.REALLY_ZERO to stringResource(R.string.framegen_reallyzero),
-                    FrameGenMode.ZERO to stringResource(R.string.framegen_zero),
+                    FrameGenMode.PERFORMANCE to stringResource(R.string.framegen_performance),
+                    FrameGenMode.BALANCED to stringResource(R.string.framegen_balanced),
+                    FrameGenMode.QUALITY to stringResource(R.string.framegen_quality),
                 ),
                 selected = c.frameGen,
                 onSelect = { fg -> vm.updateConfig { it.copy(frameGen = fg) } },
             )
+            if (c.frameGen != FrameGenMode.OFF) {
+                SettingSegmented(
+                    title = stringResource(R.string.settings_framegen_mult),
+                    subtitle = stringResource(R.string.settings_framegen_mult_sub),
+                    options = listOf(2 to "2x", 4 to "4x"),
+                    selected = c.frameGenMultiplier,
+                    onSelect = { m -> vm.updateConfig { it.copy(frameGenMultiplier = m) } },
+                )
+            }
 
             SettingSegmented(
                 title = stringResource(R.string.settings_resolution),

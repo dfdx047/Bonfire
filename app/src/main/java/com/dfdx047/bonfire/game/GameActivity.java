@@ -200,8 +200,20 @@ public class GameActivity extends SDLActivity {
             if (cfg.getFrameGen() == com.dfdx047.bonfire.data.FrameGenMode.OFF) return;
             android.view.Display display = getDisplay();
             if (display == null) return;
-            int wantHz = (mGame == SoulsGame.DS2 && cfg.getFrameRate() == 60) ? 120 : 60;
+            int baseFps = (mGame == SoulsGame.DS2 && cfg.getFrameRate() == 60) ? 60 : 30;
             android.view.Display.Mode cur = display.getMode();
+            // 4x precisa de base x 4 (30->120); sem um modo assim, o presenter volta a 2x e a tela tambem.
+            int wantHz = baseFps * 2;
+            if (cfg.getFrameGenMultiplier() >= 3) {
+                for (android.view.Display.Mode m : display.getSupportedModes()) {
+                    if (m.getPhysicalWidth() == cur.getPhysicalWidth() &&
+                        m.getPhysicalHeight() == cur.getPhysicalHeight() &&
+                        m.getRefreshRate() + 1.0f >= baseFps * 4) {
+                        wantHz = baseFps * 4;
+                        break;
+                    }
+                }
+            }
             android.view.Display.Mode best = null;
             float bestDiff = Float.MAX_VALUE;
             for (android.view.Display.Mode m : display.getSupportedModes()) {
