@@ -1,0 +1,204 @@
+diff --git a/include/rex/audio/audio_driver.h b/include/rex/audio/audio_driver.h
+index 37ccbf2..385bfc0 100644
+--- a/include/rex/audio/audio_driver.h
++++ b/include/rex/audio/audio_driver.h
+@@ -12,6 +12,9 @@
+ #pragma once
+ 
+ #include <rex/kernel.h>
++#include <cstddef>
++#include <cstdint>
++
+ #include <rex/memory.h>
+ 
+ namespace rex::audio {
+@@ -22,6 +25,8 @@ class AudioDriver {
+   virtual ~AudioDriver();
+ 
+   virtual void SubmitFrame(uint32_t samples_ptr) = 0;
++  // Quadros na fila do aparelho; SIZE_MAX quando o driver nao sabe (audio_pace_callbacks).
++  virtual size_t QueuedFrameCount() { return SIZE_MAX; }
+ 
+  protected:
+   inline uint8_t* TranslatePhysical(uint32_t guest_address) const {
+diff --git a/include/rex/audio/audio_system.h b/include/rex/audio/audio_system.h
+index cf8c6ab..2e5b781 100644
+--- a/include/rex/audio/audio_system.h
++++ b/include/rex/audio/audio_system.h
+@@ -34,6 +34,9 @@ constexpr memory::fourcc_t kAudioSaveSignature = memory::make_fourcc("XAUD");
+ class AudioDriver;
+ class XmaDecoder;
+ 
++// A thread que chama recebe a prioridade audio_thread_nice (Android/Linux; audio_system.cpp).
++void RaiseAudioThreadPriority(const char* name);
++
+ class AudioSystem : public system::IAudioSystem {
+  public:
+   virtual ~AudioSystem();
+diff --git a/include/rex/audio/sdl/sdl_audio_driver.h b/include/rex/audio/sdl/sdl_audio_driver.h
+index bbd5928..c289af3 100644
+--- a/include/rex/audio/sdl/sdl_audio_driver.h
++++ b/include/rex/audio/sdl/sdl_audio_driver.h
+@@ -31,6 +31,10 @@ class SDLAudioDriver : public AudioDriver {
+ 
+   bool Initialize();
+   void SubmitFrame(uint32_t frame_ptr) override;
++  size_t QueuedFrameCount() override {
++    std::lock_guard<std::mutex> guard(frames_mutex_);
++    return frames_queued_.size();
++  }
+   void Shutdown();
+ 
+  protected:
+diff --git a/src/audio/audio_system.cpp b/src/audio/audio_system.cpp
+index 06f4fb6..388d765 100644
+--- a/src/audio/audio_system.cpp
++++ b/src/audio/audio_system.cpp
+@@ -27,10 +27,53 @@
+ #include <rex/thread.h>
+ #include <rex/cvar.h>
+ 
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++#if defined(__ANDROID__) || defined(__linux__)
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
++
+ REXCVAR_DEFINE_INT32(
+     audio_maxqframes, 8, "Audio",
+     "Max buffered audio frames (range 4-64). Lower reduces latency but may cause stuttering.");
+ 
++// Portado do ds2-sotfs-recomp (GPL-3.0), reports/02 item 3.
++// O aparelho pega o audio em rajadas (Android: 1024 amostras = 4 quadros a cada 21,3 ms) e cada
++// quadro liberado solta um slot, entao o worker chamava o callback do jogo quatro vezes seguidas.
++// O console chama a cada 5,33 ms. Um mixer que consulta a posicao de reproducao e fica poucos
++// quadros a frente dela (o FMOD do DS2: anel de 4 x 256 amostras, consultado a cada ~1 ms) ve o
++// cursor pular o anel inteiro, e o XAudio2 repete blocos velhos: a "estatica metalica". Com o ritmo
++// ligado, um callback roda no minimo um periodo depois do anterior, a nao ser que a fila do
++// aparelho esteja quase vazia (menos de audio_pace_low_frames); ai ele alcanca, mas nunca mais
++// perto que audio_pace_min_gap_us do callback anterior.
++// Android ignora as prioridades do guest (sem SCHED_FIFO sem root): em cenas pesadas as threads de
++// audio disputavam os mesmos nucleos com os workers do jogo. Elas rodam pouco, mas o atraso se
++// ouve: o worker de audio e o decodificador XMA recebem este nice (as threads de audio do Android
++// usam -16 / -19). 0 = nao mexer.
++REXCVAR_DEFINE_INT32(audio_thread_nice, -10, "Audio",
++                     "Scheduler nice value of the audio worker and XMA decoder threads (Android/Linux; 0 = unchanged)")
++    .range(-20, 19);
++REXCVAR_DEFINE_BOOL(audio_pace_callbacks, true, "Audio",
++                    "Run the guest's audio callbacks one frame period (5.33 ms) apart, as on the "
++                    "console, instead of in bursts when the host device takes several frames at once");
++// Thor (deles): com marca 2 a fila ficava 1-5 quadros (um buraco de 5 ms em 20 s); com 4 um
++// travamento de 13,6 ms a esvaziou; 6 a mantem 3-6 quadros (16 ms de margem).
++// Bonfire: o padrao e 8 (= audio_maxqframes). No Poco X6 Pro (AAudio de 10 ms, ~2 quadros por
++// callback do stream) a marca 6 segurava a fila em 6 e trouxe underruns (7 em 30 s contra 0) e
++// 9x mais blocos repetidos do anel do FMOD (37 contra 4, 2026-12-10). Com 8 a fila fica cheia como
++// sem ritmo, e o ritmo so garante audio_pace_min_gap_us entre callbacks (as rajadas de 4 seguidos).
++REXCVAR_DEFINE_INT32(audio_pace_low_frames, 8, "Audio",
++                     "audio_pace_callbacks: below this many queued frames callbacks catch up (spaced "
++                     "audio_pace_min_gap_us) instead of waiting for their turn")
++    .range(0, 64);
++REXCVAR_DEFINE_INT32(audio_pace_min_gap_us, 2000, "Audio",
++                     "audio_pace_callbacks: shortest time between two guest audio callbacks, catch-ups "
++                     "included (DS2's FMOD polls the play position every ~1.06 ms)")
++    .range(0, 5333);
++
+ // As with normal Microsoft, there are like twelve different ways to access
+ // the audio APIs. Early games use XMA*() methods almost exclusively to touch
+ // decoders. Later games use XAudio*() and direct memory writes to the XMA
+@@ -99,12 +142,36 @@ X_STATUS AudioSystem::Setup(system::KernelState* kernel_state) {
+   return X_STATUS_SUCCESS;
+ }
+ 
++void RaiseAudioThreadPriority(const char* name) {
++#if defined(__linux__) || defined(__ANDROID__)
++  const int nice = REXCVAR_GET(audio_thread_nice);
++  if (nice == 0) return;
++  const int tid = int(syscall(SYS_gettid));
++  if (setpriority(PRIO_PROCESS, id_t(tid), nice) == 0) {
++    REXAPU_INFO("{} thread {}: nice {}", name, tid, nice);
++  } else {
++    REXAPU_WARN("{} thread {}: nice {} refused ({})", name, tid, nice, std::strerror(errno));
++  }
++#else
++  (void)name;
++#endif
++}
++
+ void AudioSystem::WorkerThreadMain() {
++  RaiseAudioThreadPriority("audio worker");
+   // Initialize driver and ringbuffer.
+   Initialize();
+ 
+   // Main run loop.
+   uint32_t diag_pump_count = 0;
++  // audio_pace_callbacks: hora mais cedo do proximo callback de cada cliente.
++  const bool pace = REXCVAR_GET(audio_pace_callbacks);
++  const size_t pace_low = size_t(std::max(0, int(REXCVAR_GET(audio_pace_low_frames))));
++  const auto pace_min_gap =
++      std::chrono::microseconds(std::max(0, int(REXCVAR_GET(audio_pace_min_gap_us))));
++  constexpr auto kFramePeriod = std::chrono::nanoseconds(1000000000ll * 256 / 48000);
++  std::chrono::steady_clock::time_point next_due[kMaximumClientCount] = {};
++  std::chrono::steady_clock::time_point last_start[kMaximumClientCount] = {};
+   while (worker_running_) {
+     // These handles signify the number of submitted samples. Once we reach
+     // 64 samples, we wait until our audio backend releases a semaphore
+@@ -140,8 +207,21 @@ void AudioSystem::WorkerThreadMain() {
+       std::unique_lock<std::mutex> clients_lock(clients_mutex_);
+       uint32_t client_callback = clients_[index].callback;
+       uint32_t client_callback_arg = clients_[index].wrapped_callback_arg;
++      AudioDriver* client_driver = clients_[index].driver;
+       clients_lock.unlock();
+ 
++      if (pace && client_callback) {
++        // O slot ja foi pego; espera a vez deste quadro (no maximo um periodo, entao um shutdown e
++        // notado em ~5 ms), a nao ser que o aparelho esteja quase sem quadros na fila.
++        const auto now = std::chrono::steady_clock::now();
++        const size_t level = client_driver ? client_driver->QueuedFrameCount() : SIZE_MAX;
++        const bool catch_up = level < pace_low;
++        const auto due = std::max(catch_up ? now : next_due[index], last_start[index] + pace_min_gap);
++        if (now < due) {
++          rex::thread::Sleep(std::chrono::duration_cast<std::chrono::microseconds>(due - now));
++        }
++      }
++
+       if (client_callback) {
+         if (diag_pump_count < 10) {
+           REXAPU_DEBUG("AudioWorker: dispatching callback {:08X} with arg {:08X} for client {}",
+@@ -152,6 +232,13 @@ void AudioSystem::WorkerThreadMain() {
+         const auto callback_start = std::chrono::steady_clock::now();  // SwordMan (0180)
+         function_dispatcher_->Execute(worker_thread_->thread_state(), client_callback, args,
+                                       rex::countof(args));
++        if (pace) {
++          // Na agenda, um periodo depois da vez anterior, e nunca antes de meio periodo depois do
++          // inicio deste callback (depois de um travamento a agenda recomeca daqui, sem rodar as
++          // vezes perdidas em sequencia).
++          next_due[index] = std::max(next_due[index] + kFramePeriod, callback_start + kFramePeriod / 2);
++          last_start[index] = callback_start;
++        }
+         if (auto* c = stats::ClientAt(int(index))) {
+           c->pumped.fetch_add(1, std::memory_order_relaxed);
+           stats::Max(c->max_callback_us,
+diff --git a/src/audio/xma_decoder.cpp b/src/audio/xma_decoder.cpp
+index 59fba2c..2fd6b64 100644
+--- a/src/audio/xma_decoder.cpp
++++ b/src/audio/xma_decoder.cpp
+@@ -11,6 +11,8 @@
+ 
+ #include <bit>
+ 
++#include <rex/audio/audio_system.h>
++
+ #include <rex/audio/xma/context.h>
+ #include <rex/audio/xma/decoder.h>
+ #include <rex/audio/audio_stats.h>  // Project SwordMan (0180)
+@@ -146,6 +148,7 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
+ }
+ 
+ void XmaDecoder::WorkerThreadMain() {
++  RaiseAudioThreadPriority("XMA decoder");
+   while (worker_running_) {
+     // Okay, let's loop through XMA contexts to find ones we need to decode!
+     bool did_work = false;
