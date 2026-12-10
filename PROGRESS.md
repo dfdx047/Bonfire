@@ -394,3 +394,13 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 - **QA em gameplay (Undead Asylum):** chave coletada, cela aberta, corredor percorrido, câmera touch + analógico + `A/B/X/Y/LB/LT/RB/RT/D-pad/ST` + menu de pausa e `Quit Game` verificados visualmente. Pendente auto-troca `A·MENU` → `FULL` no modo PC.
 - **Comparação de drivers no Mi A3 (`800x450`, 3D):** `Turnip v27.0.0-R3` (`libvulkan_freedreno.so`, **12,4–13,2 FPS**, ativo no aparelho) vs `Turnip 25.1.0 T19-toasted` (`vulkan.purple.so`, `11,8–12,5 FPS`), ambos com imagem limpa; Qualcomm sistema = tela preta.
 - **Comparação de resoluções (`Turnip v27.0.0-R3`, 3D):** `800x450` (`12,4–13,2 FPS`), `1024x576` (`12,7–13,0 FPS`), `1280x720` (`10,9–12,1 FPS`), `640x360` (sem crash, faz fallback para `CreateDevice(1920x1080)` a `11,6–11,8 FPS` pois a tabela fixa do executável começa em `800x450`). Detalhes completos em [HANDOFF_DS1_PC.md](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/HANDOFF_DS1_PC.md).
+
+## 2026-12-10 — DS3 dentro do Bonfire (relatório 12)
+- Runtime do DS3 Recomp no APK (`jniLibs`, libc++ r29 renomeado para `libc++_bbrt.so`, Turnip Gen8 V39/v27 R3); `Ds3GameActivity` no processo `:ds3`.
+- Setup pelo Bonfire: pasta do dump, importação/validação do AOT (SHA-256 + hash da imagem), `bb-prepare`, com erros que dizem o que fazer.
+- Perfis por GPU (8xx 1080p60, 7xx médio, 6xx baixo, Mali baixo com camada) e todos os ajustes na aba Gráficos; cena 540p/720p/nativa. A saída é fixa em 1920x1080, a do próprio jogo.
+- Toque e controle com troca MENU/COMBATE pelo HUD (patch `patches/ds3/0001`); contador de desempenho em níveis; menu lateral ao vivo pelo `ctrl-live.state`.
+- Odin 3, só pelo Bonfire: título → Continue → 5+ min de jogo por toque, 60 FPS (mediana 16,74 ms); 720p a 60 FPS; nativa a ~42–45 FPS.
+- Regressão: DS2 e DS1 PC abrem com o APK final.
+- Lacunas: só testado no Odin 3 (7xx/6xx/Mali e camada Mali sem teste em aparelho), erros do AOT vistos só no código, rótulos de toque no estilo Xbox.
+- Commits `1d844da`..`2b0b082` (+ docs). Sem push.
