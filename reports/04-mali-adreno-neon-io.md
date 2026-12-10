@@ -46,8 +46,9 @@ desligado (quebrado antes do r52)", e o `souls_tight_render_area` faz o papel do
 
 - **XMA:** a conversão de quadros e o downmix 5.1→estéreo já eram NEON (0150).
 - **Texturas BC sem suporte do driver:** o texture cache cai nos shaders de descompressão em compute do Xenia
-  (`texture_cache.cpp:4091`, testável com `vulkan_mask_features=textureCompressionBC`). Os Mali da bancada expõem
-  BC. Não há conversão BC→ASTC: os patches 0049/0050 com NEON e ASTC são do projeto renut (`patches/renut/`) e não
+  (`texture_cache.cpp:4091`, testável com `vulkan_mask_features=textureCompressionBC`). Correção (2026-12-10,
+  reports/11): os Mali da bancada (G615 r44p1, G57 r40p0) **não** expõem BC (`textureCompressionBC=0`, BC1–BC7 sem
+  features); DS1/DS2 rodam neles por causa desse fallback do Xenia. Não há conversão BC→ASTC: os patches 0049/0050 com NEON e ASTC são do projeto renut (`patches/renut/`) e não
   se aplicam a este SDK.
 - **NEON no SDK:** só no XMA e no `memory.cpp` (cópias com troca de endianness).
 - **DS1 PC:** o perfil no Mi A3 é plano. A rotina mais quente (`_RTC_CheckStackVars`, 3%) virou nativa
