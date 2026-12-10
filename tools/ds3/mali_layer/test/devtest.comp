@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform U { uint a; } u;
+layout(set = 0, binding = 1) uniform sampler2DArray tex;   // pushed as VK_NULL_HANDLE view
+layout(set = 0, binding = 2) buffer O { uint v[4]; } o;
+layout(set = 0, binding = 3, r32ui) uniform readonly uimage2D img; // pushed as VK_NULL_HANDLE view
+layout(set = 0, binding = 4) uniform samplerCube cube;     // never written: filled by the layer
+void main() {
+    o.v[0] = u.a + uint(texelFetch(tex, ivec3(0), 0).x * 1000.0);
+    o.v[1] = imageLoad(img, ivec2(0)).x;
+    o.v[2] = uint(textureLod(cube, vec3(1, 0, 0), 0.0).x * 1000.0);
+    o.v[3] = 12345u;
+}

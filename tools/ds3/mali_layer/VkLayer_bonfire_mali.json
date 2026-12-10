@@ -1,0 +1,17 @@
+{
+    "file_format_version": "1.1.2",
+    "layer": {
+        "name": "VK_LAYER_BONFIRE_mali",
+        "type": "GLOBAL",
+        "library_path": "./libVkLayer_bonfire_mali.so",
+        "api_version": "1.3.247",
+        "implementation_version": "1",
+        "description": "Bonfire: push descriptor / nullDescriptor / divisor emulation for the Arm Mali driver",
+        "device_extensions": [
+            {"name": "VK_KHR_push_descriptor", "spec_version": "2", "entrypoints": ["vkCmdPushDescriptorSetKHR", "vkCmdPushDescriptorSetWithTemplateKHR"]},
+            {"name": "VK_EXT_robustness2", "spec_version": "1"},
+            {"name": "VK_EXT_vertex_attribute_divisor", "spec_version": "3"}
+        ],
+        "disable_environment": {"BONFIRE_MALI_LAYER_DISABLE": "1"}
+    }
+}
