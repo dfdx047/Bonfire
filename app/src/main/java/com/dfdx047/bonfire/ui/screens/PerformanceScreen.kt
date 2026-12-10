@@ -238,6 +238,16 @@ fun PerformanceScreen(vm: LauncherViewModel) {
                 selected = c.resolution,
                 onSelect = { r -> vm.updateConfig { it.copy(resolution = r) } },
             )
+            SettingSwitch(
+                title = stringResource(R.string.settings_drs),
+                subtitle = stringResource(
+                    if (c.resolution.scale == 1 && c.resolution.percent > 50) R.string.settings_drs_sub
+                    else R.string.settings_drs_unavailable,
+                ),
+                checked = c.dynamicResolution && c.resolution.scale == 1 && c.resolution.percent > 50,
+                enabled = c.resolution.scale == 1 && c.resolution.percent > 50,
+                onChange = { v -> vm.updateConfig { it.copy(dynamicResolution = v) } },
+            )
             when {
                 c.resolution.percent < 100 && c.resolution.scale == 1 -> StatusLine(
                     stringResource(R.string.perf_resolution_low, (c.resolution.pixelFactor * 100).roundToInt()),

@@ -133,6 +133,9 @@
     <string name="settings_framegen_mult_sub">4x generates three frames per game frame (30→120). Needs a 120 Hz display; otherwise it falls back to 2x.</string>
     <string name="settings_resolution">Internal resolution</string>
     <string name="perf_resolution_sub">Lower resolutions significantly reduce GPU load on mid-range devices.</string>
+    <string name="settings_drs">Dynamic resolution</string>
+    <string name="settings_drs_sub">Drops down to 360p when the GPU can\'t hold the chosen frame rate (the game\'s, before FrameGen) and goes back up to the resolution above when there\'s headroom.</string>
+    <string name="settings_drs_unavailable">Only at 540p or 720p: 360p is already the minimum, and above 720p the game is drawn at a scale that can\'t change while playing.</string>
     <string name="perf_resolution_low">Rendering at %1$d%% of 720p pixels.</string>
     <string name="perf_resolution_high">%1$dx more pixels than 720p — requires flagship GPU.</string>
     <string name="settings_fps_meter">On-screen FPS meter</string>

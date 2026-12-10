@@ -1,0 +1,738 @@
+--- a/include/rex/graphics/pipeline/render_target/cache.h
++++ b/include/rex/graphics/pipeline/render_target/cache.h
+@@ -169,11 +169,17 @@
+   // (or the EDRAM buffer) keep their 1x size, but every draw, clear and
+   // resolve covers only the top-left percent of them - see
+   // TextureCache::GetConfigDrawResolutionPercent. 100 = off. Set by the command
+-  // processor right after creating the cache, constant for its lifetime.
++  // processor right after creating the cache. Bonfire (DRS): with the below-1x mode on (chosen at
++  // startup), the command processor may change it between frames, even back to 100.
+   uint32_t draw_resolution_percent() const { return draw_resolution_percent_; }
+   bool IsDrawResolutionDownscaled() const { return draw_resolution_percent_ < 100; }
++  bool IsDrawResolutionDownscaleMode() const { return draw_resolution_downscale_mode_; }
++  void EnableDrawResolutionDownscaleMode() { draw_resolution_downscale_mode_ = true; }
+   void SetDrawResolutionPercent(uint32_t percent) {
+     draw_resolution_percent_ = std::clamp(percent, uint32_t(1), uint32_t(100));
++    if (draw_resolution_percent_ < 100) {
++      draw_resolution_downscale_mode_ = true;
++    }
+   }
+ 
+   // XenDroid Plus vulkan_depth_4x_as_1x: for the current draw only, it renders into the EDRAM of a
+@@ -375,6 +381,11 @@
+                               bool identity_copy = false);
+   void Dbz3ElisionFrameEnd();
+   void Dbz3MarkWritten(RenderTargetKey key) { ++dbz3_write_gen_[key]; }
++  // Bonfire (DRS): todos os render targets criados.
++  const std::unordered_map<RenderTargetKey, RenderTarget*, RenderTargetKey::Hasher>&
++  all_render_targets() const {
++    return render_targets_;
++  }
+   // DBZ3-Android: render target ja criado com esta chave (ou nullptr).
+   RenderTarget* Dbz3FindRenderTarget(RenderTargetKey key) const {
+     auto it = render_targets_.find(key);
+@@ -668,6 +679,7 @@
+   uint32_t draw_resolution_scale_x_;
+   uint32_t draw_resolution_scale_y_;
+   uint32_t draw_resolution_percent_ = 100;
++  bool draw_resolution_downscale_mode_ = false;
+   bool draw_samples_as_pixels_ = false;
+   bool overwritten_transfer_skipping_supported_ = false;
+   bool draw_pixel_shader_kills_ = false;
+--- a/include/rex/graphics/pipeline/shader/spirv_translator.h
++++ b/include/rex/graphics/pipeline/shader/spirv_translator.h
+@@ -244,8 +244,11 @@
+     // One bit per texture fetch constant indicating that it references a
+     // draw-resolution-scaled texture.
+     uint32_t textures_resolution_scaled;
++    // Bonfire (DRS): below 1x, guest pixels per host pixel (100 / percent; 1 at 100). A
++    // system constant, not a SPIR-V one, so the percent can change between frames.
++    float host_to_guest_pixel_scale;
+     // DBZ3-Android: os uvec4 seguintes tem de comecar num multiplo de 16 (std140).
+-    uint32_t dbz3_padding_texture_signs[3];
++    uint32_t dbz3_padding_texture_signs[2];
+ 
+     // Each byte contains post-swizzle TextureSign values for each of the needed
+     // components of each of the 32 used texture fetch constants.
+@@ -421,10 +424,13 @@
+   void Dbz3SetIgnoreFetchLodBias(bool enabled) { dbz3_ignore_fetch_lod_bias_ = enabled; }
+   // Rendering below 1x (draw_resolution_percent of the render target cache, as
+   // DxbcShaderTranslator::SetDrawResolutionPercent): host pixel positions are
+-  // that percent of the guest ones. Before translating any shader.
++  // that percent of the guest ones. Before translating any shader. Bonfire (DRS): only whether
++  // the below-1x mode is on matters here; the factor itself is the system constant
++  // host_to_guest_pixel_scale, so the percent can change at runtime.
+   void SetDrawResolutionPercent(uint32_t percent) {
+     draw_resolution_percent_ = (percent && percent < 100) ? percent : 100;
+   }
++  void SetDrawResolutionDownscaleMode(bool enabled) { draw_resolution_downscale_mode_ = enabled; }
+ 
+   struct Features {
+     explicit Features(const ui::vulkan::VulkanDevice* vulkan_device);
+@@ -932,6 +938,7 @@
+     kSystemConstantEdramRTKeepMask,
+     kSystemConstantEdramRTClamp,
+     kSystemConstantEdramBlendConstant,
++    kSystemConstantHostToGuestPixelScale,
+   };
+   spv::Id uniform_system_constants_;
+   spv::Id uniform_float_constants_;
+@@ -1038,6 +1045,7 @@
+                                     int num_components);
+   bool dbz3_ignore_fetch_lod_bias_ = false;
+   uint32_t draw_resolution_percent_ = 100;
++  bool draw_resolution_downscale_mode_ = false;
+   spv::Id dbz3_texture_signs_spec_[32];
+   spv::Id Dbz3TextureSignsSpecConstant(uint32_t fetch_constant_index);
+   // Hoisted 2D/Cube texture size and 1.0/size per fetch constant (computed once in prologue).
+--- a/include/rex/graphics/pipeline/texture/cache.h
++++ b/include/rex/graphics/pipeline/texture/cache.h
+@@ -108,9 +108,19 @@
+   }
+   uint32_t draw_resolution_percent() const { return draw_resolution_percent_; }
+   bool IsDrawResolutionDownscaled() const { return draw_resolution_percent_ < 100; }
+-  // Before any texture is made (right after creation).
++  // Bonfire (DRS): the below-1x mode, chosen at startup (a percent below 100, or dynamic
++  // resolution). Within it the current percent may change between frames (even back to 100);
++  // a texture made from resolved data keeps the percent its data was resolved at (key).
++  bool IsDrawResolutionDownscaleMode() const { return draw_resolution_downscale_mode_; }
++  void EnableDrawResolutionDownscaleMode() { draw_resolution_downscale_mode_ = true; }
++  // Right after creation, and (DRS) between frames: resets the bindings so textures are looked
++  // up again with the new percent.
+   void SetDrawResolutionPercent(uint32_t percent) {
+     draw_resolution_percent_ = percent < 1 ? 1 : (percent > 100 ? 100 : percent);
++    if (draw_resolution_percent_ < 100) {
++      draw_resolution_downscale_mode_ = true;
++    }
++    ResetTextureBindings();
+   }
+ 
+   // Initializes DDS texture dumping beside the executable.
+@@ -220,7 +230,10 @@
+     // Non-zero for a texture replaced from disk: bits of the guest content
+     // hash, so different content at the same address with replacements of the
+     // same size don't share a texture.
+-    uint32_t replacement_id : 28;  // 126
++    uint32_t replacement_id : 21;  // 119
++    // Bonfire (DRS): below 1x, the percent the data of a scaled_resolve texture was resolved at
++    // (0 otherwise). Replaced textures are never resolved, so the bits don't overlap in use.
++    uint32_t resolve_percent : 7;  // 126
+ 
+     TextureKey() { MakeInvalid(); }
+     TextureKey(const TextureKey& key) { std::memcpy(this, &key, sizeof(*this)); }
+@@ -252,6 +265,14 @@
+     void LogAction(const char* action) const;
+   };
+ 
++  // Whether a texture is made from resolved data at the lower resolution, and its percent.
++  bool IsKeyDownscaled(const TextureKey& key) const {
++    return draw_resolution_downscale_mode_ && key.scaled_resolve;
++  }
++  uint32_t KeyResolvePercent(const TextureKey& key) const {
++    return IsKeyDownscaled(key) && key.resolve_percent ? key.resolve_percent : 100;
++  }
++
+   class Texture {
+    public:
+     Texture(const Texture& texture) = delete;
+@@ -684,6 +705,9 @@
+   uint32_t draw_resolution_scale_x_;
+   uint32_t draw_resolution_scale_y_;
+   uint32_t draw_resolution_percent_ = 100;
++  bool draw_resolution_downscale_mode_ = false;
++  // Bonfire (DRS): percent of the last resolve to each 4 KB page (below-1x mode only).
++  std::vector<uint8_t> resolved_page_percent_;
+ 
+   static const LoadShaderInfo load_shader_info_[kLoadShaderCount];
+ 
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -10,6 +10,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <chrono>
+ #include <array>
+ #include <climits>
+ #include <cstdint>
+@@ -277,6 +278,14 @@
+   void OnGammaRampPWLValueWritten() override;
+   void OnPrimaryBufferEnd() override;
+ 
++  // Bonfire (DRS): dynamic resolution below 1x, stepped at the end of a swap from the GPU time of
++  // the frames (souls_drs_min_percent).
++  void DrsStep();
++  bool drs_active_ = false;
++  uint32_t drs_max_percent_ = 100;
++  bool drs_last_was_down_ = false;
++  std::chrono::steady_clock::time_point drs_last_change_{};
++
+   void IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
+                  uint32_t frontbuffer_height) override;
+ 
+--- a/include/rex/graphics/vulkan/render_target_cache.h
++++ b/include/rex/graphics/vulkan/render_target_cache.h
+@@ -97,6 +97,11 @@
+   bool Initialize(uint32_t shared_memory_binding_count);
+   void Shutdown(bool from_destructor = false);
+   void ClearCache() override;
++  // Bonfire (DRS): after the percent changes, the parts of the render targets outside the new
++  // area still hold the previous frames at the old percent, laid out differently, and resolves a
++  // bit larger than the draws (aligned rectangles) would carry them into textures - a glow line at
++  // the bottom of the bloom, for instance. Zeroes the color render targets before the next draw.
++  void RequestDrsClear() { drs_clear_pending_ = true; }
+ 
+   void CompletedSubmissionUpdated();
+   void EndSubmission();
+@@ -721,6 +726,9 @@
+       // as it doesn't matter in this case.
+       xenos::MsaaSamples host_depth_source_msaa_samples : xenos::kMsaaSamplesBits;
+       uint32_t source_resource_format : xenos::kRenderTargetFormatBits;
++      // Bonfire (DRS): below 1x, no 40-32bpp-sample column swap between color and depth. Part of
++      // the key since the percent can change at runtime.
++      uint32_t no_half_swap : 1;
+ 
+       // Last bits because this affects the pipeline layout - after sorting,
+       // only change it as fewer times as possible. Depth buffers have an
+@@ -1128,6 +1136,7 @@
+   VkPipelineLayout resolve_fsi_clear_pipeline_layout_ = VK_NULL_HANDLE;
+   VkPipeline resolve_fsi_clear_32bpp_pipeline_ = VK_NULL_HANDLE;
+   VkPipeline resolve_fsi_clear_64bpp_pipeline_ = VK_NULL_HANDLE;
++  bool drs_clear_pending_ = false;
+ };
+ 
+ }  // namespace rex::graphics::vulkan
+--- a/src/graphics/pipeline/shader/spirv_translator.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator.cpp
+@@ -325,6 +325,8 @@
+       {"edram_rt_keep_mask", offsetof(SystemConstants, edram_rt_keep_mask), type_uint4_array_2},
+       {"edram_rt_clamp", offsetof(SystemConstants, edram_rt_clamp), type_float4_array_4},
+       {"edram_blend_constant", offsetof(SystemConstants, edram_blend_constant), type_float4_},
++      {"host_to_guest_pixel_scale", offsetof(SystemConstants, host_to_guest_pixel_scale),
++       type_float_},
+   };
+   id_vector_temp_.clear();
+   id_vector_temp_.reserve(rex::countof(system_constants));
+@@ -3274,11 +3276,16 @@
+           spv::OpFMul, type_float_, param_gen_x,
+           builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_x_)));
+     }
+-    if (draw_resolution_percent_ < 100) {
+-      // Below 1x, the guest pixel of the host one.
++    if (draw_resolution_percent_ < 100 || draw_resolution_downscale_mode_) {
++      // Below 1x, the guest pixel of the host one (a system constant: DRS changes it).
++      id_vector_temp_.clear();
++      id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantHostToGuestPixelScale));
+       param_gen_x = builder_->createNoContractionBinOp(
+           spv::OpFMul, type_float_, param_gen_x,
+-          builder_->makeFloatConstant(100.0f / float(draw_resolution_percent_)));
++          builder_->createLoad(builder_->createAccessChain(spv::StorageClassUniform,
++                                                           uniform_system_constants_,
++                                                           id_vector_temp_),
++                               spv::NoPrecision));
+     }
+     param_gen_x = builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+                                                    GLSLstd450FAbs, param_gen_x);
+@@ -3316,11 +3323,16 @@
+           spv::OpFMul, type_float_, param_gen_y,
+           builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_y_)));
+     }
+-    if (draw_resolution_percent_ < 100) {
+-      // Below 1x, the guest pixel of the host one.
++    if (draw_resolution_percent_ < 100 || draw_resolution_downscale_mode_) {
++      // Below 1x, the guest pixel of the host one (a system constant: DRS changes it).
++      id_vector_temp_.clear();
++      id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantHostToGuestPixelScale));
+       param_gen_y = builder_->createNoContractionBinOp(
+           spv::OpFMul, type_float_, param_gen_y,
+-          builder_->makeFloatConstant(100.0f / float(draw_resolution_percent_)));
++          builder_->createLoad(builder_->createAccessChain(spv::StorageClassUniform,
++                                                           uniform_system_constants_,
++                                                           id_vector_temp_),
++                               spv::NoPrecision));
+     }
+     param_gen_y = builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+                                                    GLSLstd450FAbs, param_gen_y);
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -728,6 +728,15 @@
+     }
+   }
+ 
++  if (draw_resolution_downscale_mode_) {
++    if (resolved_page_percent_.empty()) {
++      resolved_page_percent_.resize(0x20000000 >> 12, 100);
++    }
++    std::fill(resolved_page_percent_.begin() + (start_unscaled >> 12),
++              resolved_page_percent_.begin() + ((start_unscaled + length_unscaled - 1) >> 12) + 1,
++              uint8_t(draw_resolution_percent_));
++  }
++
+   // Invalidate textures. Toggling individual textures between scaled and
+   // unscaled also relies on invalidation through shared memory.
+   shared_memory().RangeWrittenByGpu(start_unscaled, length_unscaled);
+@@ -805,7 +814,7 @@
+   Texture& texture = *pending_load.texture;
+   TextureKey texture_key = texture.key();
+   // (Below 1x, resolved data is in the shared memory like any other.)
+-  if (texture_key.scaled_resolve && !IsDrawResolutionDownscaled()) {
++  if (texture_key.scaled_resolve && !IsDrawResolutionDownscaleMode()) {
+     // Make sure all the scaled resolve memory is resident and accessible from
+     // the shader, including any possible padding that hasn't yet been touched
+     // by an actual resolve, but is still included in the texture size, so the
+@@ -1297,7 +1306,7 @@
+   // Below 1x: render-to-texture data is in the top-left part of the guest data
+   // (single-level 2D textures not in a packed mip tail - anything else is made
+   // from all of its guest data).
+-  if (IsDrawResolutionDownscaled()) {
++  if (IsDrawResolutionDownscaleMode()) {
+     texture_util::TextureGuestLayout downscaled_guest_layout = key.GetGuestLayout();
+     if (downscaled_guest_layout.base.level_data_extent_bytes &&
+         IsRangeResolved(key.base_page << 12, downscaled_guest_layout.base.level_data_extent_bytes)) {
+@@ -1305,6 +1314,10 @@
+           key.depth_or_array_size_minus_1 == 0 && key.mip_max_level == 0 &&
+           downscaled_guest_layout.packed_level != 0 && IsDownscaledResolveSupportedForFormat(key)) {
+         key.scaled_resolve = 1;
++        // The percent the data was resolved at, not the current one (DRS changes it).
++        key.resolve_percent =
++            resolved_page_percent_.empty() ? draw_resolution_percent_
++                                           : resolved_page_percent_[key.base_page];
+       } else {
+         // Shown cropped (all of its guest data at 1x) - for finding why.
+         static uint32_t unsupported_logged = 0;
+@@ -1326,9 +1339,9 @@
+     host_width_out = key.GetWidth();
+     host_height_out = key.GetHeight();
+     if (key.scaled_resolve) {
+-      if (IsDrawResolutionDownscaled()) {
+-        host_width_out = DownscaleCeil(host_width_out, draw_resolution_percent());
+-        host_height_out = DownscaleCeil(host_height_out, draw_resolution_percent());
++      if (IsKeyDownscaled(key)) {
++        host_width_out = DownscaleCeil(host_width_out, KeyResolvePercent(key));
++        host_height_out = DownscaleCeil(host_height_out, KeyResolvePercent(key));
+       } else {
+         host_width_out *= draw_resolution_scale_x();
+         host_height_out *= draw_resolution_scale_y();
+@@ -1477,7 +1490,7 @@
+           replacement_key.mip_max_level =
+               std::min(rex::log2_floor(std::max(replacement_width, replacement_height)),
+                        uint32_t(xenos::kTextureMaxMips - 1));
+-          replacement_key.replacement_id = uint32_t(replacement_content_hash & 0xFFFFFFF) | 1;
++          replacement_key.replacement_id = uint32_t(replacement_content_hash & 0x1FFFFF) | 1;
+ 
+           // Not decoded yet: the original texture this time, the replacement
+           // decoded in the background (its ready callback has the bindings
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -923,6 +923,23 @@
+                     "Project SwordMan (0170): a assinatura do passo 4 inclui as texturas que o quad "
+                     "le (cadeias com o mesmo quad para destinos diferentes, como o brilho do MGR)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
++// Bonfire: dynamic resolution (DRS). With the 1x scale, the game is drawn into the top-left part
++// of the render targets (as draw_resolution_percent) at a percent chosen per frame from the GPU
++// time: down 10 when the frames don't fit the base frame rate (souls_fps_limit; with ZeroFG on
++// that is the real one, before generation, with more headroom), up 5 when the next step fits.
++// The top is the resolution chosen (draw_resolution_percent, 100 = 720p).
++REXCVAR_DEFINE_INT32(souls_drs_min_percent, 0, "GPU/Vulkan",
++                     "Dynamic resolution: lowest percent of 720p (0 = off, e.g. 50 = 640x360). Only "
++                     "with the 1x scale. Turned on at startup; the limits apply live")
++    .range(0, 95)
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++REXCVAR_DEFINE_INT32(souls_drs_test_sweep_s, 0, "GPU/Vulkan",
++                     "Dynamic resolution test: step the percent by 5 every N seconds, down to the "
++                     "lowest and back up, ignoring the GPU time (0 = off)")
++    .range(0, 60);
++REXCVAR_DEFINE_INT32(souls_drs_budget_ms, 0, "GPU/Vulkan",
++                     "Dynamic resolution: GPU time per frame to fit, in ms (0 = from the frame rate)")
++    .range(0, 100);
+ REXCVAR_DEFINE_BOOL(souls_strip_quad_auto, true, "GPU/Vulkan",
+                     "Permite que triangle strips de 4 vertices sem depth test/write (pos-processamento "
+                     "DS2) ativem dbz3_discard_full_overwrite e dbz3_render_into_texture (passo 4)")
+@@ -1660,6 +1677,12 @@
+   return CompileGlslToSpirvInternal(glslang_stage, source, spirv_out, error_out);
+ }
+ 
++// Bonfire (DRS): definidos mais abaixo, com o resto do tempo de GPU por frame.
++namespace dbz3_gputime {
++extern std::atomic<bool> g_enabled;
++extern std::atomic<bool> g_drs_wants_timing;
++}  // namespace dbz3_gputime
++
+ bool VulkanCommandProcessor::SetupContext() {
+   if (!CommandProcessor::SetupContext()) {
+     REXGPU_ERROR("Failed to initialize base command processor context");
+@@ -1893,6 +1916,21 @@
+       render_target_cache_->draw_resolution_scale_x(),
+       render_target_cache_->draw_resolution_scale_y());
+   render_target_cache_->SetDrawResolutionPercent(draw_resolution_percent);
++  {
++    // Bonfire (DRS): the below-1x mode from the start, with the chosen resolution as the top.
++    const std::string dlss = rex::cvar::GetFlagByName("dlss_mode");
++    const std::string fsr = rex::cvar::GetFlagByName("fsr_mode");
++    drs_active_ = REXCVAR_GET(souls_drs_min_percent) > 0 &&
++                  render_target_cache_->draw_resolution_scale_x() == 1 &&
++                  render_target_cache_->draw_resolution_scale_y() == 1 &&
++                  (dlss.empty() || dlss == "off") && (fsr.empty() || fsr == "off");
++    if (drs_active_) {
++      drs_max_percent_ = draw_resolution_percent;
++      render_target_cache_->EnableDrawResolutionDownscaleMode();
++      dbz3_gputime::g_drs_wants_timing.store(true, std::memory_order_relaxed);
++      dbz3_gputime::g_enabled.store(true, std::memory_order_relaxed);
++    }
++  }
+ 
+   // Shared memory and EDRAM descriptor set layout.
+   bool edram_fragment_shader_interlock =
+@@ -1950,6 +1988,11 @@
+     return false;
+   }
+   pipeline_cache_->Dbz3SetTextureCache(texture_cache_.get());
++  if (drs_active_) {
++    texture_cache_->EnableDrawResolutionDownscaleMode();
++    REXGPU_INFO("DRS ligado: {}% a {}% de 1280x720", REXCVAR_GET(souls_drs_min_percent),
++                drs_max_percent_);
++  }
+   texture_cache_->SetDrawResolutionPercent(draw_resolution_percent);
+   rex::perf::SetDrawResolutionPercent(draw_resolution_percent);
+   {
+@@ -3349,6 +3392,9 @@
+ // pool, limpa-se o intervalo de cada submissao e leem-se os resultados sem esperar.
+ namespace prof = dbz3_gpuprof;
+ std::atomic<bool> g_enabled{false};
++// Bonfire (DRS): tempo de GPU por frame (media movel), e se o DRS precisa dos timestamps.
++std::atomic<float> g_drs_gpu_ms{0.0f};
++std::atomic<bool> g_drs_wants_timing{false};
+ struct Reader {
+   bool init_tried = false;
+   VkDevice device = VK_NULL_HANDLE;
+@@ -3488,6 +3534,12 @@
+   swordman_ps::g_gpu_frames.fetch_add(1, std::memory_order_relaxed);
+   swordman_ps::g_gpu_us.fetch_add(uint64_t(rd.acc_ms * 1000.0), std::memory_order_relaxed);
+   rex::perf::RecordGpuFrame(rd.acc_ms);  // SwordMan 0185: o medidor de FPS
++  {
++    // Bonfire (DRS): media movel do tempo de GPU por frame.
++    const float prev = g_drs_gpu_ms.load(std::memory_order_relaxed);
++    g_drs_gpu_ms.store(prev <= 0.0f ? float(rd.acc_ms) : prev * 0.9f + float(rd.acc_ms) * 0.1f,
++                       std::memory_order_relaxed);
++  }
+   for (uint32_t i = 0; i < prof::kCount; ++i) {
+     rd.win_cat[i] += rd.acc_cat[i];
+   }
+@@ -3698,7 +3750,9 @@
+   dbz3_gputime::Poll();
+   if (elapsed_s < 5.0) return;
+   const bool perf_logging = rex::cvar::GetFlagByName("dbz3_perf_logging") == "true";
+-  dbz3_gputime::g_enabled.store(perf_logging, std::memory_order_relaxed);
++  dbz3_gputime::g_enabled.store(
++      perf_logging || dbz3_gputime::g_drs_wants_timing.load(std::memory_order_relaxed),
++      std::memory_order_relaxed);
+   // 0092: o que chega a tela (quadros reais + gerados) contra os quadros do jogo, e a
+   // interpolacao de frames da janela (gerados, ms de GPU por quadro gerado, recurso, cortes).
+   static uint64_t ps_last[8] = {};
+@@ -4539,6 +4593,99 @@
+   // End the frame even if did not present for any reason (the image refresher
+   // was not called), to prevent leaking per-frame resources.
+   EndSubmission(true);
++  // Bonfire (DRS): the whole frame is recorded and submitted - a safe point to change the percent.
++  DrsStep();
++}
++
++void VulkanCommandProcessor::DrsStep() {
++  if (!drs_active_) {
++    return;
++  }
++  const auto now = std::chrono::steady_clock::now();
++  if (now - drs_last_change_ < std::chrono::milliseconds(1500)) {
++    return;
++  }
++  if (const int32_t sweep_s = REXCVAR_GET(souls_drs_test_sweep_s); sweep_s > 0) {
++    if (now - drs_last_change_ < std::chrono::seconds(sweep_s)) {
++      return;
++    }
++    static bool sweep_down = true;
++    const uint32_t lo = uint32_t(std::clamp(REXCVAR_GET(souls_drs_min_percent), 25, 95));
++    const uint32_t hi = std::max(lo, drs_max_percent_);
++    const uint32_t cur = render_target_cache_->draw_resolution_percent();
++    if (cur <= lo) sweep_down = false;
++    if (cur >= hi) sweep_down = true;
++    const uint32_t next = std::clamp(sweep_down ? cur - 5 : cur + 5, lo, hi);
++    render_target_cache_->SetDrawResolutionPercent(next);
++    texture_cache_->SetDrawResolutionPercent(next);
++    rex::perf::SetDrawResolutionPercent(next);
++    render_target_cache_->RequestDrsClear();
++    drs_last_change_ = now;
++    REXGPU_INFO("DRS (varredura): {}% -> {}%", cur, next);
++    return;
++  }
++  const float gpu_ms = dbz3_gputime::g_drs_gpu_ms.load(std::memory_order_relaxed);
++  if (gpu_ms <= 0.0f) {
++    static bool warned = false;
++    if (!warned && dbz3_gputime::g_reader.init_tried && !dbz3_gputime::g_reader.get_results) {
++      warned = true;
++      REXGPU_WARN("DRS: sem tempo de GPU (timestamps indisponiveis), a resolucao fica fixa");
++    }
++    return;
++  }
++  const std::string fps_lim_str = rex::cvar::GetFlagByName("souls_fps_limit");
++  const int fps_lim = fps_lim_str.empty() ? 0 : std::atoi(fps_lim_str.c_str());
++  const double base_fps = fps_lim > 0 ? double(fps_lim) : 60.0;
++  const std::string zfg = rex::cvar::GetFlagByName("souls_zerofg_mode");
++  const bool frame_gen = !zfg.empty() && zfg != "off";
++  // With frame generation the presenter also needs GPU time between the game frames.
++  const int32_t budget_override = REXCVAR_GET(souls_drs_budget_ms);
++  const double budget_ms = budget_override > 0
++                               ? double(budget_override)
++                               : 1000.0 / base_fps * (frame_gen ? 0.75 : 0.90);
++  // The steps: below 1x, 60, 65, 80 and 85% leave a glow line at the bottom of the bloom in DS2
++  // (sweep on the Odin 3, 10/12/2026; with or without DRS, the rounding of the passes), the others
++  // match the fixed percent exactly. 50/75/100 are also the launcher's fixed choices.
++  static constexpr uint32_t kSteps[] = {50, 55, 70, 75, 90, 95, 100};
++  const uint32_t min_cfg = uint32_t(std::clamp(REXCVAR_GET(souls_drs_min_percent), 25, 95));
++  uint32_t lo = 100, hi = kSteps[0];
++  for (uint32_t s : kSteps) {
++    if (s >= min_cfg) lo = std::min(lo, s);
++    if (s <= drs_max_percent_) hi = std::max(hi, s);
++  }
++  lo = std::min(lo, hi);
++  const uint32_t cur = render_target_cache_->draw_resolution_percent();
++  uint32_t down = cur, up = cur;
++  for (uint32_t s : kSteps) {
++    if (s < cur && s >= lo) down = s;
++    if (s > cur && s <= hi && up == cur) up = s;
++  }
++  uint32_t next = cur;
++  if (double(gpu_ms) > budget_ms && down != cur) {
++    next = down;
++  } else if (up != cur && now - drs_last_change_ >= std::chrono::milliseconds(
++                                                         drs_last_was_down_ ? 5000 : 1500)) {
++    // Up only with room for the larger step (the GPU time grows with the pixel count).
++    const double ratio = double(up) / double(cur);
++    if (double(gpu_ms) * ratio * ratio < budget_ms * 0.80) {
++      next = up;
++    }
++  }
++  if (next == cur) {
++    return;
++  }
++  drs_last_was_down_ = next < cur;
++  render_target_cache_->SetDrawResolutionPercent(next);
++  texture_cache_->SetDrawResolutionPercent(next);
++  rex::perf::SetDrawResolutionPercent(next);
++  render_target_cache_->RequestDrsClear();
++  const double ratio = double(next) / double(cur);
++  dbz3_gputime::g_drs_gpu_ms.store(float(double(gpu_ms) * ratio * ratio), std::memory_order_relaxed);
++  drs_last_change_ = now;
++  REXGPU_INFO("DRS: {}% -> {}% ({}x{}), GPU {:.1f} ms por frame, orcamento {:.1f} ms ({:.0f} FPS{})",
++              cur, next, TextureCache::DownscaleCeil(1280, next),
++              TextureCache::DownscaleCeil(720, next), gpu_ms, budget_ms, base_fps,
++              frame_gen ? ", com frame gen" : "");
+ }
+ 
+ bool VulkanCommandProcessor::PushBufferMemoryBarrier(
+@@ -9645,6 +9792,12 @@
+   }
+   dirty |= system_constants_.textures_resolution_scaled != textures_resolution_scaled;
+   system_constants_.textures_resolution_scaled = textures_resolution_scaled;
++  // Bonfire (DRS): guest pixels per host pixel below 1x (param gen in the pixel shaders).
++  {
++    const float host_to_guest = 100.0f / float(render_target_cache_->draw_resolution_percent());
++    dirty |= system_constants_.host_to_guest_pixel_scale != host_to_guest;
++    system_constants_.host_to_guest_pixel_scale = host_to_guest;
++  }
+ 
+   // Texture host swizzle in the shader.
+   if (!GetVulkanDevice()->properties().imageViewFormatSwizzle) {
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -533,6 +533,8 @@
+   // Below 1x (draw_resolution_percent): set by the command processor on the render target
+   // cache before the pipeline cache is made.
+   shader_translator_->SetDrawResolutionPercent(render_target_cache_.draw_resolution_percent());
++  shader_translator_->SetDrawResolutionDownscaleMode(
++      render_target_cache_.IsDrawResolutionDownscaleMode());
+   shader_translator_->Dbz3SetSpecTextureSigns(REXCVAR_GET(dbz3_spec_texture_signs));
+   shader_translator_->Dbz3SetImplicitLod(REXCVAR_GET(dbz3_tex_implicit_lod));
+   shader_translator_->SetTextureExpAdjustSpecialization(
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -1837,6 +1837,33 @@
+ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
+                                      reg::RB_DEPTHCONTROL normalized_depth_control,
+                                      uint32_t normalized_color_mask, const Shader& vertex_shader) {
++  if (drs_clear_pending_) {
++    drs_clear_pending_ = false;
++    DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
++    VkImageSubresourceRange range = ui::vulkan::util::InitializeSubresourceRange();
++    std::vector<VulkanRenderTarget*> cleared;
++    for (const auto& rt_pair : all_render_targets()) {
++      if (!rt_pair.second || rt_pair.first.is_depth) {
++        continue;
++      }
++      auto* rt = static_cast<VulkanRenderTarget*>(rt_pair.second);
++      command_processor_.PushImageMemoryBarrier(
++          rt->image(), range, rt->current_stage_mask(), VK_PIPELINE_STAGE_TRANSFER_BIT,
++          rt->current_access_mask(), VK_ACCESS_TRANSFER_WRITE_BIT, rt->current_layout(),
++          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++      rt->SetUsage(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
++                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++      cleared.push_back(rt);
++    }
++    if (!cleared.empty()) {
++      command_processor_.SubmitBarriers(true);
++      const VkClearColorValue zero = {};
++      for (VulkanRenderTarget* rt : cleared) {
++        command_buffer.CmdVkClearColorImage(rt->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                                            &zero, 1, &range);
++      }
++    }
++  }
+   if (!RenderTargetCache::Update(is_rasterization_done, normalized_depth_control,
+                                  normalized_color_mask, vertex_shader)) {
+     return false;
+@@ -2461,6 +2488,10 @@
+       image_create_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+     }
+     image_create_info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++    if (IsDrawResolutionDownscaleMode()) {
++      // Bonfire (DRS): RequestDrsClear.
++      image_create_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    }
+   }
+   if (image_create_info.format == VK_FORMAT_UNDEFINED) {
+     REXGPU_ERROR("VulkanRenderTargetCache: Unknown {} render target format {}",
+@@ -3533,7 +3564,7 @@
+   uint32_t source_pixel_width_dwords_log2 =
+       uint32_t(key.source_msaa_samples >= xenos::MsaaSamples::k4X) + uint32_t(source_is_64bpp);
+ 
+-  if (source_is_color != dest_is_color && !IsDrawResolutionDownscaled()) {
++  if (source_is_color != dest_is_color && !key.no_half_swap) {
+     // Copying between color and depth / stencil - swap 40-32bpp-sample columns
+     // in the pixel index within the source 32bpp tile.
+     // Below 1x (draw_resolution_percent < 100), host pixel coordinates are downscaled inside
+@@ -5485,6 +5516,7 @@
+           RenderTargetKey source_rt_key = source_vulkan_rt.key();
+           new_transfer_shader_key.source_msaa_samples = source_rt_key.msaa_samples;
+           new_transfer_shader_key.source_resource_format = source_rt_key.resource_format;
++          new_transfer_shader_key.no_half_swap = IsDrawResolutionDownscaled() ? 1 : 0;
+           bool host_depth_source_is_copy = host_depth_source_vulkan_rt == &dest_vulkan_rt;
+           // The host depth copy buffer has only raw samples.
+           new_transfer_shader_key.host_depth_source_msaa_samples =
+--- a/src/graphics/vulkan/texture_cache.cpp
++++ b/src/graphics/vulkan/texture_cache.cpp
+@@ -1318,10 +1318,10 @@
+   if (height_unscaled_out) {
+     *height_unscaled_out = key.GetHeight();
+   }
+-  if (key.scaled_resolve && IsDrawResolutionDownscaled()) {
++  if (IsKeyDownscaled(key)) {
+     // Below 1x: made from the top-left part at the lower resolution.
+-    width_scaled_out = DownscaleCeil(key.GetWidth(), draw_resolution_percent());
+-    height_scaled_out = DownscaleCeil(key.GetHeight(), draw_resolution_percent());
++    width_scaled_out = DownscaleCeil(key.GetWidth(), KeyResolvePercent(key));
++    height_scaled_out = DownscaleCeil(key.GetHeight(), KeyResolvePercent(key));
+   } else {
+     width_scaled_out = key.GetWidth() * (key.scaled_resolve ? draw_resolution_scale_x() : 1);
+     height_scaled_out = key.GetHeight() * (key.scaled_resolve ? draw_resolution_scale_y() : 1);
+@@ -1343,7 +1343,7 @@
+ bool VulkanTextureCache::IsDownscaledResolveSupportedForFormat(TextureKey key) const {
+   // As D3D12TextureCache: loaded from the top-left part of the guest data with the regular
+   // (unscaled) shaders - whole blocks only (resolve formats are 1x1 anyway).
+-  if (!IsDrawResolutionDownscaled()) {
++  if (!IsDrawResolutionDownscaleMode()) {
+     return false;
+   }
+   const FormatInfo* format_info = FormatInfo::Get(key.format);
+@@ -1479,10 +1479,10 @@
+   image_create_info.extent.width = key.GetWidth();
+   image_create_info.extent.height = key.GetHeight();
+   if (key.scaled_resolve) {
+-    if (IsDrawResolutionDownscaled()) {
++    if (IsKeyDownscaled(key)) {
+       // Below 1x: the top-left part of the guest data, at the lower resolution.
+-      image_create_info.extent.width = DownscaleCeil(key.GetWidth(), draw_resolution_percent());
+-      image_create_info.extent.height = DownscaleCeil(key.GetHeight(), draw_resolution_percent());
++      image_create_info.extent.width = DownscaleCeil(key.GetWidth(), KeyResolvePercent(key));
++      image_create_info.extent.height = DownscaleCeil(key.GetHeight(), KeyResolvePercent(key));
+     } else {
+       image_create_info.extent.width *= draw_resolution_scale_x();
+       image_create_info.extent.height *= draw_resolution_scale_y();
+@@ -1533,7 +1533,7 @@
+   VkImageFormatListCreateInfo dbz3_format_list = {};
+   // 0091: abaixo de 1x as texturas de dados resolvidos (scaled_resolve, feitas do canto ao
+   // tamanho menor) sao as que os atalhos e os passos do render nativo escrevem.
+-  const bool dbz3_plain_or_downscaled = !key.scaled_resolve || IsDrawResolutionDownscaled();
++  const bool dbz3_plain_or_downscaled = !key.scaled_resolve || IsKeyDownscaled(key);
+   if (!is_3d && key.dimension == xenos::DataDimension::k2DOrStacked && key.tiled &&
+       dbz3_plain_or_downscaled && key.mip_max_level == 0 && depth_or_array_size == 1 &&
+       formats[1] == VK_FORMAT_UNDEFINED &&
+@@ -1904,11 +1904,13 @@
+   TextureKey texture_key = vulkan_texture.key();
+   // 0091: abaixo de 1x as texturas de dados resolvidos carregam-se ao tamanho menor; a linha
+   // "cargas" mostrava o tamanho do guest (1280x720f6 a 75%, quando eram 960x540).
+-  const bool dbz3_load_downscaled = texture_key.scaled_resolve && IsDrawResolutionDownscaled();
++  const bool dbz3_load_downscaled = IsKeyDownscaled(texture_key);
+   dbz3_gpuprof::CountLoad(
+       &texture,
+-      dbz3_load_downscaled ? Dbz3HostSize(texture_key.GetWidth()) : texture_key.GetWidth(),
+-      dbz3_load_downscaled ? Dbz3HostSize(texture_key.GetHeight()) : texture_key.GetHeight(),
++      dbz3_load_downscaled ? DownscaleCeil(texture_key.GetWidth(), KeyResolvePercent(texture_key))
++                           : texture_key.GetWidth(),
++      dbz3_load_downscaled ? DownscaleCeil(texture_key.GetHeight(), KeyResolvePercent(texture_key))
++                           : texture_key.GetHeight(),
+       texture_key.GetDepthOrArraySize(), uint32_t(texture_key.format));
+   // DBZ3-Android: descricao das texturas grandes carregadas (uma vez por chave), para
+   // ligar aos resolves grandes (mesmo endereco) no atalho render target -> textura.
+@@ -1950,7 +1952,7 @@
+   // Below 1x, a texture made from resolved data is loaded from the top-left part of its guest
+   // data in the shared memory, at the smaller size, with the regular shaders (see
+   // TextureCache::FindOrCreateTexture - single-level, not packed, 1x1 blocks).
+-  const bool texture_downscaled = texture_key.scaled_resolve && IsDrawResolutionDownscaled();
++  const bool texture_downscaled = IsKeyDownscaled(texture_key);
+   const bool texture_resolution_scaled = texture_key.scaled_resolve && !texture_downscaled;
+   VkPipeline pipeline = texture_resolution_scaled ? load_pipelines_scaled_[load_shader]
+                                                   : load_pipelines_[load_shader];
+@@ -2001,8 +2003,8 @@
+   uint32_t width = texture_key.GetWidth();
+   uint32_t height = texture_key.GetHeight();
+   if (texture_downscaled) {
+-    width = DownscaleCeil(width, draw_resolution_percent());
+-    height = DownscaleCeil(height, draw_resolution_percent());
++    width = DownscaleCeil(width, KeyResolvePercent(texture_key));
++    height = DownscaleCeil(height, KeyResolvePercent(texture_key));
+   }
+   uint32_t depth_or_array_size = texture_key.GetDepthOrArraySize();
+   uint32_t depth = is_3d ? depth_or_array_size : 1;
+@@ -2658,6 +2660,7 @@
+   key.endianness = endian;
+   key.signed_separate = 0;
+   key.scaled_resolve = IsDrawResolutionDownscaled() ? 1 : 0;
++  key.resolve_percent = key.scaled_resolve ? draw_resolution_percent() : 0;
+   key.is_valid = 1;
+   // Dragon Burst: texturas substituidas por um pack (replacement.cpp do Burst Limit)
+   // nunca sao destino de resolves; o caminho direto nao precisa de as excluir aqui.
+@@ -2857,12 +2860,14 @@
+ 
+ uint32_t VulkanTextureCache::Dbz3TextureHeight(void* texture) const {
+   const TextureKey& key = static_cast<Texture*>(texture)->key();
+-  return key.scaled_resolve ? Dbz3HostSize(key.GetHeight()) : key.GetHeight();
++  return IsKeyDownscaled(key) ? DownscaleCeil(key.GetHeight(), KeyResolvePercent(key))
++                              : key.GetHeight();
+ }
+ 
+ uint32_t VulkanTextureCache::Dbz3TextureWidth(void* texture) const {
+   const TextureKey& key = static_cast<Texture*>(texture)->key();
+-  return key.scaled_resolve ? Dbz3HostSize(key.GetWidth()) : key.GetWidth();
++  return IsKeyDownscaled(key) ? DownscaleCeil(key.GetWidth(), KeyResolvePercent(key))
++                              : key.GetWidth();
+ }
+ 
+ VkImageView VulkanTextureCache::VulkanTexture::Dbz3GetStorageView() {
+@@ -3092,7 +3097,7 @@
+           t.key().format == xenos::TextureFormat::k_24_8 ||
+           t.key().format == xenos::TextureFormat::k_24_8_FLOAT ||
+           t.key().format == xenos::TextureFormat::k_2_10_10_10) &&
+-         (!t.key().scaled_resolve || IsDrawResolutionDownscaled());
++         (!t.key().scaled_resolve || IsKeyDownscaled(t.key()));
+ }
+ 
+ void VulkanTextureCache::Dbz3BeginAttachmentWrite(void* texture_opaque) {

@@ -92,6 +92,9 @@ enum class GameLanguage(val xboxId: Int) {
  */
 data class GameConfig(
     val resolution: InternalResolution = InternalResolution.P720,
+    // Resolucao dinamica (DRS): de 360p ate a resolucao escolhida, pelo tempo de GPU contra o
+    // alvo de FPS (o FPS base, antes do ZeroFG). So em 1x (360p, 540p, 720p).
+    val dynamicResolution: Boolean = false,
     val presentEffect: String = "cas",          // bilinear | cas | fsr
     val fsrQuality: String = "auto",
     val fsrSharpness: Double = 0.2,             // 0..2 (menor = mais nitido)
@@ -227,6 +230,7 @@ data class GameConfig(
             "draw_resolution_scale_x" to res.scale.coerceIn(1, 3),
             "draw_resolution_scale_y" to res.scale.coerceIn(1, 3),
             "draw_resolution_percent" to res.percent,
+            "souls_drs_min_percent" to (if (dynamicResolution && res.scale == 1 && res.percent > 50) 50 else 0),
             "present_effect" to presentEffect,
             "present_fsr_quality_mode" to fsrQuality,
             "present_fsr_sharpness_reduction" to fsrSharpness.coerceIn(0.0, 2.0),
@@ -377,6 +381,7 @@ data class GameConfig(
                 ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.BALANCED else FrameGenMode.OFF
             var cfg = GameConfig(
                 resolution = InternalResolution.from(scale, pct, i("ds2_render_height", 0)),
+                dynamicResolution = i("souls_drs_min_percent", 0) > 0,
                 presentEffect = s("present_effect", "cas"),
                 fsrQuality = s("present_fsr_quality_mode", "auto"),
                 fsrSharpness = d("present_fsr_sharpness_reduction", 0.2),
