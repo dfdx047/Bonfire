@@ -57,7 +57,7 @@ que já roda a versão Xbox 360). Metas:
 ## 5. Fluxo de build/teste
 ```bash
 cd /home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid
-# DXVK: padrão dxvk-native 1.9.2b (pc/ports/dxvk_android -> pc/build/dxvk1); -Pds.dxvk=2 usa o 2.7.1 (dxvk2_android).
+# DXVK: padrão -Pds.dxvk=auto empacota os dois (pc/build/dxvk1 e pc/build/dxvk2-mali); =1 ou =2 empacota só um.
 # O Gradle chama o build.sh se a lib não existir.
 TMPDIR=$PWD/build/tmp ./gradlew :app:assembleDebug -Pds.buildDs2=true -Pds.buildDs1Pc=true --quiet
 cp app/build/outputs/apk/debug/app-debug.apk APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
@@ -112,6 +112,12 @@ adb -s <aparelho> install -r APK/teste/Bonfire-0.5.0-dev-ds1pc-test.apk
 > só o front end (`fe981f8`, `DFDRecomp/docs/x64.md`). O `--emit` do DS1 continua idêntico.
 > No release o receptor de comandos por broadcast não existe: navegue por toque (botões do overlay segurados
 > por 200–250 ms, porque o `input keyevent` é rápido demais para o jogo ler).
+>
+> **Sprint final v0.6.0 (`reports/09`):** o APK leva os dois DXVK e o runtime escolhe no boot (2.7.1 com Vulkan 1.3 +
+> maintenance5, exceto Adreno 6xx de entrada; `DS1_PC_DXVK=1|2` força). Overlay com troca automática MENU/COMBATE
+> (`ds1_game_state.cpp`), pacote PT-BR por sobreposição no dvdbnd (`ds1_ptbr_overlay.cpp`, `DS1_PC_PTBR=1`,
+> ferramenta `pc/tools/ds1_bdt_extract.py`), vazamento dos wrappers D3D9 corrigido (`objs=` na linha `[DS1-PERF]`).
+> Scripts de bancada: `build/lab/odin_world.sh` (entra no mundo), `build/lab/ds1pc_stability.sh` (30 min).
 
 1. **RG Cube (60 FPS unlock):** retestar no RG Cube com o APK atual (`APK/teste/DarkSoulsAndroid-PC-test.apk`) para medir ganho após unlock 60 FPS e fast-path `host_ptr`.
 2. **Otimização CPU (`cpu(work)`):** reduzir overhead D3D9→DXVK e dispatch DFDRecomp por draw para destravar FPS no SD665 e RG Cube; investigar suporte opcional a downscale abaixo de `800x450` caso queira `640x360` real.

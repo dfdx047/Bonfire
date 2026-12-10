@@ -2,6 +2,19 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Sprint final v0.6.0 autônoma (2026-12-10, branch dev/bonfire-0.5)
+
+- **Release:** `APK/versao-jogavel/Bonfire-v0.6.0.apk` (0.6.0/14, mesma chave, sha256 `51e73510…`), instalado com
+  `adb install -r` nos 5 aparelhos; saves iguais antes e depois. Nada enviado ao GitHub.
+- **DS3** (`reports/08`): recompilado no PC; boot até o jogo no Odin 3 (~14 FPS). Não embutido (4–7 semanas).
+- **DS1 PC** (`reports/09`): troca automática do overlay, PT-BR por sobreposição (sem pacote real), DXVK automático
+  (RP5 47→52 FPS), vazamento de ~7–9 MB/min corrigido, logs `[DFD-*]` só em depuração.
+- **DS2** (`reports/10`): tradução assíncrona (pior travada 915→346 ms no Poco), espera da GPU dormindo, resolve sem
+  memória no Turnip a6xx (Mi A3 DS2 20→24 FPS, DS1 24→28,6). Metas não atingidas: Mi A3 30 FPS, Poco 720p60, RG Cube
+  sem espaço para o DS2.
+- **Aparelhos:** configurações de teste devolvidas ao original; save original do DS2 de volta no Poco.
+- **Pendentes:** autorização para push/release/issues; DS3 embutido; cache de shaders semente; pre-rotation.
+
 ## Atualização — Fase 4 completa e release v0.6.0 (2026-12-10, branch dev/bonfire-0.5)
 
 - **Release:** `APK/versao-jogavel/Bonfire-v0.6.0.apk` (versionCode 14, mesma chave), no lugar da v0.5.0, que nunca

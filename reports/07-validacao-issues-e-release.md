@@ -1,6 +1,7 @@
 # 07 — Validação final, issues e releases v0.5.0 / v0.6.0
 
-Data: 2026-12-10 · Branch `dev/bonfire-0.5` (41 commits até `242f7e7` sobre a `main` pública `4e33f19`, que é o v0.4.5).
+Data: 2026-12-10 · Branch `dev/bonfire-0.5` (50 commits sobre a `main` pública `4e33f19`, que é o v0.4.5; a sprint
+final da v0.6.0 está na seção "Sprint final" abaixo).
 
 Estado: a v0.6.0 é a versão a publicar. A v0.5.0 ficou só como base de validação e não será publicada. Nada foi
 enviado ao GitHub ainda: push, release e respostas às issues aguardam autorização do desenvolvedor.
@@ -104,8 +105,16 @@ package and signing key; saves and game files are preserved).
 - **FrameGen presets and 4x**: Performance / Balanced / Quality, plus a 2x/4x multiplier (4x = 30→120 on 120 Hz
   screens; falls back to 2x by itself on 60 Hz screens).
 - **DS1 at 1080p** (Xbox 360 version), like DS2.
-- **Dark Souls: Prepare to Die Edition (PC) on Android**: DFDRecomp static recompilation + DXVK 1.9.2b. 40–42 FPS on
-  an RG Cube (Mali-G57), 48 FPS on a Retroid Pocket 5, 60 FPS on an Odin 3 (Turnip).
+- **Dark Souls: Prepare to Die Edition (PC) on Android**: DFDRecomp static recompilation + DXVK. The DXVK version is
+  picked per device (2.7.1 when the Vulkan driver has 1.3 + maintenance5, 1.9.2b otherwise). 40–42 FPS on an RG Cube
+  (Mali-G57), 52 FPS on a Retroid Pocket 5 (Turnip), 60 FPS on an Odin 3 (Turnip).
+- **DS1 PC**: on-screen controls switch between menu and combat layouts automatically (like the Xbox version); a
+  PT-BR text pack can be loaded on top of the game files without touching them; memory leak fixed (long sessions
+  no longer grow ~7–9 MB per minute).
+- **DS2 shader stutter**: new shaders are translated on the pipeline creation threads; the worst hitch with an empty
+  shader cache dropped from 915 ms to 346 ms on a Poco X6 Pro.
+- **Adreno 6xx (Turnip)**: resolves skip the guest memory write: Mi A3 DS2 20 → 24 FPS, DS1 24 → 28.6 FPS.
+- **Lower CPU use in DS2**: the GPU wait loop sleeps instead of spinning; the kernel object table has its own lock.
 - **DS2 at 1080p** (new resolution option), and the game's own render size can be set per device.
 - **DS2 audio stutter fixed** on Mali (paced audio callbacks, audio thread priority) (#10).
 - **Disc 2 / wrong game detection**: the Title ID is checked on import (#7, #9).
@@ -119,7 +128,7 @@ package and signing key; saves and game files are preserved).
 
 | Item | Valor |
 |---|---|
-| Arquivo | `APK/versao-jogavel/Bonfire-v0.6.0.apk` (105 MB), sha256 `5902e0fa…73177208` |
+| Arquivo | `APK/versao-jogavel/Bonfire-v0.6.0.apk` (107 MB), sha256 `51e73510…aeae19c647` (build final da sprint; o build da manhã, `5902e0fa…`, foi substituído) |
 | Versão | `versionName 0.6.0`, `versionCode 14`; mesma chave (SHA-256 `1a7325cf…`) |
 | Novo desde a v0.5.0 | ZeroFG 2x/4x + presets (`da30901`), DRS (`3b5f25c`), DS1 1080p (`7587f4a`); `reports/05` |
 
@@ -139,14 +148,62 @@ Validação da release (`adb install -r` por cima, dados preservados):
 - **Outros aparelhos:** DS1 PC (RG Cube, RP5) não usa o SDK do Xenos, que é onde está o código novo. Não foi
   retestado.
 
+## Sprint final v0.6.0 (autônoma)
+
+Versão travada em 0.6.0 / code 14, mesma chave. Nada enviado ao GitHub. Release instalado com `adb install -r` nos 5
+aparelhos (Odin 3, Poco X6 Pro, RG Cube, RP5, Mi A3): instalação ok e arquivos de save idênticos (md5) antes e
+depois em todos.
+
+### Estado por frente
+
+| Frente | Entregue | Não entregue | Relatório |
+|---|---|---|---|
+| 1. DS3 | Recompilação no PC a partir dos PKGs; boot até o jogo no Odin 3 (~14 FPS, 1080p) | `SoulsGame.DS3` embutido (4–7 semanas); Mali sem suporte no runtime de origem | `reports/08` |
+| 2. DS1 PC | Troca automática do overlay, pacote PT-BR por sobreposição, DXVK automático, logs `[DFD-*]` só em depuração, vazamento corrigido, opções gráficas conferidas, 30 min no RG Cube | Pacote PT-BR real (não existe); otimização de pontos quentes além do vazamento | `reports/09` |
+| 3. DS2 | Tradução de shaders assíncrona, espera da GPU dormindo, trava da tabela de objetos, resolve sem memória no Turnip a6xx, DRS conferido no Mi A3 | Mi A3 ≥ 30 FPS (24,4); Poco 720p60 (GPU ~30 ms); RG Cube (sem espaço); `present_pre_rotation` | `reports/10` |
+| 4. Validação/release | APK release nos 5 aparelhos, saves preservados, jogo aberto pelo launcher no Poco, RG Cube e Mi A3 | — | este |
+
+### FPS no fim da sprint (no mundo, save do aparelho)
+
+| Aparelho / GPU / driver | Jogo | Antes da sprint | Fim da sprint | Imagem |
+|---|---|---|---|---|
+| Mi A3 / Adreno 610 / Turnip | DS2 (640x360) | 20,2 FPS | **24,4 FPS** (10 min, debug); **23,0 FPS** (release, pelo launcher) | limpa |
+| Mi A3 / Adreno 610 / Turnip | DS1 Xbox | 24,0 FPS | **28,6 FPS** | limpa |
+| Poco X6 Pro / Mali-G615 | DS2 (960x544) | 28,1–28,3 FPS | 28,3–28,7 FPS; pior travada de shader 915 → 346 ms | limpa |
+| Odin 3 / Adreno 830 / Qualcomm | DS2 | 60 FPS | **60 FPS** | limpa |
+| RP5 / Adreno 650 / Turnip | DS1 PC | 47,4 FPS | **52,5 FPS** (DXVK 2.7.1) | limpa |
+| RG Cube / Mali-G57 | DS1 PC | 40–42 FPS | **39,9–41 FPS** (release, pelo launcher) | limpa |
+| Odin 3 / Adreno 830 / Qualcomm | DS1 PC | 60 FPS | 60 FPS | corrompida (driver Qualcomm, igual a antes; limpa com Turnip) |
+
+### Changelog da sprint
+
+| Commit | O quê |
+|---|---|
+| `3e05808` | DS1 PC: troca automática do overlay e pacote PT-BR por sobreposição no dvdbnd |
+| DFDRecomp `2a3b04f` | Logs `[DFD-SLEEPEX]`/`[DFD-READ]`/`[DFD-THREAD-*]` só com `DFD_LOG_LEVEL >= 2` |
+| `b24d926` | `reports/08` (DS3) |
+| `6326ad0` | DS2: tradução de shaders assíncrona, espera da GPU dormindo, trava própria da tabela de objetos (patch 0217) |
+| `a3336f1` | DS1 PC: DXVK 1.9.2b/2.7.1 escolhido pelo driver Vulkan |
+| `18549f9` | DS1 PC: vazamento de memória nos wrappers D3D9 |
+| `96b60d0` | Turnip a6xx: resolve sem escrever a memória do guest |
+| `9482222` | `reports/09` e `reports/10` |
+
+### Riscos conhecidos
+
+- `swordman_skip_memory_turnip` liga em todo a6xx com Turnip. Só o Adreno 610 foi testado (DS1 e DS2). O RP5
+  (Adreno 650) não tem DS1 Xbox nem DS2 instalados.
+- No Odin 3 com o driver Qualcomm, o DS1 PC continua com a imagem corrompida. Problema conhecido; com Turnip fica limpa.
+
 ## Pendências para a próxima versão
 
 - **Aguardando autorização:** push da branch `dev/bonfire-0.5`, release v0.6.0 no GitHub com o APK (chega aos
   usuários pelo atualizador automático) e as respostas de #7, #9 e #10 (textos acima).
 
-- #10: tradução de shaders assíncrona + cache de shaders (reports/02, itens 5 e 6).
+- #10: cache de shaders pré-compilado/semente (item 6); a tradução assíncrona (item 5) entrou na sprint.
 - #12: pedir log e local ao autor; testar num Adreno 750.
-- DRS: teste num aparelho que precise descer de verdade (Mi A3, com autorização); DRS acima de 720p.
+- DRS acima de 720p (a descida real foi conferida no Mi A3 na sprint).
+- DS3 embutido (`reports/08`): resolução da cena e patches de desempenho, depois a `Ds3GameActivity`.
+- Mi A3 DS2 ≥ 30 FPS: o limite é a GPU (39,5 ms por quadro a 640x360).
 - DS1 1080p: conferir o filme de abertura de Novo Jogo (`sub_82238EB0`).
 - `present_pre_rotation` (reports/02, item 7).
 - DFDRecomp x64: codegen e runtime (reports/06).
