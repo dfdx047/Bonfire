@@ -1,0 +1,48 @@
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index ee3b2bd..4f45ae0 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -1712,17 +1712,32 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
+       draw_succeeded = IssueDraw(vgt_draw_initiator.prim_type, vgt_draw_initiator.num_indices,
+                                  is_indexed ? &index_buffer_info : nullptr, major_mode_explicit);
+       if (!draw_succeeded) {
+-        auto vgt_output_path_cntl = register_file_->Get<reg::VGT_OUTPUT_PATH_CNTL>();
+-        auto vgt_hos_cntl = register_file_->Get<reg::VGT_HOS_CNTL>();
+-        auto rb_modecontrol = register_file_->Get<reg::RB_MODECONTROL>();
+-        REXGPU_ERROR(
+-            "{}({}, {}, {}): Failed in backend "
+-            "(major_mode={}, explicit_major={}, path_select={}, tess_mode={}, edram_mode={})",
+-            opcode_name, static_cast<uint32_t>(vgt_draw_initiator.num_indices),
+-            uint32_t(vgt_draw_initiator.prim_type), uint32_t(vgt_draw_initiator.source_select),
+-            uint32_t(vgt_draw_initiator.major_mode), uint32_t(major_mode_explicit),
+-            uint32_t(vgt_output_path_cntl.path_select), uint32_t(vgt_hos_cntl.tess_mode),
+-            uint32_t(rb_modecontrol.edram_mode));
++        // Bonfire (P2, issue #10): com souls_async_no_placeholder cada draw de pipeline ainda compilando
++        // falha aqui; um ERROR por draw chegava a 9 mil linhas/s gravadas pela thread da GPU. Agora sai no
++        // maximo uma linha por segundo, com quantos draws falharam desde a anterior.
++        static std::atomic<uint64_t> failed_draws{0};
++        static std::atomic<int64_t> failed_last_ns{0};
++        const uint64_t failed_n = failed_draws.fetch_add(1, std::memory_order_relaxed) + 1;
++        const int64_t failed_now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                       std::chrono::steady_clock::now().time_since_epoch())
++                                       .count();
++        int64_t failed_prev = failed_last_ns.load(std::memory_order_relaxed);
++        if (failed_now - failed_prev >= 1000000000LL &&
++            failed_last_ns.compare_exchange_strong(failed_prev, failed_now,
++                                                   std::memory_order_relaxed)) {
++          failed_draws.fetch_sub(failed_n, std::memory_order_relaxed);
++          auto vgt_output_path_cntl = register_file_->Get<reg::VGT_OUTPUT_PATH_CNTL>();
++          auto vgt_hos_cntl = register_file_->Get<reg::VGT_HOS_CNTL>();
++          auto rb_modecontrol = register_file_->Get<reg::RB_MODECONTROL>();
++          REXGPU_WARN(
++              "{} draw(s) Failed in backend no ultimo segundo; ultimo {}({}, {}, {}) "
++              "(major_mode={}, explicit_major={}, path_select={}, tess_mode={}, edram_mode={})",
++              failed_n, opcode_name, static_cast<uint32_t>(vgt_draw_initiator.num_indices),
++              uint32_t(vgt_draw_initiator.prim_type), uint32_t(vgt_draw_initiator.source_select),
++              uint32_t(vgt_draw_initiator.major_mode), uint32_t(major_mode_explicit),
++              uint32_t(vgt_output_path_cntl.path_select), uint32_t(vgt_hos_cntl.tess_mode),
++              uint32_t(rb_modecontrol.edram_mode));
++        }
+       }
+     }
+   }
