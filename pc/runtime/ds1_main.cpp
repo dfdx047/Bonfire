@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "[DS1] PE32 carregado em 0x%08X (host base=%p), EntryPoint=0x%08X\n",
                  image_base, static_cast<void*>(rt.memory().base()), entry_va);
+    ds1::set_guest_state_base(rt.memory().base());
 
     // 2. Inicializa KernelState (heap, TIB, arquivos)
     auto& ks = dfd::rt::KernelState::instance();
@@ -71,6 +72,7 @@ int main(int argc, char** argv) {
     ds1::register_ds1_steam_apis();
     ds1::register_ds1_fmod_apis();
     ds1::register_ds1_d3d9_apis();
+    ds1::register_ds1_ptbr_overlay(game_dir); // so com DS1_PC_PTBR=1 e o pacote presente
 
     // 4. Registra todas as 64.384 funcoes recompiladas + 328 imports + patch IAT
     dfd_register_generated_module(rt);

@@ -141,6 +141,10 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             Os.setenv("MGR_DXVK_FP16", if (cfg.pcDxvkFp16) "1" else "0", true)
             Os.setenv("DS1_PC_DEBUG", if (cfg.pcDebugLog) "1" else "0", true)
             Os.setenv("DS1_PC_VSYNC", if (cfg.pcVsync) "1" else "0", true)
+            // Pacote PT-BR (mesma opcao do Xbox, GameConfig.ptbrPackEnabled): o runtime sobrepoe os arquivos de
+            // mods/ds1_pc/ptbr aos dos dvdbnd*.bdt em memoria, sem alterar os arquivos do jogo.
+            Os.setenv("DS1_PC_PTBR", if (cfg.ptbrPackEnabled) "1" else "0", true)
+            Os.setenv("DS1_PC_PTBR_DIR", AppPaths.ptbrPackDir(game).absolutePath, true)
             // Só em debug: `am start ... --es com.dfdx047.bonfire.ENV "K=V;K2=V2"` para testes A/B pelo adb.
             if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
                 intent?.getStringExtra("com.dfdx047.bonfire.ENV")?.split(';')?.forEach { kv ->
@@ -399,6 +403,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
                 try {
                     System.loadLibrary("dxvk_android")
                     System.loadLibrary("ds1pc")
+                    libLoaded = true
                     nativeReady = true
                     nativeSetSurface(surface, cfg.pcWidth, cfg.pcHeight)
                     nativeStartDs1Pc(exePath, gameDir, cfg.pcWidth, cfg.pcHeight, cfg.pcFpsCap)
@@ -488,5 +493,22 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             ry: Int,
         )
         @JvmStatic external fun nativeSendChar(ch: Int)
+        @JvmStatic external fun nativePlayControlState(): Int
+        @JvmStatic external fun nativeDebugPlayState(): String
+
+        /** libds1pc carregada neste processo (as funcoes nativas abaixo so existem depois disso). */
+        @Volatile
+        private var libLoaded = false
+
+        /**
+         * Estado do jogador no DS1 PC para a troca automatica A·MENU <-> COMB do overlay:
+         * -1 = jogo ainda nao carregado, 0 = menu/cutscene/morto/carregando, 1 = gameplay livre.
+         */
+        fun playControlState(): Int =
+            if (!libLoaded) -1 else runCatching { nativePlayControlState() }.getOrDefault(-1)
+
+        /** Diagnostico do probe (ponteiros, hp, mascara do MenuMan, remo). */
+        fun debugPlayState(): String =
+            if (!libLoaded) "lib nao carregada" else runCatching { nativeDebugPlayState() }.getOrDefault("err")
     }
 }

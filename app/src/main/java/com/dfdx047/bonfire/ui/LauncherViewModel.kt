@@ -242,6 +242,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val dlc = GameFiles.inspectDs2Dlc()
             val packs = mapOf(
                 SoulsGame.DS1 to GameFiles.inspectPtbrPack(SoulsGame.DS1),
+                SoulsGame.DS1_PC to GameFiles.inspectPtbrPack(SoulsGame.DS1_PC),
                 SoulsGame.DS2 to GameFiles.inspectPtbrPack(SoulsGame.DS2),
             )
             withContext(Dispatchers.Main) {

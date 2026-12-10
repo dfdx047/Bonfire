@@ -87,6 +87,7 @@
     <string name="games_ptbr_import_ok">Paquete PT-BR/doblaje importado aparte (%1$d archivo(s)) y activado.</string>
     <string name="games_ptbr_cleared">Paquete PT-BR/doblaje eliminado. Los archivos originales siguen intactos.</string>
     <string name="games_ptbr_pack_path">Carpeta del overlay (aparte): %1$s</string>
+    <string name="games_ptbr_pack_pc_note">En PC el juego lee todo desde dentro de los dvdbnd*.bdt: el paquete debe seguir las rutas del juego, por ejemplo msg/ENGLISH/menu.msgbnd.dcx y msg/ENGLISH/item.msgbnd.dcx (también acepta .msgbnd sin comprimir). Cada archivo reemplaza al de la misma ruta solo en memoria; los .bdt no se modifican.</string>
 
     <string name="preset_title">Perfil gráfico</string>
     <string name="preset_sub">Ajusta resolución, FPS y filtros a la vez. Cambiar cualquier opción pasa a Personalizado.</string>

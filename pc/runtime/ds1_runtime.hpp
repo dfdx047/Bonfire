@@ -114,6 +114,18 @@ void register_ds1_fmod_apis();
 void register_ds1_d3d9_apis();
 void register_ds1_extra_functions();
 
+// Pacote PT-BR opcional (ds1_ptbr_overlay.cpp): com DS1_PC_PTBR=1 e a pasta do pacote presente, sobrepoe
+// arquivos dos dvdbnd*.bdt sem alterar o disco. Chamar depois de register_ds1_win32_apis().
+bool init_ptbr_overlay(const std::string& game_dir);
+void register_ds1_ptbr_overlay(const std::string& game_dir);
+
+// Estado de controle do jogador (ds1_game_state.cpp), para a troca automatica do layout de toque.
+// set_guest_state_base: base host da memoria guest, depois do load_pe32_image (nullptr = indisponivel).
+// play_control_state: -1 = guest nao carregado, 0 = menu/cutscene/morto/carregando, 1 = gameplay livre.
+void set_guest_state_base(uint8_t* base);
+int play_control_state();
+std::string debug_play_state();
+
 // Configuracao da janela nativa (Android ANativeWindow* ou Linux headless)
 void set_native_window(void* window, int width, int height);
 void update_gamepad_state(uint16_t buttons, uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry);

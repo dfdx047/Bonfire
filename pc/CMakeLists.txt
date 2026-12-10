@@ -94,6 +94,8 @@ if(ANDROID)
         runtime/ds1_fmod.cpp
         runtime/ds1_d3d9.cpp
         runtime/ds1_overrides.cpp
+        runtime/ds1_ptbr_overlay.cpp
+        runtime/ds1_game_state.cpp
     )
     target_include_directories(ds1pc PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime"
@@ -108,7 +110,7 @@ if(ANDROID)
         ds1_gen
         dfd_rt_ds1
         adrenotools
-        log android dl m
+        log android dl m z
     )
 else()
     add_executable(ds1_pc_host
@@ -118,6 +120,8 @@ else()
         runtime/ds1_fmod.cpp
         runtime/ds1_d3d9.cpp
         runtime/ds1_overrides.cpp
+        runtime/ds1_ptbr_overlay.cpp
+        runtime/ds1_game_state.cpp
     )
     target_include_directories(ds1_pc_host PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime"
@@ -128,6 +132,6 @@ else()
     target_link_libraries(ds1_pc_host PRIVATE
         ds1_gen
         dfd_rt_ds1
-        pthread dl m
+        pthread dl m z
     )
 endif()

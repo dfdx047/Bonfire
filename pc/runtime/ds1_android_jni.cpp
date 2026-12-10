@@ -1,6 +1,7 @@
 #ifdef __ANDROID__
 
 #include "ds1_runtime.hpp"
+#include "dfd/rt/env.hpp"
 #include "dfd/rt/win32_hle.hpp"
 
 #include <android/log.h>
@@ -16,6 +17,7 @@
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DS1PC", __VA_ARGS__)
 
 void dfd_register_generated_module(dfd::rt::Runtime& rt);
+extern "C" int ds1pc_play_control_state();
 
 namespace {
 
@@ -77,6 +79,18 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeSendChar(JNIEnv*, jclass, jin
     ds1::enqueue_win_char(static_cast<uint16_t>(ch));
 }
 
+// Troca automatica A·MENU <-> COMB do overlay de toque (GameOverlay.kt): -1 = jogo ainda nao carregado,
+// 0 = menu/cutscene/morto/carregando, 1 = gameplay livre. Le a memoria guest de forma segura (ds1_game_state.cpp).
+JNIEXPORT jint JNICALL
+Java_com_dfdx047_bonfire_game_PcGameActivity_nativePlayControlState(JNIEnv*, jclass) {
+    return static_cast<jint>(ds1pc_play_control_state());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_dfdx047_bonfire_game_PcGameActivity_nativeDebugPlayState(JNIEnv* env, jclass) {
+    return env->NewStringUTF(ds1::debug_play_state().c_str());
+}
+
 JNIEXPORT void JNICALL
 Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     JNIEnv* env, jclass, jstring jExePath, jstring jGameDir, jint width, jint height, jint fpsCap) {
@@ -98,7 +112,12 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     std::fprintf(stderr, "=== Dark Souls 1 PC (DFDRecomp ARM64) ===\nEXE=%s\nDIR=%s\n%dx%d@%d\n",
                  exe_path.c_str(), game_dir.c_str(), width, height, fpsCap);
 
-    if (const char* dbg = std::getenv("DS1_PC_DEBUG"); dbg && dbg[0] == '1') ds1::g_ds1_debug = true;
+    if (const char* dbg = std::getenv("DS1_PC_DEBUG"); dbg && dbg[0] == '1') {
+        ds1::g_ds1_debug = true;
+        // Diagnostico do runtime DFDRecomp ([DFD-THREAD-*], [DFD-READ], [DFD-SLEEPEX]) so com o log de depuracao.
+        setenv("DFD_LOG_LEVEL", "2", 0);
+        dfd::rt::RuntimeConfig::reload_from_env();
+    }
     ds1::set_game_root_dir(game_dir);
     ds1::load_graphics_config_from_ini(game_dir + "/DarkSouls.ini");
     if (const char* vs = std::getenv("DS1_PC_VSYNC"); vs && vs[0]) ds1::graphics_config().vsync = (vs[0] == '1');
@@ -144,6 +163,7 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     }
     ALOGI("PE32 carregado em 0x%08X (host base=%p), EntryPoint=0x%08X",
           image_base, static_cast<void*>(rt.memory().base()), entry_va);
+    ds1::set_guest_state_base(rt.memory().base());
 
     auto& ks = dfd::rt::KernelState::instance();
     if (!ks.init(rt.memory(), image_base)) {
@@ -157,6 +177,7 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     ds1::register_ds1_steam_apis();
     ds1::register_ds1_fmod_apis();
     ds1::register_ds1_d3d9_apis();
+    ds1::register_ds1_ptbr_overlay(game_dir); // so com DS1_PC_PTBR=1 e o pacote presente
 
     dfd_register_generated_module(rt);
     ds1::register_ds1_extra_functions();
@@ -180,6 +201,7 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
 
     ALOGI("Executando DARKSOULS.exe @ 0x%08X...", entry_va);
     fn(ctx, rt.memory().base());
+    ds1::set_guest_state_base(nullptr); // o overlay volta a receber -1 (jogo encerrado)
     ALOGI("DARKSOULS.exe encerrou: EAX=0x%08X traps=%llu missing=%llu",
           ctx.eax,
           static_cast<unsigned long long>(rt.trap_count()),

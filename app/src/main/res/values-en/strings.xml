@@ -87,6 +87,7 @@
     <string name="games_ptbr_import_ok">Separate PT-BR/dubbing pack imported (%1$d file(s)) and enabled.</string>
     <string name="games_ptbr_cleared">PT-BR/dubbing pack removed. Original game files remain untouched.</string>
     <string name="games_ptbr_pack_path">Overlay folder (separate): %1$s</string>
+    <string name="games_ptbr_pack_pc_note">On PC the game reads everything from inside dvdbnd*.bdt: the pack must follow the game paths, e.g. msg/ENGLISH/menu.msgbnd.dcx and msg/ENGLISH/item.msgbnd.dcx (uncompressed .msgbnd is also accepted). Each file replaces the one with the same path in memory only; the .bdt files are not modified.</string>
 
     <string name="preset_title">Graphics profile</string>
     <string name="preset_sub">Adjusts resolution, frame rate and filters together. Changing any option below switches to Custom.</string>

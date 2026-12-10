@@ -99,8 +99,8 @@ class GameOverlay(
     // - MENU -> COMB exige 2 leituras seguidas (~100 ms) para evitar piscada em transicoes de loading.
     private val autoSwitchRunnable = object : Runnable {
         override fun run() {
-            if (!game.isPc && !menuOpen && !manualOverride && prefs.touchAutoSwitch) {
-                when (NativeGameState.playControlState(gameIdInt)) {
+            if (!menuOpen && !manualOverride && prefs.touchAutoSwitch) {
+                when (probePlayControlState()) {
                     0 -> {
                         playConfirmTicks = 0
                         if (currentKind != LayoutKind.MENU) {
@@ -121,6 +121,13 @@ class GameOverlay(
             main.postDelayed(this, 50L)
         }
     }
+
+    /**
+     * Estado do jogador para a troca automatica: no PC le a memoria do DARKSOULS.exe recompilado
+     * (libds1pc, PcGameActivity.playControlState); no Xbox, o NativeGameState da libgame_*.
+     */
+    private fun probePlayControlState(): Int =
+        if (game.isPc) PcGameActivity.playControlState() else NativeGameState.playControlState(gameIdInt)
 
     fun attachTo(root: ViewGroup) {
         rootView = root
@@ -532,9 +539,9 @@ class GameOverlay(
             LayoutKind.GAMEPLAY -> LayoutKind.MENU
             LayoutKind.MENU -> LayoutKind.FULL
             LayoutKind.FULL -> {
-                if (!game.isPc && prefs.touchAutoSwitch) {
+                if (prefs.touchAutoSwitch) {
                     manualOverride = false
-                    val st = NativeGameState.playControlState(gameIdInt)
+                    val st = probePlayControlState()
                     if (st == 1) LayoutKind.GAMEPLAY else LayoutKind.MENU
                 } else {
                     LayoutKind.GAMEPLAY

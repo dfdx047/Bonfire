@@ -216,7 +216,7 @@ fun GamesScreen(vm: LauncherViewModel) {
             )
         }
 
-        if (!game.isPc) { // idioma do XEX e overlay PT-BR so existem nas versoes Xbox 360
+        if (!game.isPc) { // idioma do XEX so existe nas versoes Xbox 360
             SectionCard(stringResource(R.string.games_lang_title), Icons.Filled.Language, subtitle = stringResource(R.string.games_lang_sub)) {
                 val langOptions = if (game == SoulsGame.DS2) {
                     listOf(
@@ -254,7 +254,10 @@ fun GamesScreen(vm: LauncherViewModel) {
                     Level.INFO,
                 )
             }
+        }
 
+        // Pacote PT-BR a parte: Xbox (overlay de game:) e PC (sobreposicao dos dvdbnd*.bdt em memoria).
+        run {
             SectionCard(
                 stringResource(R.string.games_ptbr_pack_title),
                 Icons.Filled.Language,
@@ -308,6 +311,9 @@ fun GamesScreen(vm: LauncherViewModel) {
                             Text(stringResource(R.string.games_ptbr_clear))
                         }
                     }
+                }
+                if (game.isPc) {
+                    StatusLine(stringResource(R.string.games_ptbr_pack_pc_note), Level.INFO)
                 }
                 Text(
                     stringResource(R.string.games_ptbr_pack_path, AppPaths.ptbrPackDir(game).absolutePath),
