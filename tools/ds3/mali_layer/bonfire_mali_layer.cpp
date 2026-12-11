@@ -24,6 +24,8 @@
 //    set layout (2D float when unknown);
 //  - vertex attribute divisor: the divisor struct is dropped from pipelines (divisor 1 is the plain instance
 //    rate); any other divisor is logged (approximated as 1).
+//  - clip/cull distances: without shaderClipDistance/shaderCullDistance, a gl_ClipDistance/gl_CullDistance output
+//    variable becomes a private one (the GPU hangs on it; the distances are dropped), BONFIRE_MALI_CLIPFIX=0 off.
 //
 // Two ways to load it:
 //  - as an Android layer (GPU debug layers, or a loader that finds libVkLayer_bonfire_mali.so): the loader's
@@ -548,6 +550,8 @@ struct DeviceData {
     std::atomic<uint64_t> pushes{0}, templatePushes{0}, nullPatched{0}, nullVertex{0}, unwrittenFilled{0};
     std::atomic<uint64_t> divisorOther{0};
     std::atomic<bool> warnedInlineIo{false}, warnedBcRange{false};
+    bool clipDistanceOk = true, cullDistanceOk = true;
+    std::atomic<uint32_t> clipDropped{0};
     VkDeviceSize maxSsboRange = 1u << 27;
     uint32_t maxTexelElements = 1u << 27;
     std::atomic<uint32_t> bigTexelViews{0};
@@ -1824,6 +1828,115 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2EXT(VkCommandBuffer cb, uint32_t
                        n, buffers, offsets, sizes, strides);
 }
 
+// ---- clip/cull distance fallback ----
+// The renderer writes gl_ClipDistance (user clip planes lowered to distances) as an Output variable whatever the
+// device offers; its own emulation (varyings plus a discarding fragment shader) is armed for NVIDIA only. The
+// Mali-G615 driver has no shaderClipDistance: such a vertex shader hangs the GPU (VK_ERROR_DEVICE_LOST in the
+// first shadow pass of character creation). A standalone ClipDistance/CullDistance Output variable becomes a
+// Private one: the shader runs, the distances are dropped (no clipping by them). BONFIRE_MALI_CLIPFIX=0: off.
+bool ClipFixOn() {
+    static const bool on = [] {
+        const char* e = std::getenv("BONFIRE_MALI_CLIPFIX");
+        return !(e && *e == '0');
+    }();
+    return on;
+}
+
+// clip/cull: which built-ins to drop. Returns true with `out` when the module was rewritten.
+bool DropClipCullOutputs(const uint32_t* code, size_t words, bool clip, bool cull, std::vector<uint32_t>& out) {
+    if (words < 5 || code[0] != 0x07230203 || (!clip && !cull)) return false;
+    const uint32_t version = code[1];
+    std::unordered_set<uint32_t> builtinVars;
+    struct Ptr {
+        uint32_t storage, pointee;
+    };
+    std::unordered_map<uint32_t, Ptr> ptrs;
+    std::unordered_map<uint32_t, uint32_t> varType, varStorage;
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        if (!len || i + len > words) return false;
+        if (op == 71 && len >= 4 && code[i + 2] == 11 && ((clip && code[i + 3] == 3) || (cull && code[i + 3] == 4)))
+            builtinVars.insert(code[i + 1]);
+        else if (op == 32 && len >= 4) ptrs[code[i + 1]] = {code[i + 2], code[i + 3]};
+        else if (op == 59 && len >= 4) varType[code[i + 2]] = code[i + 1], varStorage[code[i + 2]] = code[i + 3];
+        i += len;
+    }
+    std::unordered_set<uint32_t> vars; // the Output variables to move
+    for (uint32_t v : builtinVars)
+        if (varStorage.count(v) && varStorage[v] == 3) vars.insert(v);
+    if (vars.empty()) return false;
+    uint32_t bound = code[3];
+    std::unordered_map<uint32_t, uint32_t> privPtr; // Output pointer type -> its Private twin
+    auto twin = [&](uint32_t outPtr) {
+        auto it = privPtr.find(outPtr);
+        if (it != privPtr.end()) return it->second;
+        return privPtr[outPtr] = bound++;
+    };
+    for (uint32_t v : vars) twin(varType[v]);
+    // Access chains off the variables (and off those chains) get Private result types.
+    std::unordered_set<uint32_t> derived(vars.begin(), vars.end());
+    std::unordered_map<uint32_t, uint32_t> chainType; // chain result -> new type
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        if ((op == 65 || op == 66) && len >= 4 && derived.count(code[i + 3])) {
+            const auto p = ptrs.find(code[i + 1]);
+            if (p == ptrs.end() || p->second.storage != 3) return false;
+            chainType[code[i + 2]] = twin(code[i + 1]);
+            derived.insert(code[i + 2]);
+        } else if (op == 67 || op == 70) { // OpPtrAccessChain / OpInBoundsPtrAccessChain: not expected
+            if (len >= 4 && derived.count(code[i + 3])) return false;
+        }
+        i += len;
+    }
+    out.clear();
+    out.reserve(words + 8 * privPtr.size());
+    out.insert(out.end(), code, code + 5);
+    out[3] = bound;
+    for (size_t i = 5; i < words;) {
+        const uint32_t op = code[i] & 0xffff, len = code[i] >> 16;
+        if (op == 71 && len >= 4 && code[i + 2] == 11 && vars.count(code[i + 1])) { // the BuiltIn decoration
+            i += len;
+            continue;
+        }
+        if (op == 15 && version < 0x10400) { // OpEntryPoint: Private variables leave the interface (SPIR-V < 1.4)
+            const size_t at = out.size();
+            out.push_back(0);
+            size_t k = i + 1;
+            out.push_back(code[k++]); // execution model
+            out.push_back(code[k++]); // entry point id
+            // the name: a nul-terminated string in whole words
+            while (k < i + len) {
+                const uint32_t w = code[k++];
+                out.push_back(w);
+                if ((w >> 24) == 0) break;
+            }
+            for (; k < i + len; ++k)
+                if (!vars.count(code[k])) out.push_back(code[k]);
+            out[at] = uint32_t((out.size() - at) << 16) | 15;
+            i += len;
+            continue;
+        }
+        if (op == 59 && len >= 4 && vars.count(code[i + 2])) {
+            out.insert(out.end(), code + i, code + i + len);
+            out[out.size() - len + 1] = privPtr[code[i + 1]];
+            out[out.size() - len + 3] = 6; // Private
+            i += len;
+            continue;
+        }
+        if ((op == 65 || op == 66) && chainType.count(code[i + 2])) {
+            out.insert(out.end(), code + i, code + i + len);
+            out[out.size() - len + 1] = chainType[code[i + 2]];
+            i += len;
+            continue;
+        }
+        out.insert(out.end(), code + i, code + i + len);
+        if (op == 32 && len >= 4 && privPtr.count(code[i + 1])) // the Private twin right after its Output type
+            out.insert(out.end(), {(4u << 16) | 32u, privPtr[code[i + 1]], 6u, code[i + 3]});
+        i += len;
+    }
+    return true;
+}
+
 // ---- shared input/output block fallback ----
 // The Arm driver (r44p1, Mali-G615) mis-compiles a shader whose input and output interface variables share one
 // Block struct type (the renderer's rect/quad list passthrough tessellation evaluation shader declares gl_in[] and
@@ -1941,6 +2054,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
         if (d->ioFixed.fetch_add(1, std::memory_order_relaxed) == 0)
             Log("I/O block fallback: a Block type shared by input and output variables split in two (first "
                 "shader; the Arm driver draws nothing with it: rect/quad list passes)");
+    }
+    std::vector<uint32_t> noClip;
+    if (ClipFixOn() && DropClipCullOutputs(copy.pCode, copy.codeSize / 4, !d->clipDistanceOk, !d->cullDistanceOk, noClip)) {
+        fixed = std::move(noClip);
+        copy.pCode = fixed.data();
+        copy.codeSize = fixed.size() * 4;
+        const uint32_t n = d->clipDropped.fetch_add(1, std::memory_order_relaxed);
+        if (n == 0)
+            Log("clip distance fallback: gl_ClipDistance/gl_CullDistance outputs made private (no "
+                "shaderClipDistance/shaderCullDistance on this driver: the GPU hangs on them); first shader");
     }
     const VkResult r = d->CreateShaderModule(device, &copy, alloc, out);
     static const char* spvDir = std::getenv("BONFIRE_MALI_SPV_DIR"); // diagnosis: every module as given
@@ -3045,6 +3168,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         d->CmdCopyBufferToImage2KHR =
             reinterpret_cast<PFN_vkCmdCopyBufferToImage2>(gdpa(*out, "vkCmdCopyBufferToImage2KHR"));
         d->physical = pd;
+        {
+            VkPhysicalDeviceFeatures have{};
+            inst->GetFeatures(pd, &have);
+            d->clipDistanceOk = have.shaderClipDistance, d->cullDistanceOk = have.shaderCullDistance;
+        }
         {
             VkPhysicalDeviceProperties2 pp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
             inst->GetProperties2(pd, &pp);
