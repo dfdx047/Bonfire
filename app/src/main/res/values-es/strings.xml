@@ -12,7 +12,6 @@
     <string name="bonfire_ds3_title">DARK SOULS III</string>
     <string name="bonfire_status_needs_aot">Falta el código nativo (AOT)</string>
     <string name="bonfire_status_wrong_game">Archivos de otro juego</string>
-    <string name="bonfire_cover_settings">Ajustes</string>
     <string name="bonfire_not_ready_text_ds3">Faltan los archivos de %1$s (dump de PS4) o el código nativo (libbbaot.so). En Juegos, elige la carpeta del juego e importa el AOT.</string>
     <string name="bonfire_status_ready">Listo para iniciar</string>
     <string name="bonfire_status_import">Toca INICIAR para importar</string>

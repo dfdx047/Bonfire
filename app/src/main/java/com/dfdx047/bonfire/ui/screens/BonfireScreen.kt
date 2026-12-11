@@ -45,7 +45,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -213,8 +212,8 @@ private fun coverStatus(game: SoulsGame, info: GameInstallInfo?): String = when 
  * Tela principal "Fogueira":
  * - Tres capas (DS1, DS2, DS3) vivas e visiveis: lado a lado na horizontal, empilhadas na vertical (a selecionada
  *   ganha mais altura). A selecionada da um saltozinho, ganha brilho e um contorno; as outras seguem visiveis.
- * - Toque: tocar numa capa seleciona; tocar de novo na capa selecionada inicia. A engrenagem "Ajustes" da capa
- *   selecionada abre as configuracoes daquele jogo num toque.
+ * - Toque: tocar numa capa seleciona; tocar de novo na capa selecionada inicia. INICIAR, CONFIGURACOES (do jogo
+ *   selecionado) e SAIR funcionam com um toque direto.
  * - Controle: LB/RB e D-Pad trocam de capa, A inicia, X abre os ajustes do jogo, Y as conquistas; D-Pad para baixo
  *   leva ao menu (INICIAR/CONFIGURACOES/SAIR) e para cima volta para as capas.
  */
@@ -591,8 +590,6 @@ fun BonfireScreen(
                         hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.55f,
                         titleSize = titleSize,
                         subSize = subSize,
-                        showKeyHint = gamepadMode,
-                        onSettings = onSettings,
                         modifier = Modifier.weight(weights[i]),
                     )
                 }
@@ -616,8 +613,6 @@ fun BonfireScreen(
                             hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.45f,
                             titleSize = titleSize,
                             subSize = subSize,
-                            showKeyHint = gamepadMode,
-                            onSettings = onSettings,
                             modifier = Modifier.padding(top = if (i == 0) (if (compact) 46.dp else 56.dp) else 12.dp),
                         )
                     }
@@ -920,8 +915,6 @@ private fun TitleBlock(
     hopPx: Float,
     titleSize: TextUnit,
     subSize: TextUnit,
-    showKeyHint: Boolean,
-    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -973,64 +966,8 @@ private fun TitleBlock(
             textAlign = TextAlign.Center,
             maxLines = 1,
         )
-        // Ajustes do jogo num toque, so na capa selecionada (no controle: X)
-        if (active) {
-            Spacer(Modifier.height(8.dp))
-            CoverSettingsChip(showKeyHint = showKeyHint, onClick = onSettings)
-        }
     }
 }
-
-@Composable
-private fun CoverSettingsChip(showKeyHint: Boolean, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (pressed) Color(0xE6261910) else Color(0xA6120E0B), RoundedCornerShape(999.dp))
-            .border(1.dp, if (pressed) BonfireColors.Ember else BonfireColors.StoneBorder.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Settings,
-            contentDescription = null,
-            tint = BonfireColors.Ember,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = stringResource(R.string.bonfire_cover_settings).uppercase(),
-            style = BonfireMenuStyle.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
-            color = if (pressed) BonfireColors.EmberHover else BonfireColors.Parchment,
-            maxLines = 1,
-        )
-        if (showKeyHint) {
-            Box(
-                modifier = Modifier
-                    .background(Color(0xFF281F18), RoundedCornerShape(4.dp))
-                    .border(0.5.dp, BonfireColors.StoneBorder, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            ) {
-                Text(
-                    text = "X",
-                    color = BonfireColors.EmberHover,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
 
 @Composable
 private fun BonfireMenuItem(
@@ -1055,7 +992,7 @@ private fun BonfireMenuItem(
                 RoundedCornerShape(8.dp),
             )
             .border(
-                width = if (focused) 1.25.dp else 0.dp,
+                width = if (focused) 1.75.dp else 0.dp,
                 color = if (focused) BonfireColors.Ember else Color.Transparent,
                 shape = RoundedCornerShape(8.dp),
             )
