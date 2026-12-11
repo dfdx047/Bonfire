@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +55,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -67,6 +69,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -77,13 +80,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dfdx047.bonfire.R
 import com.dfdx047.bonfire.data.AchievementsCatalog
 import com.dfdx047.bonfire.data.GameInstallInfo
+import com.dfdx047.bonfire.data.InstallStatus
 import com.dfdx047.bonfire.data.SoulsGame
 import com.dfdx047.bonfire.ui.CompactNavLegend
 import com.dfdx047.bonfire.ui.GamepadAction
@@ -172,12 +179,44 @@ private fun rememberParallaxTilt(): State<Offset> {
     return state
 }
 
+/** Um painel de capa da Fogueira: os tres jogos usam o mesmo componente e os mesmos efeitos. */
+private data class CoverSpec(
+    val game: SoulsGame,
+    val art: Int,
+    val title: Int,
+    val subtitle: Int,
+)
+
+private val COVERS = listOf(
+    CoverSpec(SoulsGame.DS1, R.drawable.art_ds1, R.string.bonfire_ds1_title, R.string.port_subtitle),
+    CoverSpec(SoulsGame.DS2, R.drawable.art_ds2, R.string.bonfire_ds2_title, R.string.port_subtitle),
+    CoverSpec(SoulsGame.DS3, R.drawable.art_ds3, R.string.bonfire_ds3_title, R.string.port_subtitle_ps4),
+)
+
+/** Capa da home que representa o jogo (o DS1 de PC usa a capa do DS1). */
+private fun coverIndexOf(game: SoulsGame): Int = when (game) {
+    SoulsGame.DS1, SoulsGame.DS1_PC -> 0
+    SoulsGame.DS2 -> 1
+    SoulsGame.DS3 -> 2
+}
+
+/** Linha de estado da capa, a partir do estado real da instalacao (no DS3: dump do PS4 + libbbaot.so). */
+@Composable
+private fun coverStatus(game: SoulsGame, info: GameInstallInfo?): String = when {
+    info?.ready == true -> stringResource(R.string.bonfire_status_ready)
+    info?.status == InstallStatus.WRONG_GAME -> stringResource(R.string.bonfire_status_wrong_game)
+    game == SoulsGame.DS3 && info?.status == InstallStatus.PARTIAL -> stringResource(R.string.bonfire_status_needs_aot)
+    else -> stringResource(R.string.bonfire_status_import)
+}
+
 /**
  * Tela principal "Fogueira":
- * - Ambas as capas ficam vivas e claramente visiveis; ao alternar, a capa selecionada da um saltozinho
- *   suave para cima e ganha destaque caloroso enquanto a outra continua visivel normalmente.
- * - Botao compacto de Perfil/Conquistas no topo direito abre as conquistas do jogo selecionado.
- * - Navegacao automatica por controle (D-Pad/Stick/LB/RB/A/B/X/Y/Start) e toque, com legenda compacta.
+ * - Tres capas (DS1, DS2, DS3) vivas e visiveis: lado a lado na horizontal, empilhadas na vertical (a selecionada
+ *   ganha mais altura). A selecionada da um saltozinho, ganha brilho e um contorno; as outras seguem visiveis.
+ * - Toque: tocar numa capa seleciona; tocar de novo na capa selecionada inicia. A engrenagem "Ajustes" da capa
+ *   selecionada abre as configuracoes daquele jogo num toque.
+ * - Controle: LB/RB e D-Pad trocam de capa, A inicia, X abre os ajustes do jogo, Y as conquistas; D-Pad para baixo
+ *   leva ao menu (INICIAR/CONFIGURACOES/SAIR) e para cima volta para as capas.
  */
 @Composable
 fun BonfireScreen(
@@ -194,105 +233,8 @@ fun BonfireScreen(
     onExit: () -> Unit,
 ) {
     var focus by remember { mutableStateOf(BonfireFocus.COVERS) }
-
-    val ds1Active = selected == SoulsGame.DS1 || selected == SoulsGame.DS1_PC
-    val ds2Active = selected == SoulsGame.DS2
-    val ds3Active = selected == SoulsGame.DS3
-    val order = listOf(SoulsGame.DS1, SoulsGame.DS2, SoulsGame.DS3)
-    val cur = order.indexOf(if (selected == SoulsGame.DS1_PC) SoulsGame.DS1 else selected).coerceAtLeast(0)
-
-    // Saltozinho elastico para cima ao escolher cada jogo (mantem leve elevacao enquanto ativo)
-    val ds1Hop = remember { Animatable(if (ds1Active) -8f else 0f) }
-    val ds2Hop = remember { Animatable(if (ds2Active) -8f else 0f) }
-
-    LaunchedEffect(selected) {
-        if (selected == SoulsGame.DS1 || selected == SoulsGame.DS1_PC) {
-            ds1Hop.animateTo(-18f, tween(95, easing = FastOutSlowInEasing))
-            ds1Hop.animateTo(
-                -8f,
-                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            )
-        } else {
-            ds1Hop.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
-        }
-    }
-    LaunchedEffect(selected) {
-        if (selected == SoulsGame.DS2) {
-            ds2Hop.animateTo(-18f, tween(95, easing = FastOutSlowInEasing))
-            ds2Hop.animateTo(
-                -8f,
-                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            )
-        } else {
-            ds2Hop.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
-        }
-    }
-
-    // Navegacao completa por controle na Fogueira
-    LaunchedEffect(gamepadEvents, selected, dialogsOpen) {
-        gamepadEvents.collect { action ->
-            if (dialogsOpen) return@collect
-            when (action) {
-                GamepadAction.L1 -> onSelect(order[(cur + order.size - 1) % order.size])
-                GamepadAction.R1 -> onSelect(order[(cur + 1) % order.size])
-                GamepadAction.Y -> onProfile()
-                GamepadAction.X -> onSettings()
-                GamepadAction.START -> onStart()
-                GamepadAction.LEFT -> when (focus) {
-                    BonfireFocus.COVERS -> onSelect(SoulsGame.DS1)
-                    BonfireFocus.SETTINGS -> focus = BonfireFocus.START
-                    BonfireFocus.EXIT -> focus = BonfireFocus.SETTINGS
-                    BonfireFocus.START -> focus = BonfireFocus.EXIT
-                    BonfireFocus.PROFILE -> onSelect(SoulsGame.DS1)
-                }
-                GamepadAction.RIGHT -> when (focus) {
-                    BonfireFocus.COVERS -> onSelect(SoulsGame.DS2)
-                    BonfireFocus.START -> focus = BonfireFocus.SETTINGS
-                    BonfireFocus.SETTINGS -> focus = BonfireFocus.EXIT
-                    BonfireFocus.EXIT -> focus = BonfireFocus.START
-                    BonfireFocus.PROFILE -> onSelect(SoulsGame.DS2)
-                }
-                GamepadAction.DOWN -> when (focus) {
-                    BonfireFocus.PROFILE -> focus = BonfireFocus.COVERS
-                    BonfireFocus.COVERS -> focus = BonfireFocus.START
-                    else -> Unit
-                }
-                GamepadAction.UP -> when (focus) {
-                    BonfireFocus.START, BonfireFocus.SETTINGS, BonfireFocus.EXIT -> focus = BonfireFocus.COVERS
-                    BonfireFocus.COVERS -> focus = BonfireFocus.PROFILE
-                    BonfireFocus.PROFILE -> Unit
-                }
-                GamepadAction.CONFIRM -> when (focus) {
-                    BonfireFocus.COVERS, BonfireFocus.START -> onStart()
-                    BonfireFocus.PROFILE -> onProfile()
-                    BonfireFocus.SETTINGS -> onSettings()
-                    BonfireFocus.EXIT -> onExit()
-                }
-                GamepadAction.BACK -> {
-                    if (focus != BonfireFocus.COVERS) {
-                        focus = BonfireFocus.COVERS
-                    } else {
-                        onExit()
-                    }
-                }
-            }
-        }
-    }
-
-    val ds1Scale by animateFloatAsState(
-        if (ds1Active) 1.11f else 1.06f,
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "s1",
-    )
-    val ds2Scale by animateFloatAsState(
-        if (ds2Active) 1.11f else 1.06f,
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "s2",
-    )
-    val ds1Lit by animateFloatAsState(if (ds1Active) 1.0f else 0.0f, tween(140), label = "l1")
-    val ds2Lit by animateFloatAsState(if (ds2Active) 1.0f else 0.0f, tween(140), label = "l2")
-    val ds1TitleAlpha by animateFloatAsState(if (ds1Active) 1.0f else 0.80f, tween(120), label = "o1")
-    val ds2TitleAlpha by animateFloatAsState(if (ds2Active) 1.0f else 0.80f, tween(120), label = "o2")
+    val cur = coverIndexOf(selected)
+    val n = COVERS.size
 
     val inf = rememberInfiniteTransition(label = "bonfire")
     val glowPulse by inf.animateFloat(
@@ -327,8 +269,27 @@ fun BonfireScreen(
     val fgOffsetX = with(density) { (-px * 6.dp.toPx()) }
     val fgOffsetY = with(density) { (-py * 3.5.dp.toPx()) }
 
-    val ds1HopPx = with(density) { ds1Hop.value.dp.toPx() }
-    val ds2HopPx = with(density) { ds2Hop.value.dp.toPx() }
+    // Estado animado de cada capa: saltozinho, zoom, brilho, opacidade do titulo e peso (altura no retrato)
+    val anims = COVERS.mapIndexed { i, _ -> rememberCoverAnim(active = i == cur) }
+
+    // O coletor do controle nao reinicia a cada troca de capa (um reinicio perdia o toque seguinte): le o estado atual
+    val curNow by rememberUpdatedState(cur)
+    val onSelectNow by rememberUpdatedState(onSelect)
+    val onStartNow by rememberUpdatedState(onStart)
+    val onProfileNow by rememberUpdatedState(onProfile)
+    val onSettingsNow by rememberUpdatedState(onSettings)
+    val onExitNow by rememberUpdatedState(onExit)
+
+    fun selectIndex(i: Int) = onSelectNow(COVERS[i].game)
+    fun move(delta: Int, wrap: Boolean) {
+        val c = curNow
+        val next = if (wrap) (c + delta + n) % n else (c + delta).coerceIn(0, n - 1)
+        if (next != c) selectIndex(next)
+    }
+    fun tapCover(i: Int) {
+        focus = BonfireFocus.COVERS
+        if (i == cur) onStart() else selectIndex(i)
+    }
 
     BoxWithConstraints(
         Modifier
@@ -338,64 +299,101 @@ fun BonfireScreen(
         val landscape = maxWidth >= maxHeight
         val compact = minOf(maxWidth, maxHeight) < 420.dp
 
-        // 1. Camada de fundo: ambas as capas bem visiveis; a selecionada salta suavemente para cima e brilha
-        if (landscape) {
-            Row(Modifier.fillMaxSize()) {
-                HalfArtPane(
-                    drawableRes = R.drawable.art_ds1,
-                    verticalBias = 0f,
-                    scale = ds1Scale,
-                    lit = ds1Lit,
-                    hopPx = ds1HopPx,
-                    focusRing = gamepadMode && focus == BonfireFocus.COVERS && ds1Active,
-                    parallaxX = bgOffsetX,
-                    parallaxY = bgOffsetY,
-                    onClick = { onSelect(SoulsGame.DS1) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-                HalfArtPane(
-                    drawableRes = R.drawable.art_ds2,
-                    verticalBias = 0f,
-                    scale = ds2Scale,
-                    lit = ds2Lit,
-                    hopPx = ds2HopPx,
-                    focusRing = gamepadMode && focus == BonfireFocus.COVERS && ds2Active,
-                    parallaxX = bgOffsetX,
-                    parallaxY = bgOffsetY,
-                    onClick = { onSelect(SoulsGame.DS2) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                HalfArtPane(
-                    drawableRes = R.drawable.art_ds1,
-                    verticalBias = -0.06f,
-                    scale = ds1Scale,
-                    lit = ds1Lit,
-                    hopPx = ds1HopPx,
-                    focusRing = gamepadMode && focus == BonfireFocus.COVERS && ds1Active,
-                    parallaxX = bgOffsetX,
-                    parallaxY = bgOffsetY,
-                    onClick = { onSelect(SoulsGame.DS1) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                HalfArtPane(
-                    drawableRes = R.drawable.art_ds2,
-                    verticalBias = -0.06f,
-                    scale = ds2Scale,
-                    lit = ds2Lit,
-                    hopPx = ds2HopPx,
-                    focusRing = gamepadMode && focus == BonfireFocus.COVERS && ds2Active,
-                    parallaxX = bgOffsetX,
-                    parallaxY = bgOffsetY,
-                    onClick = { onSelect(SoulsGame.DS2) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+        // Navegacao completa por controle na Fogueira (no retrato as capas estao empilhadas: cima/baixo tambem as
+        // percorrem antes de chegar ao perfil ou ao menu)
+        LaunchedEffect(gamepadEvents, dialogsOpen, landscape) {
+            gamepadEvents.collect { action ->
+                if (dialogsOpen) return@collect
+                val onMenu = focus == BonfireFocus.START || focus == BonfireFocus.SETTINGS || focus == BonfireFocus.EXIT
+                when (action) {
+                    GamepadAction.L1 -> { focus = BonfireFocus.COVERS; move(-1, wrap = true) }
+                    GamepadAction.R1 -> { focus = BonfireFocus.COVERS; move(+1, wrap = true) }
+                    GamepadAction.Y -> onProfileNow()
+                    GamepadAction.X -> onSettingsNow()
+                    GamepadAction.START -> onStartNow()
+                    GamepadAction.LEFT -> when (focus) {
+                        BonfireFocus.COVERS -> move(-1, wrap = false)
+                        BonfireFocus.PROFILE -> focus = BonfireFocus.COVERS
+                        BonfireFocus.START -> focus = BonfireFocus.EXIT
+                        BonfireFocus.SETTINGS -> focus = BonfireFocus.START
+                        BonfireFocus.EXIT -> focus = BonfireFocus.SETTINGS
+                    }
+                    GamepadAction.RIGHT -> when (focus) {
+                        BonfireFocus.COVERS -> move(+1, wrap = false)
+                        BonfireFocus.PROFILE -> focus = BonfireFocus.COVERS
+                        BonfireFocus.START -> focus = BonfireFocus.SETTINGS
+                        BonfireFocus.SETTINGS -> focus = BonfireFocus.EXIT
+                        BonfireFocus.EXIT -> focus = BonfireFocus.START
+                    }
+                    GamepadAction.DOWN -> when {
+                        focus == BonfireFocus.PROFILE -> focus = BonfireFocus.COVERS
+                        focus == BonfireFocus.COVERS && !landscape && curNow < n - 1 -> move(+1, wrap = false)
+                        focus == BonfireFocus.COVERS -> focus = BonfireFocus.START
+                        else -> Unit
+                    }
+                    GamepadAction.UP -> when {
+                        onMenu -> focus = BonfireFocus.COVERS
+                        focus == BonfireFocus.COVERS && !landscape && curNow > 0 -> move(-1, wrap = false)
+                        focus == BonfireFocus.COVERS -> focus = BonfireFocus.PROFILE
+                        else -> Unit
+                    }
+                    GamepadAction.CONFIRM -> when (focus) {
+                        BonfireFocus.COVERS, BonfireFocus.START -> onStartNow()
+                        BonfireFocus.PROFILE -> onProfileNow()
+                        BonfireFocus.SETTINGS -> onSettingsNow()
+                        BonfireFocus.EXIT -> onExitNow()
+                    }
+                    GamepadAction.BACK -> {
+                        if (focus != BonfireFocus.COVERS) focus = BonfireFocus.COVERS else onExitNow()
+                    }
+                }
             }
         }
 
-        // 2. Camada media: vinheta equilibrada + divisoria + halo da fogueira + espada espiral + brasas
+        val coversFocused = gamepadMode && focus == BonfireFocus.COVERS
+        // No retrato a capa selecionada ganha mais altura; na horizontal as tres tem a mesma largura
+        val weights = anims.map { if (landscape) 1f else it.weight }
+        val totalWeight = weights.sum()
+
+        // 1. Camada de fundo: as tres capas bem visiveis; a selecionada salta suavemente para cima e brilha
+        if (landscape) {
+            Row(Modifier.fillMaxSize()) {
+                for (i in COVERS.indices) {
+                    HalfArtPane(
+                        drawableRes = COVERS[i].art,
+                        verticalBias = 0f,
+                        anim = anims[i],
+                        selected = i == cur,
+                        focusRing = coversFocused && i == cur,
+                        glowPulse = glowPulse,
+                        parallaxX = bgOffsetX,
+                        parallaxY = bgOffsetY,
+                        onClick = { tapCover(i) },
+                        modifier = Modifier.weight(weights[i]).fillMaxHeight(),
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                for (i in COVERS.indices) {
+                    HalfArtPane(
+                        drawableRes = COVERS[i].art,
+                        verticalBias = -0.55f,
+                        anim = anims[i],
+                        selected = i == cur,
+                        focusRing = coversFocused && i == cur,
+                        glowPulse = glowPulse,
+                        parallaxX = bgOffsetX,
+                        parallaxY = bgOffsetY,
+                        onClick = { tapCover(i) },
+                        modifier = Modifier.weight(weights[i]).fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        // 2. Camada media: vinheta equilibrada + divisorias + halo da fogueira + espada espiral + brasas
+        val cuts = (1 until n).map { k -> weights.take(k).sum() / totalWeight }
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -422,40 +420,43 @@ fun BonfireScreen(
                 ),
             )
 
-            // Divisoria central
-            if (landscape) {
-                val divW = 2.5.dp.toPx()
-                drawRect(
-                    color = Color.Black,
-                    topLeft = Offset(w * 0.5f - divW * 0.85f, 0f),
-                    size = Size(divW * 1.7f, h),
-                )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Black,
-                            0.55f to Color(0xFF1A120C),
-                            1.0f to BonfireColors.Cinder,
+            // Divisorias entre as capas
+            for (f in cuts) {
+                if (landscape) {
+                    val divW = 2.5.dp.toPx()
+                    val x = w * f
+                    drawRect(
+                        color = Color.Black,
+                        topLeft = Offset(x - divW * 0.85f, 0f),
+                        size = Size(divW * 1.7f, h),
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black,
+                                0.55f to Color(0xFF1A120C),
+                                1.0f to BonfireColors.Cinder,
+                            ),
                         ),
-                    ),
-                    topLeft = Offset(w * 0.5f - divW * 0.5f, 0f),
-                    size = Size(divW, h),
-                )
-            } else {
-                val divH = 2.5.dp.toPx()
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Black,
-                            0.35f to Color(0xFF1A120C),
-                            0.50f to BonfireColors.Cinder,
-                            0.65f to Color(0xFF1A120C),
-                            1.0f to Color.Black,
+                        topLeft = Offset(x - divW * 0.5f, 0f),
+                        size = Size(divW, h),
+                    )
+                } else {
+                    val divH = 2.5.dp.toPx()
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black,
+                                0.35f to Color(0xFF1A120C),
+                                0.50f to BonfireColors.Cinder,
+                                0.65f to Color(0xFF1A120C),
+                                1.0f to Color.Black,
+                            ),
                         ),
-                    ),
-                    topLeft = Offset(0f, h * 0.5f - divH * 0.5f),
-                    size = Size(w, divH),
-                )
+                        topLeft = Offset(0f, h * f - divH * 0.5f),
+                        size = Size(w, divH),
+                    )
+                }
             }
 
             // Halo da fogueira
@@ -541,15 +542,31 @@ fun BonfireScreen(
             }
         }
 
-        // 3. Camada frontal: Titulos + Subtitulos (acompanham o saltozinho da capa selecionada)
-        val titleSize = when {
+        // 3. Camada frontal: Titulos + Subtitulos (acompanham o saltozinho da capa selecionada). Os tres titulos
+        // usam o mesmo tamanho, o maior que faz "DARK SOULS III" caber na capa mais estreita.
+        val baseTitle = when {
             landscape && compact -> 25.sp
             landscape -> 36.sp
             else -> 30.sp
         }
         val subSize = if (compact) 14.sp else 18.sp
-        val ds1Info = installs[SoulsGame.DS1]
-        val ds2Info = installs[SoulsGame.DS2]
+        val narrowest = if (landscape) maxWidth / n else maxWidth
+        val titles = COVERS.map { stringResource(it.title) }
+        val subtitles = COVERS.map { stringResource(it.subtitle) }
+        val measurer = rememberTextMeasurer()
+        val titleSize = remember(narrowest, baseTitle, density, titles) {
+            val avail = with(density) { (narrowest - 24.dp - 8.dp).toPx() }
+            val widest = titles.maxOf { t ->
+                measurer.measure(
+                    AnnotatedString(t),
+                    style = BonfireTitleStyle.copy(fontSize = baseTitle),
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width.toFloat()
+            }
+            if (widest <= avail) baseTitle else (baseTitle.value * avail / widest * 0.98f).sp
+        }
+        val statusTexts = COVERS.map { coverStatus(it.game, installs[it.game]) }
 
         val fgModifier = Modifier.graphicsLayer {
             translationX = fgOffsetX
@@ -561,30 +578,24 @@ fun BonfireScreen(
                 fgModifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = if (compact) 42.dp else 54.dp),
+                    .padding(top = if (compact) 48.dp else 64.dp),
             ) {
-                TitleBlock(
-                    title = stringResource(R.string.bonfire_ds1_title),
-                    subtitle = stringResource(R.string.port_subtitle),
-                    statusText = if (ds1Info?.ready == true) stringResource(R.string.bonfire_status_ready) else null,
-                    active = ds1Active,
-                    alpha = ds1TitleAlpha,
-                    hopPx = ds1HopPx * 0.55f,
-                    titleSize = titleSize,
-                    subSize = subSize,
-                    modifier = Modifier.weight(1f),
-                )
-                TitleBlock(
-                    title = stringResource(R.string.bonfire_ds2_title),
-                    subtitle = stringResource(R.string.port_subtitle),
-                    statusText = if (ds2Info?.ready == true) stringResource(R.string.bonfire_status_ready) else null,
-                    active = ds2Active,
-                    alpha = ds2TitleAlpha,
-                    hopPx = ds2HopPx * 0.55f,
-                    titleSize = titleSize,
-                    subSize = subSize,
-                    modifier = Modifier.weight(1f),
-                )
+                for (i in COVERS.indices) {
+                    TitleBlock(
+                        title = titles[i],
+                        subtitle = subtitles[i],
+                        statusText = statusTexts[i],
+                        ready = installs[COVERS[i].game]?.ready == true,
+                        active = i == cur,
+                        alpha = anims[i].titleAlpha,
+                        hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.55f,
+                        titleSize = titleSize,
+                        subSize = subSize,
+                        showKeyHint = gamepadMode,
+                        onSettings = onSettings,
+                        modifier = Modifier.weight(weights[i]),
+                    )
+                }
             }
         } else {
             Column(
@@ -592,67 +603,26 @@ fun BonfireScreen(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    TitleBlock(
-                        title = stringResource(R.string.bonfire_ds1_title),
-                        subtitle = stringResource(R.string.port_subtitle),
-                        statusText = if (ds1Info?.ready == true) stringResource(R.string.bonfire_status_ready) else null,
-                        active = ds1Active,
-                        alpha = ds1TitleAlpha,
-                        hopPx = ds1HopPx * 0.45f,
-                        titleSize = titleSize,
-                        subSize = subSize,
-                        modifier = Modifier.padding(top = 14.dp),
-                    )
-                }
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    TitleBlock(
-                        title = stringResource(R.string.bonfire_ds2_title),
-                        subtitle = stringResource(R.string.port_subtitle),
-                        statusText = if (ds2Info?.ready == true) stringResource(R.string.bonfire_status_ready) else null,
-                        active = ds2Active,
-                        alpha = ds2TitleAlpha,
-                        hopPx = ds2HopPx * 0.45f,
-                        titleSize = titleSize,
-                        subSize = subSize,
-                        modifier = Modifier.padding(top = 14.dp),
-                    )
+                for (i in COVERS.indices) {
+                    Box(Modifier.weight(weights[i]).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        // A primeira capa fica sob o botao PERFIL: o titulo desce para nao colidir com ele
+                        TitleBlock(
+                            title = titles[i],
+                            subtitle = subtitles[i],
+                            statusText = statusTexts[i],
+                            ready = installs[COVERS[i].game]?.ready == true,
+                            active = i == cur,
+                            alpha = anims[i].titleAlpha,
+                            hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.45f,
+                            titleSize = titleSize,
+                            subSize = subSize,
+                            showKeyHint = gamepadMode,
+                            onSettings = onSettings,
+                            modifier = Modifier.padding(top = if (i == 0) (if (compact) 46.dp else 56.dp) else 12.dp),
+                        )
+                    }
                 }
             }
-        }
-
-        // 3b. Dark Souls III (runtime do DS3 Recomp): pilula no centro, sobre a divisoria; selecionado, escurece as capas do
-        // DS1/DS2 e mostra o titulo no centro.
-        val ds3Dim by animateFloatAsState(if (ds3Active) 0.62f else 0f, tween(160), label = "d3")
-        if (ds3Dim > 0.01f) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = ds3Dim)))
-        }
-        if (ds3Active) {
-            val ds3Info = installs[SoulsGame.DS3]
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
-                TitleBlock(
-                    title = stringResource(R.string.ds3_title),
-                    subtitle = "PS4 · DS3 Recomp",
-                    statusText = if (ds3Info?.ready == true) stringResource(R.string.bonfire_status_ready) else null,
-                    active = true,
-                    alpha = 1f,
-                    hopPx = 0f,
-                    titleSize = titleSize,
-                    subSize = subSize,
-                    modifier = Modifier.padding(bottom = 150.dp),
-                )
-            }
-        }
-        Row(
-            Modifier
-                .align(Alignment.Center)
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (ds3Active) Color(0xE6261910) else Color(0xBF120E0B), RoundedCornerShape(999.dp))
-                .border(if (ds3Active) 1.5.dp else 1.dp, if (ds3Active) BonfireColors.Ember else BonfireColors.StoneBorder.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-                .clickable { onSelect(if (ds3Active) SoulsGame.DS1 else SoulsGame.DS3) }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text("DARK SOULS III", color = if (ds3Active) BonfireColors.Ember else Color(0xFFE8D6BA), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 4. Botao compacto de Perfil / Conquistas no topo direito (abre direto no jogo selecionado)
@@ -715,6 +685,45 @@ fun BonfireScreen(
         }
     }
 }
+
+private class CoverAnim(
+    val hop: Float,
+    val scale: Float,
+    val lit: Float,
+    val titleAlpha: Float,
+    val weight: Float,
+)
+
+@Composable
+private fun rememberCoverAnim(active: Boolean): CoverAnim {
+    // Saltozinho elastico para cima ao escolher o jogo (mantem leve elevacao enquanto ativo)
+    val hop = remember { Animatable(if (active) -8f else 0f) }
+    LaunchedEffect(active) {
+        if (active) {
+            hop.animateTo(-18f, tween(95, easing = FastOutSlowInEasing))
+            hop.animateTo(
+                -8f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            )
+        } else {
+            hop.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
+        }
+    }
+    val scale by animateFloatAsState(
+        if (active) 1.11f else 1.06f,
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "scale",
+    )
+    val lit by animateFloatAsState(if (active) 1.0f else 0.0f, tween(140), label = "lit")
+    val titleAlpha by animateFloatAsState(if (active) 1.0f else 0.80f, tween(120), label = "title")
+    val weight by animateFloatAsState(
+        if (active) 1.45f else 1.0f,
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "weight",
+    )
+    return CoverAnim(hop.value, scale, lit, titleAlpha, weight)
+}
+
 
 @Composable
 private fun ProfileAchievementButton(
@@ -806,16 +815,18 @@ private fun ProfileAchievementButton(
 private fun HalfArtPane(
     drawableRes: Int,
     verticalBias: Float,
-    scale: Float,
-    lit: Float,
-    hopPx: Float,
+    anim: CoverAnim,
+    selected: Boolean,
     focusRing: Boolean,
+    glowPulse: Float,
     parallaxX: Float,
     parallaxY: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Ambas as capas ficam vivas e visiveis; a selecionada ganha leve realce de brilho/saturacao e salto para cima
+    val lit = anim.lit
+    val hopPx = with(LocalDensity.current) { anim.hop.dp.toPx() }
+    // Todas as capas ficam vivas e visiveis; a selecionada ganha leve realce de brilho/saturacao e salto para cima
     val filter = remember(lit) {
         val sat = 0.84f + 0.22f * lit
         val bri = 0.80f + 0.24f * lit
@@ -851,8 +862,8 @@ private fun HalfArtPane(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    scaleX = anim.scale
+                    scaleY = anim.scale
                     translationX = parallaxX
                     translationY = parallaxY + hopPx
                 },
@@ -874,12 +885,26 @@ private fun HalfArtPane(
                     ),
             )
         }
-        if (focusRing) {
+        // Contorno da capa selecionada: discreto no toque; no controle, com foco nas capas, mais forte e pulsando
+        if (selected) {
+            val ring = if (focusRing) 0.62f + 0.30f * glowPulse else 0.38f
             Box(
                 Modifier
                     .fillMaxSize()
-                    .border(2.dp, BonfireColors.Ember.copy(alpha = 0.65f)),
+                    .border(if (focusRing) 3.dp else 1.5.dp, BonfireColors.Ember.copy(alpha = ring * lit.coerceAtLeast(0.3f))),
             )
+            if (focusRing) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(3.dp)
+                        .border(
+                            6.dp,
+                            Brush.verticalGradient(listOf(BonfireColors.Ember.copy(alpha = 0.16f * lit), Color.Transparent)),
+                            RectangleShape,
+                        ),
+                )
+            }
         }
     }
 }
@@ -888,12 +913,15 @@ private fun HalfArtPane(
 private fun TitleBlock(
     title: String,
     subtitle: String,
-    statusText: String?,
+    statusText: String,
+    ready: Boolean,
     active: Boolean,
     alpha: Float,
     hopPx: Float,
-    titleSize: androidx.compose.ui.unit.TextUnit,
-    subSize: androidx.compose.ui.unit.TextUnit,
+    titleSize: TextUnit,
+    subSize: TextUnit,
+    showKeyHint: Boolean,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -917,6 +945,7 @@ private fun TitleBlock(
             color = if (active) BonfireColors.EmberHover else BonfireColors.Parchment,
             textAlign = TextAlign.Center,
             maxLines = 1,
+            softWrap = false,
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -927,17 +956,81 @@ private fun TitleBlock(
             ),
             color = BonfireColors.WarmText,
             textAlign = TextAlign.Center,
+            maxLines = 1,
         )
-        if (statusText != null) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (active) "✦ $statusText ✦" else "✦ $statusText",
-                style = BonfireSubtitleStyle.copy(fontSize = 13.sp),
-                color = if (active) BonfireColors.EmberHover else BonfireColors.Ash,
-            )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = if (active) "✦ $statusText ✦" else "✦ $statusText",
+            style = BonfireSubtitleStyle.copy(
+                fontSize = 13.sp,
+                shadow = Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 8f),
+            ),
+            color = when {
+                active && ready -> BonfireColors.EmberHover
+                active -> BonfireColors.Parchment
+                else -> BonfireColors.Ash
+            },
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+        // Ajustes do jogo num toque, so na capa selecionada (no controle: X)
+        if (active) {
+            Spacer(Modifier.height(8.dp))
+            CoverSettingsChip(showKeyHint = showKeyHint, onClick = onSettings)
         }
     }
 }
+
+@Composable
+private fun CoverSettingsChip(showKeyHint: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (pressed) Color(0xE6261910) else Color(0xA6120E0B), RoundedCornerShape(999.dp))
+            .border(1.dp, if (pressed) BonfireColors.Ember else BonfireColors.StoneBorder.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Settings,
+            contentDescription = null,
+            tint = BonfireColors.Ember,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = stringResource(R.string.bonfire_cover_settings).uppercase(),
+            style = BonfireMenuStyle.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
+            color = if (pressed) BonfireColors.EmberHover else BonfireColors.Parchment,
+            maxLines = 1,
+        )
+        if (showKeyHint) {
+            Box(
+                modifier = Modifier
+                    .background(Color(0xFF281F18), RoundedCornerShape(4.dp))
+                    .border(0.5.dp, BonfireColors.StoneBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = "X",
+                    color = BonfireColors.EmberHover,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun BonfireMenuItem(

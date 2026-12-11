@@ -9,6 +9,12 @@
     <string name="bonfire_exit">SAIR</string>
     <string name="bonfire_ds1_title">DARK SOULS</string>
     <string name="bonfire_ds2_title">DARK SOULS II</string>
+    <string name="port_subtitle_ps4">Port do PS4</string>
+    <string name="bonfire_ds3_title">DARK SOULS III</string>
+    <string name="bonfire_status_needs_aot">Falta o código nativo (AOT)</string>
+    <string name="bonfire_status_wrong_game">Arquivos de outro jogo</string>
+    <string name="bonfire_cover_settings">Ajustes</string>
+    <string name="bonfire_not_ready_text_ds3">Faltam os arquivos de %1$s (dump do PS4) ou o código nativo (libbbaot.so). Em Jogos, escolha a pasta do jogo e importe o AOT.</string>
     <string name="bonfire_status_ready">Pronto para iniciar</string>
     <string name="bonfire_status_import">Toque em INICIAR para importar</string>
     <string name="bonfire_status_native_wip">Base do port em construção</string>

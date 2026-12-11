@@ -348,7 +348,14 @@ fun LauncherApp(
         AlertDialog(
             onDismissRequest = { showNotImported = false },
             title = { Text(stringResource(R.string.bonfire_not_ready_title, vm.selectedGame.displayName)) },
-            text = { Text(stringResource(R.string.bonfire_not_ready_text, vm.selectedGame.displayName)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (vm.selectedGame.isPs4) R.string.bonfire_not_ready_text_ds3 else R.string.bonfire_not_ready_text,
+                        vm.selectedGame.displayName,
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showNotImported = false
