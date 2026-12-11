@@ -1,0 +1,85 @@
+From 7d8d9ed41ec73df8428a0b6f316c6df5b25d92ce Mon Sep 17 00:00:00 2001
+From: lab <lab@local>
+Date: Fri, 11 Dec 2026 00:47:42 +0000
+Subject: [PATCH] bonfire: memoria do jogo num arquivo (BB_GUEST_MEMORY_DIR) em
+ vez do memfd
+
+No Mi A3 (3,6 GB de RAM, zram de 3 GB) as paginas do memfd so podiam ir para a zram, que enchia no
+carregamento do mundo do DS3, e o lmkd matava o jogo. Com BB_GUEST_MEMORY_DIR=<dir> o pool vira um
+arquivo sem nome (O_TMPFILE, ou um nome apagado logo) nesse diretorio: as paginas sao de arquivo e o
+kernel as devolve ao armazenamento. Sem a variavel, o memfd como antes. No arquivo nao ha consulta de
+buracos (SEEK_DATA/SEEK_HOLE): no f2fs paginas escritas pelo mmap podem parecer buraco.
+
+Validacao: Mi A3, DS3 v0.2 saves: carregamento do Cemiterio sem morte do lmkd (MemAvailable ~800 MB
+no mundo, antes ~150 MB e morte).
+---
+ src/runtime_memory.c | 36 ++++++++++++++++++++++++++++++++++--
+ 1 file changed, 34 insertions(+), 2 deletions(-)
+
+diff --git a/src/runtime_memory.c b/src/runtime_memory.c
+index d480e69..7828e4d 100644
+--- a/src/runtime_memory.c
++++ b/src/runtime_memory.c
+@@ -213,10 +213,41 @@ static int host_prot(int prot) {
+     /* GPU read/write bits (0x10/0x20) need host access for the future GPU backend. */
+     return ((prot & 0x11) ? PROT_READ : 0) | ((prot & 0x22) ? PROT_WRITE|PROT_READ : 0) | ((prot & 4) ? PROT_EXEC|PROT_READ : 0);
+ }
++/* Bonfire (Mi A3, 3.6 GB): BB_GUEST_MEMORY_DIR=<dir> backs the pool with an unnamed file there
++ * (O_TMPFILE; a named one unlinked at once where the filesystem has none) instead of the memfd.
++ * Its pages are file pages: the kernel writes the ones left alone back to storage and frees the
++ * RAM, where the memfd's could only go to zram. On a phone whose zram (3 GB) fills during DS3's
++ * world load, lmkd killed the game every time; the file has no such limit (the storage holds what
++ * the game touched, freed when the process ends). Unset or unusable: the memfd, as before.
++ * Hole lookups (lseek SEEK_DATA/SEEK_HOLE) are off on the file: f2fs may report pages written through the
++ * mapping and not yet given a block as holes (DS3 in the Cemetery of Ash: 954 MiB of copies skipped as never
++ * written, against 42 with the memfd). All of it is data, as a precaution. */
++static int pool_is_file;
++static int pool_file(void) {
++    const char *dir=getenv("BB_GUEST_MEMORY_DIR");
++    if (!dir || !*dir) return -1;
++    int fd=open(dir,O_TMPFILE|O_RDWR|O_CLOEXEC,0600);
++    const char *how="an unnamed file (O_TMPFILE)";
++    if (fd<0) {
++        char path[PATH_MAX];
++        if (snprintf(path,sizeof(path),"%s/bb-guest-memory.XXXXXX",dir)<(int)sizeof(path)) {
++            fd=mkostemp(path,O_CLOEXEC);
++            if (fd>=0) unlink(path);
++        }
++        how="a file unlinked at once";
++    }
++    if (fd<0) printf("Guest memory: BB_GUEST_MEMORY_DIR=%s unusable (%s): the memfd\n",dir,strerror(errno));
++    else {
++        pool_is_file=1;
++        printf("Guest memory: backed by %s in %s (BB_GUEST_MEMORY_DIR), not the memfd; no hole lookups\n",how,dir);
++    }
++    return fd;
++}
+ /* Direct memory occupies [0,POOL_SIZE) of the memfd, flexible memory [POOL_SIZE,+FLEX_SPAN). */
+ static int pool(void) {
+     if (pool_fd>=0) return 0;
+-    pool_fd=memfd_create("bb-guest-memory", MFD_CLOEXEC);
++    pool_fd=pool_file();
++    if (pool_fd<0) pool_fd=memfd_create("bb-guest-memory", MFD_CLOEXEC);
+     if (pool_fd<0 || ftruncate(pool_fd,(off_t)(POOL_SIZE+FLEX_SPAN))) return -1;
+     void *view=mmap(NULL,POOL_SIZE+FLEX_SPAN,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_NORESERVE,pool_fd,0);
+     if (view==MAP_FAILED) return -1;
+@@ -1173,7 +1204,7 @@ static uint64_t hole_data_run(void) {
+ }
+ uint64_t runtime_memory_hole_run(uintptr_t address, uint64_t size, int *hole) {
+     *hole=0;
+-    if (!size || pool_fd<0 || chunk_alloc || atomic_load_explicit(&home_pages,memory_order_relaxed)) return 0;
++    if (!size || pool_fd<0 || pool_is_file || chunk_alloc || atomic_load_explicit(&home_pages,memory_order_relaxed)) return 0;
+     read_lock();
+     const size_t i=vma_index(address);
+     const int ok=i<vma_count && vmas[i].start<=address && address<vmas[i].end &&
+@@ -1926,6 +1957,7 @@ static void dmabuf_sync(int fd, int end) {
+  * without committing them in the memfd, and are written as zeros: a dma-buf is not always cleared. */
+ static void copy_granule(unsigned char *dst, uint64_t gs, uint64_t len) {
+     const uint64_t ge=gs+len;
++    if (pool_is_file) { memcpy(dst,backing_base+gs,len); return; } /* no hole lookups on the file (pool_file) */
+     for (uint64_t at=gs;at<ge;) {
+         const off_t data=lseek(pool_fd,(off_t)at,SEEK_DATA);
+         if (data<0 && errno!=ENXIO) { memcpy(dst+(at-gs),backing_base+at,ge-at); return; }
+-- 
+2.56.1
+
