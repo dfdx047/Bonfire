@@ -38,7 +38,9 @@
 // Diagnosis only: BONFIRE_MALI_TRACE=1 (pipelines, uploads), BONFIRE_MALI_SPV_DIR=<dir> (every module as given),
 // BONFIRE_MALI_DUMP_DIR=<dir> (render pass attachments), BONFIRE_MALI_MARKS=1 (a GPU mark around each copy,
 // clear, dispatch and pass; the last one the GPU wrote is printed at VK_ERROR_DEVICE_LOST) or =2 (also after
-// each draw: passes are split), BONFIRE_MALI_BC_DECODE=0 (BC uploads dropped), BONFIRE_MALI_ROBUST=1.
+// each draw: passes are split), BONFIRE_MALI_BC_DECODE=0 (BC uploads dropped), BONFIRE_MALI_ROBUST=1/0,
+// BONFIRE_MALI_GPUTIME=1 (GPU time per pass/dispatch/copy kind, 2 s in every 12; the order of the G-buffer
+// command buffer), BONFIRE_MALI_MAX_ANISO=<n>.
 
 #include <vulkan/vulkan.h>
 
@@ -57,6 +59,10 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <cctype>
 #include <deque>
 #include <vector>
 
@@ -216,6 +222,7 @@ VKAPI_ATTR VkResult VKAPI_CALL NoopSetLoaderData(void*, void*) { return VK_SUCCE
 
 const char* DumpDir();
 bool Marks();
+bool GpuTime();
 bool DrawMarks();
 struct DeviceData;
 void Mark(DeviceData* d, VkCommandBuffer cb, const char* fmt, ...);
@@ -430,6 +437,10 @@ struct ViewRec {
     uint32_t mip, layer;
 };
 struct PassCopy;
+struct TsSpan {
+    std::string label;
+    uint32_t begin, end;
+};
 struct CbState {
     VkCommandPool cmdPool = VK_NULL_HANDLE;
     // GPU marks with BONFIRE_MALI_MARKS=2
@@ -438,6 +449,10 @@ struct CbState {
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkDeviceSize indexOffset = 0;
     int indexType = 0;
+    // GPU time (BONFIRE_MALI_GPUTIME=1)
+    VkQueryPool tsPool = VK_NULL_HANDLE;
+    uint32_t tsUsed = 0;
+    std::vector<TsSpan> spans;
     // pass dump (BONFIRE_MALI_DUMP_DIR)
     bool dumping = false, passSuspends = false, markSuspends = false;
     std::vector<std::pair<VkImageView, VkImageLayout>> passViews;
@@ -479,7 +494,8 @@ struct DeviceData {
     X(BindImageMemory) X(MapMemory) X(CmdBindPipeline) X(CmdDispatch) X(CmdCopyBufferToImage) X(CmdCopyImage)         \
     X(CmdCopyImageToBuffer) X(DestroyPipeline) X(QueueWaitIdle) X(UnmapMemory) X(CmdCopyBuffer) X(CmdClearColorImage)    \
     X(CmdClearDepthStencilImage) X(CmdUpdateBuffer) X(CmdBlitImage) X(CmdDispatchIndirect) X(CmdDraw) X(CmdDrawIndexed) \
-    X(CmdDrawIndirect) X(CmdDrawIndexedIndirect) X(CmdBindIndexBuffer)
+    X(CmdDrawIndirect) X(CmdDrawIndexedIndirect) X(CmdBindIndexBuffer) X(CreateQueryPool) X(DestroyQueryPool)      \
+    X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)
 #define BM_MEMBER(name) PFN_vk##name name = nullptr;
     BM_DEVICE_FUNCS(BM_MEMBER)
 #undef BM_MEMBER
@@ -514,6 +530,11 @@ struct DeviceData {
     uint32_t markSeq = 0;
     std::vector<std::string> markText;
     std::atomic<bool> markReported{false};
+    std::mutex tsMtx;
+    std::map<std::string, std::pair<double, uint64_t>> tsAgg;
+    double tsWindowStart = 0, tsWindowEnd = 0, tsPeriodNs = 1;
+    std::vector<TsSpan> tsBiggest;
+    double tsBiggestMs = 0;
     std::unordered_map<VkPipeline, std::string> pipelineDesc;
     PFN_vkCmdDrawIndirectCount CmdDrawIndirectCount = nullptr, CmdDrawIndirectCountKHR = nullptr;
     PFN_vkCmdDrawIndexedIndirectCount CmdDrawIndexedIndirectCount = nullptr, CmdDrawIndexedIndirectCountKHR = nullptr;
@@ -2266,6 +2287,197 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool poo
     d->FreeCommandBuffers(device, pool, n, cbs);
 }
 
+// BONFIRE_MALI_MAX_ANISO=<n>: samplers' anisotropy capped at n (1: off), a test of texture bandwidth.
+VKAPI_ATTR VkResult VKAPI_CALL CreateSamplerCapped(VkDevice device, const VkSamplerCreateInfo* ci,
+                                                   const VkAllocationCallbacks* alloc, VkSampler* out) {
+    DeviceData* d = FindDevice(device);
+    static const float cap = [] {
+        const char* e = std::getenv("BONFIRE_MALI_MAX_ANISO");
+        return e && *e ? std::max(1.0f, float(std::atof(e))) : 0.0f;
+    }();
+    VkSamplerCreateInfo c = *ci;
+    if (cap > 0 && c.anisotropyEnable && c.maxAnisotropy > cap) {
+        c.maxAnisotropy = cap;
+        if (cap <= 1.0f) c.anisotropyEnable = VK_FALSE;
+    }
+    return d->CreateSampler(device, &c, alloc, out);
+}
+
+// ---- GPU time per pass (diagnosis) ----
+// BONFIRE_MALI_GPUTIME=1: timestamps around each dynamic rendering pass, dispatch, copy, clear and fill (the
+// points of the GPU marks), per command buffer. For 2 s in every 12, each submission is waited for and its spans
+// summed by kind; at the end of the window the kinds that took the most GPU time are logged (ms per second).
+bool GpuTime() {
+    static const bool on = [] {
+        const char* e = std::getenv("BONFIRE_MALI_GPUTIME");
+        return e && *e == '1';
+    }();
+    return on;
+}
+
+constexpr uint32_t kTsPerCb = 4096;
+
+std::string SpanLabel(const char* text) {
+    std::string s(text);
+    if (s.rfind("pass ", 0) == 0) {
+        const size_t v = s.find(" (view0");
+        const bool depth = s.find("depth view 0x0") == std::string::npos;
+        return s.substr(0, v) + (depth ? " + depth" : "");
+    }
+    if (s.rfind("dispatch", 0) == 0) {
+        const size_t p = s.find("pipeline ");
+        const size_t sp = s.find(' ', 9);
+        return s.substr(0, sp) + (p != std::string::npos ? " " + s.substr(p) : std::string());
+    }
+    const size_t comma = s.find(',');
+    if (comma != std::string::npos) s.resize(comma);
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        if (s[i] == '0' && i + 1 < s.size() && s[i + 1] == 'x') {
+            out += '*';
+            i += 2;
+            while (i < s.size() && std::isxdigit(static_cast<unsigned char>(s[i]))) ++i;
+        } else {
+            out += s[i++];
+        }
+    }
+    return out;
+}
+
+// Caller holds no lock.
+void TimeSpan(DeviceData* d, VkCommandBuffer cb, const char* text) {
+    const bool before = std::strncmp(text, "before ", 7) == 0;
+    const bool after = std::strncmp(text, "after", 5) == 0;
+    if (!before && !after) return;
+    uint32_t idx;
+    VkQueryPool pool;
+    {
+        std::lock_guard l(d->mtx);
+        auto& st = d->cbs[cb];
+        if (!st.tsPool || st.tsUsed + 1 > kTsPerCb) return;
+        if (before) {
+            st.spans.push_back({SpanLabel(text + 7), st.tsUsed, UINT32_MAX});
+        } else {
+            auto it = std::find_if(st.spans.rbegin(), st.spans.rend(), [](const TsSpan& s) { return s.end == UINT32_MAX; });
+            if (it == st.spans.rend()) return;
+            it->end = st.tsUsed;
+        }
+        idx = st.tsUsed++;
+        pool = st.tsPool;
+    }
+    d->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, idx);
+}
+
+void TimeBegin(DeviceData* d, VkCommandBuffer cb) { // after vkBeginCommandBuffer
+    if (!GpuTime()) return;
+    VkQueryPool pool;
+    {
+        std::lock_guard l(d->mtx);
+        auto& st = d->cbs[cb];
+        if (!st.tsPool) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0, VK_QUERY_TYPE_TIMESTAMP, kTsPerCb};
+            if (d->CreateQueryPool(d->device, &qi, nullptr, &st.tsPool) != VK_SUCCESS) st.tsPool = VK_NULL_HANDLE;
+        }
+        st.tsUsed = 0;
+        st.spans.clear();
+        pool = st.tsPool;
+        if (!pool) return;
+        st.spans.push_back({"(whole command buffer)", 0, UINT32_MAX});
+        st.tsUsed = 1;
+    }
+    d->CmdResetQueryPool(cb, pool, 0, kTsPerCb);
+    d->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 0);
+}
+
+void TimeEnd(DeviceData* d, VkCommandBuffer cb) { // before vkEndCommandBuffer
+    if (!GpuTime()) return;
+    uint32_t idx;
+    VkQueryPool pool;
+    {
+        std::lock_guard l(d->mtx);
+        auto& st = d->cbs[cb];
+        if (!st.tsPool || st.spans.empty() || st.tsUsed >= kTsPerCb) return;
+        st.spans.front().end = idx = st.tsUsed++;
+        pool = st.tsPool;
+    }
+    d->CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, idx);
+}
+
+void TimeAfterSubmit(DeviceData* d, VkQueue queue, const std::vector<VkCommandBuffer>& cbs) {
+    if (!GpuTime()) return;
+    using Clock = std::chrono::steady_clock;
+    static const Clock::time_point start = Clock::now();
+    const double t = std::chrono::duration<double>(Clock::now() - start).count();
+    const double phase = std::fmod(t, 12.0);
+    std::lock_guard l(d->tsMtx);
+    if (phase >= 2.0 || t < 12.0) {
+        if (!d->tsAgg.empty()) {
+            const double secs = d->tsWindowEnd - d->tsWindowStart;
+            std::vector<std::pair<std::string, std::pair<double, uint64_t>>> v(d->tsAgg.begin(), d->tsAgg.end());
+            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.first > b.second.first; });
+            Log("GPU time over %.2f s (ms of GPU per second; count per second):", secs);
+            for (size_t i = 0; i < v.size() && i < 40; ++i)
+                Log("  %8.1f ms/s  %6.1f/s  %s", v[i].second.first / secs, v[i].second.second / secs, v[i].first.c_str());
+            d->tsAgg.clear();
+            // The order of the command buffer with the most G-buffer pass time (runs of one kind folded).
+            std::string seq;
+            std::string last;
+            uint32_t run = 0;
+            auto flush = [&] {
+                if (!run) return;
+                char t[16] = "";
+                if (run > 1) std::snprintf(t, sizeof(t), " x%u", run);
+                seq += last + t + " | ";
+            };
+            for (const TsSpan& sp : d->tsBiggest) {
+                if (sp.label == "(whole command buffer)") continue;
+                if (sp.label == last) {
+                    ++run;
+                    continue;
+                }
+                flush();
+                last = sp.label, run = 1;
+            }
+            flush();
+            for (size_t at = 0; at < seq.size(); at += 900) Log("  order: %s", seq.substr(at, 900).c_str());
+            d->tsBiggest.clear();
+            d->tsBiggestMs = 0;
+        }
+        return;
+    }
+    if (d->tsAgg.empty()) d->tsWindowStart = t;
+    d->tsWindowEnd = t;
+    d->QueueWaitIdle(queue);
+    std::vector<uint64_t> ts(kTsPerCb);
+    for (VkCommandBuffer cb : cbs) {
+        std::vector<TsSpan> spans;
+        VkQueryPool pool;
+        uint32_t used;
+        {
+            std::lock_guard l2(d->mtx);
+            auto it = d->cbs.find(cb);
+            if (it == d->cbs.end() || !it->second.tsPool) continue;
+            spans = it->second.spans;
+            pool = it->second.tsPool;
+            used = it->second.tsUsed;
+        }
+        if (!used) continue;
+        if (d->GetQueryPoolResults(d->device, pool, 0, used, used * 8, ts.data(), 8,
+                                   VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) != VK_SUCCESS)
+            continue;
+        double passMs = 0;
+        for (const TsSpan& s : spans) {
+            if (s.end == UINT32_MAX || s.end >= used) continue;
+            const double ms = double(ts[s.end] - ts[s.begin]) * d->tsPeriodNs * 1e-6;
+            if (s.label.rfind("pass 640x360, 5", 0) == 0) passMs += ms;
+            auto& a = d->tsAgg[s.label];
+            a.first += ms;
+            a.second += 1;
+        }
+        if (passMs > d->tsBiggestMs) d->tsBiggestMs = passMs, d->tsBiggest = spans;
+    }
+}
+
 // ---- GPU marks (diagnosis) ----
 // BONFIRE_MALI_MARKS=1: around every copy, clear, fill, blit, dispatch and dynamic rendering pass the layer records
 // a full barrier and a vkCmdFillBuffer of a sequence number into a host-visible buffer; at a device loss (a submit
@@ -2302,12 +2514,14 @@ void MarksInit(DeviceData* d) {
 }
 
 void Mark(DeviceData* d, VkCommandBuffer cb, const char* fmt, ...) {
-    if (!Marks() || !d->markBuf) return;
+    if (!(Marks() && d->markBuf) && !GpuTime()) return;
     char text[1536];
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
+    if (GpuTime()) TimeSpan(d, cb, text);
+    if (!Marks() || !d->markBuf) return;
     uint32_t seq;
     {
         std::lock_guard l(d->markMtx);
@@ -2601,12 +2815,12 @@ void DumpBeginLocked(DeviceData* d, CbState& st) {
 
 void BeginRenderingCommon(PFN_vkCmdBeginRendering next, VkCommandBuffer cb, const VkRenderingInfo* ri) {
     DeviceData* d = FindDevice(cb);
-    if (Marks() && !(ri->flags & VK_RENDERING_RESUMING_BIT))
+    if ((Marks() || GpuTime()) && !(ri->flags & VK_RENDERING_RESUMING_BIT))
         Mark(d, cb, "before pass %ux%u, %u colours (view0 %p), depth view %p", ri->renderArea.extent.width,
              ri->renderArea.extent.height, ri->colorAttachmentCount,
              ri->colorAttachmentCount ? (void*)ri->pColorAttachments[0].imageView : nullptr,
              ri->pDepthAttachment ? (void*)ri->pDepthAttachment->imageView : nullptr);
-    if (Marks()) {
+    if (Marks() || GpuTime()) {
         std::lock_guard l(d->mtx);
         d->cbs[cb].markSuspends = (ri->flags & VK_RENDERING_SUSPENDING_BIT) != 0;
     }
@@ -2647,7 +2861,7 @@ void EndRenderingCommon(PFN_vkCmdEndRendering next, VkCommandBuffer cb) {
     DeviceData* d = FindDevice(cb);
     DrawMarksPassEnd(d, cb);
     next(cb);
-    if (Marks()) {
+    if (Marks() || GpuTime()) {
         bool suspends;
         {
             std::lock_guard l(d->mtx);
@@ -2764,11 +2978,12 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSu
     const VkResult r = d->QueueSubmit(queue, n, si, fence);
     if (r == VK_ERROR_DEVICE_LOST) MarksReportLost(d);
 
-    if (DumpDir() && r == VK_SUCCESS) {
+    if ((DumpDir() || GpuTime()) && r == VK_SUCCESS) {
         std::vector<VkCommandBuffer> cbs;
         for (uint32_t i = 0; i < n; ++i)
             for (uint32_t k = 0; k < si[i].commandBufferCount; ++k) cbs.push_back(si[i].pCommandBuffers[k]);
-        DumpAfterSubmit(d, queue, cbs);
+        if (DumpDir()) DumpAfterSubmit(d, queue, cbs);
+        TimeAfterSubmit(d, queue, cbs);
     }
     return r;
 }
@@ -2778,12 +2993,13 @@ VkResult QueueSubmit2Common(PFN_vkQueueSubmit2 next, VkQueue queue, uint32_t n, 
     const VkResult r = next(queue, n, si, fence);
     if (r == VK_ERROR_DEVICE_LOST) MarksReportLost(d);
 
-    if (DumpDir() && r == VK_SUCCESS) {
+    if ((DumpDir() || GpuTime()) && r == VK_SUCCESS) {
         std::vector<VkCommandBuffer> cbs;
         for (uint32_t i = 0; i < n; ++i)
             for (uint32_t k = 0; k < si[i].commandBufferInfoCount; ++k)
                 cbs.push_back(si[i].pCommandBufferInfos[k].commandBuffer);
-        DumpAfterSubmit(d, queue, cbs);
+        if (DumpDir()) DumpAfterSubmit(d, queue, cbs);
+        TimeAfterSubmit(d, queue, cbs);
     }
     return r;
 }
@@ -2802,7 +3018,15 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb, const VkCo
         if (it != d->cbs.end()) RecycleLocked(d, it->second);
         if (DumpDir()) DumpBeginLocked(d, d->cbs[cb]);
     }
-    return d->BeginCommandBuffer(cb, bi);
+    const VkResult r = d->BeginCommandBuffer(cb, bi);
+    if (r == VK_SUCCESS && !(bi->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) TimeBegin(d, cb);
+    return r;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cb) {
+    DeviceData* d = FindDevice(cb);
+    TimeEnd(d, cb);
+    return d->EndCommandBuffer(cb);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb, VkCommandBufferResetFlags f) {
@@ -3134,9 +3358,14 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
                     want->depthClamp, have.depthClamp, want->dualSrcBlend, have.dualSrcBlend, want->logicOp,
                     have.logicOp, want->multiViewport, have.multiViewport);
         }
-        // BONFIRE_MALI_ROBUST=1: robustBufferAccess forced on (a test: out-of-bounds buffer reads fault on Mali).
+        // BONFIRE_MALI_ROBUST=1: robustBufferAccess forced on, =0 forced off (tests).
         const char* robustEnv = std::getenv("BONFIRE_MALI_ROBUST");
         const bool forceRobust = robustEnv && *robustEnv == '1';
+        if (robustEnv && *robustEnv == '0') {
+            if (f2) f2->features.robustBufferAccess = VK_FALSE;
+            else if (copy.pEnabledFeatures) features1.robustBufferAccess = VK_FALSE;
+            Log("features: robustBufferAccess forced off (BONFIRE_MALI_ROBUST=0)");
+        }
         const VkBool32 robustAsked = f2 ? f2->features.robustBufferAccess
                                         : (copy.pEnabledFeatures ? copy.pEnabledFeatures->robustBufferAccess : VK_FALSE);
         Log("features: robustBufferAccess asked %u%s", robustAsked, forceRobust ? ", forced on (BONFIRE_MALI_ROBUST=1)" : "");
@@ -3178,6 +3407,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
             inst->GetProperties2(pd, &pp);
             d->maxSsboRange = pp.properties.limits.maxStorageBufferRange;
             d->maxTexelElements = pp.properties.limits.maxTexelBufferElements;
+            d->tsPeriodNs = pp.properties.limits.timestampPeriod;
             Log("limits: maxStorageBufferRange %u, maxUniformBufferRange %u, maxTexelBufferElements %u",
                 pp.properties.limits.maxStorageBufferRange, pp.properties.limits.maxUniformBufferRange,
                 pp.properties.limits.maxTexelBufferElements);
@@ -3376,6 +3606,7 @@ const DeviceFn kDeviceFns[] = {
     {"vkAllocateCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(AllocateCommandBuffers), false},
     {"vkFreeCommandBuffers", reinterpret_cast<PFN_vkVoidFunction>(FreeCommandBuffers), false},
     {"vkBeginCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(BeginCommandBuffer), false},
+    {"vkEndCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(EndCommandBuffer), false},
     {"vkResetCommandBuffer", reinterpret_cast<PFN_vkVoidFunction>(ResetCommandBuffer), false},
     {"vkResetCommandPool", reinterpret_cast<PFN_vkVoidFunction>(ResetCommandPool), false},
     {"vkDestroyCommandPool", reinterpret_cast<PFN_vkVoidFunction>(DestroyCommandPool), false},
@@ -3404,6 +3635,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice device, VkImageView v, cons
 
 // The GPU marks' hooks: only with BONFIRE_MALI_MARKS=1.
 const DeviceFn kMarkFns[] = {
+    {"vkCreateSampler", reinterpret_cast<PFN_vkVoidFunction>(CreateSamplerCapped), false},
     {"vkCmdCopyBuffer", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBuffer), false},
     {"vkCmdCopyBuffer2", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBuffer2), false},
     {"vkCmdCopyBuffer2KHR", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBuffer2), false},
@@ -3453,10 +3685,10 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
     if (!d->active) return next;
     for (const auto& f : kDeviceFns)
         if (std::strcmp(f.name, name) == 0) return (next || f.always) ? f.fn : nullptr;
-    if (DumpDir() || Marks())
+    if (DumpDir() || Marks() || GpuTime())
         for (const auto& f : kDumpFns)
             if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
-    if (Marks())
+    if (Marks() || GpuTime() || std::getenv("BONFIRE_MALI_MAX_ANISO"))
         for (const auto& f : kMarkFns)
             if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
     if (DrawMarks())
