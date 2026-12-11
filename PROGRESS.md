@@ -2,6 +2,24 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Pausa a pedido do desenvolvedor (2026-12-11, branch dev/bonfire-0.5, HEAD 026685b)
+
+- **Relatórios completos:** `relatorios/2026-12-11_estado-geral-e-pendencias.md` (tudo, aparelhos, issues, como
+  retomar) e `relatorios/2026-12-11_ds3-mali-camada-vulkan.md` (camada Mali).
+- **DS3:** Odin 3 jogável a 1080p60 pelo Bonfire. Poco (Mali-G615) com imagem correta do título ao mundo, mas a
+  11–12 FPS, limitado pela GPU; o Poco marcou 90 °C durante as medições, então é preciso medir de novo em frio.
+  RG Cube sem teste. Mi A3 a 3–4 FPS, com imagem errada.
+- **Launcher:** três capas (DS1/DS2/DS3); INICIAR, CONFIGURAÇÕES e SAIR funcionam por toque e por controle.
+- **Pendentes:**
+  - Poco a 30 FPS;
+  - glifos e barra de brilho no Mali;
+  - RG Cube;
+  - recompilar a camada antes do APK e testar o DS3 pelo Bonfire no Poco;
+  - decisão sobre o Mi A3;
+  - issue #14 nova (overlay do DS1 no DeX).
+- **Sem push e sem release** até o DS3 ficar jogável e a launcher estar completa. Nenhum jogo ficou rodando nos
+  aparelhos.
+
 ## Atualização — Sprint final v0.6.0 autônoma (2026-12-10, branch dev/bonfire-0.5)
 
 - **Release:** `APK/versao-jogavel/Bonfire-v0.6.0.apk` (0.6.0/14, mesma chave, sha256 `51e73510…`), instalado com
