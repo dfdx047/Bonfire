@@ -90,3 +90,11 @@ As capturas estão em `build/lab/ds3/bonfire/shots/`. O backup dos saves do Odin
 - AOT: com o SHA errado, a importação recusa e o AOT instalado fica intacto. Com o `image_hash` de outro eboot, a importação agora já mostra o erro. Capturas em `build/lab/ds3/bonfire/shots/147,153`.
 - Boot: título em ~13,5 s a quente, não 35 s. Mais de 11 s são do próprio jogo (inicialização e logos que não pulam). O script caiu de 0,9 s para 0,37 s.
 - "Resolução de saída" não está na tela: Gráficos > DS3 mostra só "Saída: 1920x1080". DS1 PC e DS2 abrem no Odin 3.
+
+## Mi A3 (Snapdragon 665, Adreno 610 + Turnip, 3,6 GB; 2026-12-10)
+
+- 1 FPS na criação: GPU. A prévia do personagem renderiza a 784x784 fixos, ~2x por quadro. O cs `57719986` (luzes em tiles) usa 25 KiB de LDS, e o A610 tem 16 KiB: o recompilador põe o LDS num SSBO com atômicos globais (~96 ms por despacho). Os light shafts custam ~68 ms. Com `DS3_SKIP_SHADERS=cs:57719986,ps:ed447dd4` só para passar, a criação chega a ~2 FPS. Save "Ashen" (Knight) no slot 1.
+- Mundo: o lmkd matava o jogo no carregamento (memfd só vai para a zram). Correção: memória do jogo em arquivo (`BB_GUEST_MEMORY_DIR`, `patches/ds3/0004`, `tools/ds3/guest_memfile` para o v0.2). Com isso o Cemitério carrega: MemAvailable ~800 MB no mundo, antes ~150 MB e morte.
+- Configuração: `tools/ds3/mia3_lowram.sh` (`--undo` desfaz).
+- Desempenho no mundo (640x360, sem upscaler): ~3–4 FPS, GPU ~270–280 ms/quadro. G-buffer ~70 ms, cs `57719986` 33 ms, sombras ~11 ms, passes 1080p ~20 ms. O GSR 2 custa +88 ms. 20 FPS não é alcançável no A610.
+- Imagem do mundo errada: só azul com as linhas de qualidade baixas (`build/lab/ds3/mia3/shots/j-world.png`, `k-world.png`) e preta com o padrão (`l-world*.png`). O título e os menus saem certos. Não é a consulta de buracos do arquivo, que foi tirada e a imagem continuou errada. A barreira com `UniformMemory` no SSBO do LDS (`build/lab/ds3/mia3/barrier-shmem-storage.diff`) deu device lost no carregamento 2 de 2 vezes, e por isso não entrou. Falta testar o mundo com o memfd e com o runtime sem a barreira.
