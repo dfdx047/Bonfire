@@ -5,10 +5,13 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import androidx.activity.compose.setContent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -38,15 +41,64 @@ class LauncherActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        setContent {
-            DarkSoulsTheme(themeMode = vm.themeMode, darkMode = vm.darkMode) {
-                LauncherApp(
-                    vm = vm,
-                    onHomeStateChanged = { onHome -> interceptDirectionsForHome = onHome },
-                    onExitApp = { finishAffinity() },
-                )
+        val compose = ComposeView(this).apply {
+            setContent {
+                DarkSoulsTheme(themeMode = vm.themeMode, darkMode = vm.darkMode) {
+                    LauncherApp(
+                        vm = vm,
+                        onHomeStateChanged = { onHome -> interceptDirectionsForHome = onHome },
+                        onExitApp = { finishAffinity() },
+                    )
+                }
             }
         }
+        setContentView(KeyFirstLayout(this, compose))
+    }
+
+    /**
+     * Depois de um toque a janela fica em modo toque, e o ViewRootImpl consome a primeira tecla de navegacao (D-Pad)
+     * so para sair desse modo: ela nem chegava ao dispatchKeyEvent e a Fogueira parecia ignorar o primeiro aperto do
+     * controle. Aqui, antes do IME (etapa anterior a essa), a propria view sai do modo toque e a tecla segue normal.
+     */
+    private class KeyFirstLayout(context: android.content.Context, private val content: View) : FrameLayout(context) {
+        init {
+            addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            // No modo toque o Compose perde o foco de view; este layout o recebe (filhos primeiro fora do modo toque) e
+            // assim fica na cadeia de foco por onde passa o dispatchKeyEventPreIme
+            isFocusableInTouchMode = true
+            descendantFocusability = FOCUS_AFTER_DESCENDANTS
+            defaultFocusHighlightEnabled = false
+        }
+
+        override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+            // Sai do modo toque aqui e devolve o foco ao Compose (se o proprio layout ficou com ele, por exemplo depois de
+            // trocar de tela, as teclas parariam nele e as opcoes nao receberiam o D-Pad)
+            if (event.action == KeyEvent.ACTION_DOWN && (isInTouchMode || isFocused) && isNavigationKey(event.keyCode)) {
+                content.requestFocusFromTouch()
+            }
+            return super.dispatchKeyEventPreIme(event)
+        }
+
+        private fun isNavigationKey(code: Int) = when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MOVE_HOME,
+            KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_SPACE,
+            -> true
+            else -> false
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) keepKeyFocus()
+    }
+
+    /** Garante uma view com foco (o KeyFirstLayout, no modo toque): sem foco nenhum, o preIme nao e chamado. */
+    private fun keepKeyFocus() {
+        if (window.decorView.findFocus() != null) return
+        val layout = findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? KeyFirstLayout ?: return
+        layout.requestFocus()
     }
 
     override fun onResume() {
@@ -70,7 +122,9 @@ class LauncherActivity : AppCompatActivity() {
         ) {
             vm.setGamepadMode(false)
         }
-        return super.dispatchTouchEvent(ev)
+        val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP) keepKeyFocus()
+        return handled
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
