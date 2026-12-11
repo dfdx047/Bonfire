@@ -37,6 +37,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -50,6 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -158,7 +162,8 @@ fun LauncherApp(
                             SoulsGame.DS3 -> SoulsGame.DS1
                         },
                     )
-                    GamepadAction.BACK -> if (!tab.main) tab = SettingsTab.MORE else route = LauncherRoute.HOME
+                    // No controle, B volta direto para a Fogueira (com o mesmo jogo em foco), de qualquer aba
+                    GamepadAction.BACK -> route = LauncherRoute.HOME
                     else -> Unit
                 }
             }
@@ -238,104 +243,116 @@ fun LauncherApp(
             val current = if (tab.main) tab else SettingsTab.MORE
             val mains = SettingsTab.entries.filter { it.main }
 
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbar) },
-                contentWindowInsets = WindowInsets.safeDrawing,
-                containerColor = MaterialTheme.colorScheme.background,
-                bottomBar = {
-                    if (!rail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            tonalElevation = 0.dp,
-                        ) {
-                            mains.forEach { t ->
-                                NavigationBarItem(
-                                    selected = t == current,
-                                    onClick = { tab = t },
-                                    icon = { Icon(t.icon, null) },
-                                    label = { Text(stringResource(t.title), maxLines = 1, softWrap = false) },
-                                    alwaysShowLabel = true,
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    ),
-                                )
+            // No controle, o foco das opcoes precisa saltar aos olhos: o estado de foco do ripple do Material vira uma
+            // camada ambar forte (o padrao, ~10% de branco, quase nao aparece no tema escuro)
+            val focusRipple = if (vm.gamepadMode) {
+                RippleConfiguration(
+                    color = MaterialTheme.colorScheme.primary,
+                    rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.34f, hoveredAlpha = 0.08f, pressedAlpha = 0.24f),
+                )
+            } else {
+                LocalRippleConfiguration.current
+            }
+            CompositionLocalProvider(LocalRippleConfiguration provides focusRipple) {
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbar) },
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    bottomBar = {
+                        if (!rail) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                tonalElevation = 0.dp,
+                            ) {
+                                mains.forEach { t ->
+                                    NavigationBarItem(
+                                        selected = t == current,
+                                        onClick = { tab = t },
+                                        icon = { Icon(t.icon, null) },
+                                        label = { Text(stringResource(t.title), maxLines = 1, softWrap = false) },
+                                        alwaysShowLabel = true,
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        ),
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-            ) { inner ->
-                Row(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(inner)
-                        .background(MaterialTheme.colorScheme.background),
-                ) {
-                    if (rail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            windowInsets = WindowInsets(0),
-                        ) {
-                            Spacer(Modifier.weight(1f))
-                            mains.forEach { t ->
-                                NavigationRailItem(
-                                    selected = t == current,
-                                    onClick = { tab = t },
-                                    icon = { Icon(t.icon, null) },
-                                    label = { Text(stringResource(t.title), maxLines = 1, softWrap = false) },
-                                    alwaysShowLabel = true,
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    ),
-                                )
+                    },
+                ) { inner ->
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(inner)
+                            .background(MaterialTheme.colorScheme.background),
+                    ) {
+                        if (rail) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                windowInsets = WindowInsets(0),
+                            ) {
+                                Spacer(Modifier.weight(1f))
+                                mains.forEach { t ->
+                                    NavigationRailItem(
+                                        selected = t == current,
+                                        onClick = { tab = t },
+                                        icon = { Icon(t.icon, null) },
+                                        label = { Text(stringResource(t.title), maxLines = 1, softWrap = false) },
+                                        alwaysShowLabel = true,
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        ),
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
                             }
-                            Spacer(Modifier.weight(1f))
                         }
-                    }
 
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        SettingsTopBar(
-                            tab = tab,
-                            selectedGame = vm.selectedGame,
-                            onSelectGame = vm::selectGame,
-                            onBack = { if (!tab.main) tab = SettingsTab.MORE else route = LauncherRoute.HOME },
-                        )
-                        BusyBar(vm.busy)
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            when (tab) {
-                                SettingsTab.GAMES -> if (vm.selectedGame == SoulsGame.DS3) {
-                                    com.dfdx047.bonfire.ui.screens.Ds3GamesScreen(vm)
-                                } else {
-                                    GamesScreen(vm)
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            SettingsTopBar(
+                                tab = tab,
+                                selectedGame = vm.selectedGame,
+                                onSelectGame = vm::selectGame,
+                                onBack = { if (!tab.main) tab = SettingsTab.MORE else route = LauncherRoute.HOME },
+                            )
+                            BusyBar(vm.busy)
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                when (tab) {
+                                    SettingsTab.GAMES -> if (vm.selectedGame == SoulsGame.DS3) {
+                                        com.dfdx047.bonfire.ui.screens.Ds3GamesScreen(vm)
+                                    } else {
+                                        GamesScreen(vm)
+                                    }
+                                    SettingsTab.GRAPHICS -> if (vm.selectedGame == SoulsGame.DS3) {
+                                        com.dfdx047.bonfire.ui.screens.Ds3SettingsScreen(vm)
+                                    } else {
+                                        PerformanceScreen(vm)
+                                    }
+                                    SettingsTab.CONTROLS -> ControlsScreen(vm)
+                                    SettingsTab.DRIVERS -> DriversScreen(vm)
+                                    SettingsTab.MORE -> MoreScreen { tab = it }
+                                    SettingsTab.SYSTEM -> SystemScreen(vm)
+                                    SettingsTab.DEBUG -> DebugScreen(vm)
+                                    SettingsTab.ABOUT -> AboutScreen(vm)
                                 }
-                                SettingsTab.GRAPHICS -> if (vm.selectedGame == SoulsGame.DS3) {
-                                    com.dfdx047.bonfire.ui.screens.Ds3SettingsScreen(vm)
-                                } else {
-                                    PerformanceScreen(vm)
+                                if (vm.gamepadMode) {
+                                    CompactNavLegend(
+                                        visible = true,
+                                        hints = listOf(
+                                            NavHint("LB/RB", stringResource(R.string.nav_hint_tab)),
+                                            NavHint("X", stringResource(R.string.nav_hint_game)),
+                                            NavHint("A", stringResource(R.string.nav_hint_select)),
+                                            NavHint("B", stringResource(R.string.cfg_back)),
+                                        ),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 6.dp),
+                                    )
                                 }
-                                SettingsTab.CONTROLS -> ControlsScreen(vm)
-                                SettingsTab.DRIVERS -> DriversScreen(vm)
-                                SettingsTab.MORE -> MoreScreen { tab = it }
-                                SettingsTab.SYSTEM -> SystemScreen(vm)
-                                SettingsTab.DEBUG -> DebugScreen(vm)
-                                SettingsTab.ABOUT -> AboutScreen(vm)
-                            }
-                            if (vm.gamepadMode) {
-                                CompactNavLegend(
-                                    visible = true,
-                                    hints = listOf(
-                                        NavHint("LB/RB", stringResource(R.string.nav_hint_tab)),
-                                        NavHint("X", stringResource(R.string.nav_hint_game)),
-                                        NavHint("A", stringResource(R.string.nav_hint_select)),
-                                        NavHint("B", stringResource(R.string.cfg_back)),
-                                    ),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 6.dp),
-                                )
                             }
                         }
                     }
