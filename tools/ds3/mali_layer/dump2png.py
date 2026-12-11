@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Bonfire Mali layer: converts the pass dumps (dNNNN_pPPP_aA_WxH_fFMT.raw, BONFIRE_MALI_DUMP_DIR) to PNG.
-# Usage: dump2png.py <dir>   (writes <name>.png next to each .raw; 8-bit RGBA/BGRA, A2B10G10R10, RGBA16F, R11G11B10F)
+# Usage: dump2png.py <dir>   (writes <name>.png next to each .raw; R8, 8-bit RGBA/BGRA, A2B10G10R10, RGBA16F, R11G11B10F)
 import glob, os, re, struct, sys, zlib
 
 def png(path, w, h, rgb):
@@ -23,7 +23,10 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], '*.raw'))):
     w, h, fmt = map(int, m.groups())
     d = open(f, 'rb').read()
     out = bytearray(w * h * 3)
-    if 37 <= fmt <= 57:  # RGBA8 / BGRA8 (44..50 BGRA)
+    if 9 <= fmt <= 15:  # R8 as grey
+        for i in range(w * h):
+            out[3 * i:3 * i + 3] = bytes((d[i],) * 3)
+    elif 37 <= fmt <= 57:  # RGBA8 / BGRA8 (44..50 BGRA)
         bgr = 44 <= fmt <= 50
         for i in range(w * h):
             r, g, b = d[4 * i], d[4 * i + 1], d[4 * i + 2]

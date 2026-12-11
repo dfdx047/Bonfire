@@ -33,6 +33,10 @@
 //    This is the mode the game process (bb-probe, a native child of the app) needs: the Android loader only
 //    discovers layers in an app process (GraphicsEnv layer paths) or on userdebug builds.
 // Environment: BONFIRE_MALI_LAYER=0 passes everything through; =force treats any driver as Arm (tests).
+// Diagnosis only: BONFIRE_MALI_TRACE=1 (pipelines, uploads), BONFIRE_MALI_SPV_DIR=<dir> (every module as given),
+// BONFIRE_MALI_DUMP_DIR=<dir> (render pass attachments), BONFIRE_MALI_MARKS=1 (a GPU mark around each copy,
+// clear, dispatch and pass; the last one the GPU wrote is printed at VK_ERROR_DEVICE_LOST) or =2 (also after
+// each draw: passes are split), BONFIRE_MALI_BC_DECODE=0 (BC uploads dropped), BONFIRE_MALI_ROBUST=1.
 
 #include <vulkan/vulkan.h>
 
@@ -45,13 +49,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <deque>
 #include <vector>
 
 #define BM_EXPORT extern "C" __attribute__((visibility("default")))
@@ -209,6 +213,10 @@ struct VvlInstanceLink {
 VKAPI_ATTR VkResult VKAPI_CALL NoopSetLoaderData(void*, void*) { return VK_SUCCESS; }
 
 const char* DumpDir();
+bool Marks();
+bool DrawMarks();
+struct DeviceData;
+void Mark(DeviceData* d, VkCommandBuffer cb, const char* fmt, ...);
 
 // ---- SPIR-V reflection: (set, binding) -> image dimension / numeric class ----
 enum Cls : uint8_t { kFloat = 0, kUint = 1, kSint = 2, kDepth = 3, kNumCls = 4 };
@@ -419,10 +427,17 @@ struct ViewRec {
     VkFormat format;
     uint32_t mip, layer;
 };
+struct PassCopy;
 struct CbState {
     VkCommandPool cmdPool = VK_NULL_HANDLE;
+    // GPU marks with BONFIRE_MALI_MARKS=2
+    std::shared_ptr<PassCopy> pass;
+    VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+    VkBuffer indexBuffer = VK_NULL_HANDLE;
+    VkDeviceSize indexOffset = 0;
+    int indexType = 0;
     // pass dump (BONFIRE_MALI_DUMP_DIR)
-    bool dumping = false, passSuspends = false;
+    bool dumping = false, passSuspends = false, markSuspends = false;
     std::vector<std::pair<VkImageView, VkImageLayout>> passViews;
     std::vector<std::pair<VkImageView, VkImageLayout>> passSampled; // dumped too, as attachments 8+
     std::vector<DumpJob> jobs;
@@ -460,7 +475,9 @@ struct DeviceData {
     X(CreateImage) X(DestroyImage) X(CreateImageView) X(DestroyImageView) X(CreateSampler) X(DestroySampler)         \
     X(GetBufferMemoryRequirements) X(GetImageMemoryRequirements) X(AllocateMemory) X(FreeMemory) X(BindBufferMemory) \
     X(BindImageMemory) X(MapMemory) X(CmdBindPipeline) X(CmdDispatch) X(CmdCopyBufferToImage) X(CmdCopyImage)         \
-    X(CmdCopyImageToBuffer) X(DestroyPipeline) X(QueueWaitIdle) X(UnmapMemory)
+    X(CmdCopyImageToBuffer) X(DestroyPipeline) X(QueueWaitIdle) X(UnmapMemory) X(CmdCopyBuffer) X(CmdClearColorImage)    \
+    X(CmdClearDepthStencilImage) X(CmdUpdateBuffer) X(CmdBlitImage) X(CmdDispatchIndirect) X(CmdDraw) X(CmdDrawIndexed) \
+    X(CmdDrawIndirect) X(CmdDrawIndexedIndirect) X(CmdBindIndexBuffer)
 #define BM_MEMBER(name) PFN_vk##name name = nullptr;
     BM_DEVICE_FUNCS(BM_MEMBER)
 #undef BM_MEMBER
@@ -484,8 +501,22 @@ struct DeviceData {
     PFN_vkCmdBeginRendering CmdBeginRendering = nullptr, CmdBeginRenderingKHR = nullptr;
     PFN_vkCmdEndRendering CmdEndRendering = nullptr, CmdEndRenderingKHR = nullptr;
     PFN_vkQueueSubmit2 QueueSubmit2 = nullptr, QueueSubmit2KHR = nullptr;
+    PFN_vkCmdCopyBuffer2 CmdCopyBuffer2 = nullptr, CmdCopyBuffer2KHR = nullptr;
+    PFN_vkCmdCopyImage2 CmdCopyImage2 = nullptr, CmdCopyImage2KHR = nullptr;
+    PFN_vkCmdCopyImageToBuffer2 CmdCopyImageToBuffer2 = nullptr, CmdCopyImageToBuffer2KHR = nullptr;
+    // GPU marks (BONFIRE_MALI_MARKS=1 only)
+    VkBuffer markBuf = VK_NULL_HANDLE;
+    VkDeviceMemory markMem = VK_NULL_HANDLE;
+    volatile uint32_t* markPtr = nullptr;
+    std::mutex markMtx;
+    uint32_t markSeq = 0;
+    std::vector<std::string> markText;
+    std::atomic<bool> markReported{false};
+    std::unordered_map<VkPipeline, std::string> pipelineDesc;
+    PFN_vkCmdDrawIndirectCount CmdDrawIndirectCount = nullptr, CmdDrawIndirectCountKHR = nullptr;
+    PFN_vkCmdDrawIndexedIndirectCount CmdDrawIndexedIndirectCount = nullptr, CmdDrawIndexedIndirectCountKHR = nullptr;
     std::atomic<uint32_t> pipelinesMade{0}, pipelinesFailed{0}, pipelinesTraced{0};
-    std::atomic<uint32_t> ioFixed{0};
+    std::atomic<uint32_t> ioFixed{0}, copiesTraced{0};
     std::unordered_map<VkDescriptorSet, VkDescriptorSetLayout> sets;
     std::unordered_map<VkDescriptorPool, std::vector<VkDescriptorSet>> poolSets;
     std::unordered_map<VkDescriptorUpdateTemplate, TemplateInfo> pushTemplates;
@@ -516,7 +547,10 @@ struct DeviceData {
 
     std::atomic<uint64_t> pushes{0}, templatePushes{0}, nullPatched{0}, nullVertex{0}, unwrittenFilled{0};
     std::atomic<uint64_t> divisorOther{0};
-    std::atomic<bool> warnedInlineIo{false};
+    std::atomic<bool> warnedInlineIo{false}, warnedBcRange{false};
+    VkDeviceSize maxSsboRange = 1u << 27;
+    uint32_t maxTexelElements = 1u << 27;
+    std::atomic<uint32_t> bigTexelViews{0};
     std::atomic<bool> warnedDivisor{false}, warnedTemplateNull{false}, warnedPushAlloc{false};
 };
 
@@ -1129,6 +1163,10 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoi
         std::lock_guard l(d->mtx);
         if (DumpLogLocked(d, cb)) Log("dump:   bind pipeline %p (bind point %d)", (void*)pipeline, bp);
     }
+    if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && Marks()) {
+        std::lock_guard l(d->mtx);
+        d->cbs[cb].graphicsPipeline = pipeline;
+    }
     if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
         std::lock_guard l(d->mtx);
         d->cbs[cb].computePipeline = pipeline;
@@ -1163,7 +1201,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateI
     DeviceData* d = FindDevice(device);
     if (!IsBcFormat(ci->format)) {
         const VkResult r = d->CreateImage(device, ci, alloc, out);
-        if (r == VK_SUCCESS && DumpDir()) {
+        if (r == VK_SUCCESS && (DumpDir() || Trace())) {
             std::lock_guard l(d->mtx);
             d->imgRecs[*out] = {ci->format, ci->extent, ci->usage};
         }
@@ -1263,6 +1301,11 @@ struct BcRegion {
 // Records the decode of `regions` from `src` into the BC image `dst` (in `layout`). True when handled.
 bool DecodeUpload(DeviceData* d, VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout,
                   const std::vector<BcRegion>& regions) {
+    static const bool decodeOff = [] { // BONFIRE_MALI_BC_DECODE=0: uploads dropped (a test)
+        const char* e = std::getenv("BONFIRE_MALI_BC_DECODE");
+        return e && *e == '0';
+    }();
+    if (decodeOff) return true;
     if (!EnsureDecodePipelines(d)) return false;
     uint8_t kind;
     std::vector<VkImageView> views(regions.size());
@@ -1325,7 +1368,20 @@ bool DecodeUpload(DeviceData* d, VkCommandBuffer cb, VkBuffer src, VkImage dst, 
     // Writes: image, the source buffer from a 64-byte aligned offset, the parameters.
     for (size_t i = 0; i < regions.size(); ++i) {
         VkDescriptorImageInfo img{VK_NULL_HANDLE, views[i], VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorBufferInfo in{src, regions[i].bufferOffset & ~VkDeviceSize(63), VK_WHOLE_SIZE};
+        // Exactly the blocks the region reads: VK_WHOLE_SIZE of a large staging buffer can exceed
+        // maxStorageBufferRange (the decode then faults: device lost at the first 3D scene).
+        const BcRegion& rg = regions[i];
+        const VkDeviceSize rowTexels = rg.rowLength ? rg.rowLength : rg.extent.width;
+        const VkDeviceSize heightTexels = rg.imageHeight ? rg.imageHeight : rg.extent.height;
+        const VkDeviceSize layerBytes = ((rowTexels + 3) / 4) * ((heightTexels + 3) / 4) * BlockWords(kind) * 4;
+        const VkDeviceSize range = (rg.bufferOffset & 63) + layerBytes * std::max(1u, rg.sub.layerCount);
+        if (range > d->maxSsboRange) {
+            if (!d->warnedBcRange.exchange(true))
+                Log("BC emulation: WARNING an upload of %llu bytes exceeds maxStorageBufferRange: skipped",
+                    (unsigned long long)range);
+            return false;
+        }
+        VkDescriptorBufferInfo in{src, rg.bufferOffset & ~VkDeviceSize(63), (range + 3) & ~VkDeviceSize(3)};
         VkDescriptorBufferInfo par{params[i].buf, params[i].off, 256};
         VkWriteDescriptorSet w[3] = {
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &img},
@@ -1401,6 +1457,26 @@ bool IsBcImage(DeviceData* d, VkImage image) {
 VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout,
                                                 uint32_t n, const VkBufferImageCopy* regions) {
     DeviceData* d = FindDevice(cb);
+    if (Trace() && !IsBcImage(d, dst) && n && d->copiesTraced.fetch_add(1, std::memory_order_relaxed) < 300) {
+        uint32_t fmt = 0, w = 0, h = 0;
+        {
+            std::lock_guard l(d->mtx);
+            auto it = d->imgRecs.find(dst);
+            if (it != d->imgRecs.end()) fmt = it->second.format, w = it->second.extent.width, h = it->second.extent.height;
+        }
+        Log("trace: copy buffer %p -> image %p (fmt %u %ux%u) layout %d, %u regions, first +%llu row %u at %d,%d %ux%u mip %u",
+            (void*)src, (void*)dst, fmt, w, h, layout, n, (unsigned long long)regions[0].bufferOffset,
+            regions[0].bufferRowLength, regions[0].imageOffset.x, regions[0].imageOffset.y, regions[0].imageExtent.width,
+            regions[0].imageExtent.height, regions[0].imageSubresource.mipLevel);
+    }
+    Mark(d, cb, "before copy buffer %p -> image %p, %u regions, first %ux%u mip %u%s", (void*)src, (void*)dst, n,
+         n ? regions[0].imageExtent.width : 0u, n ? regions[0].imageExtent.height : 0u,
+         n ? regions[0].imageSubresource.mipLevel : 0u, IsBcImage(d, dst) ? " (BC decode)" : "");
+    struct After {
+        DeviceData* d;
+        VkCommandBuffer cb;
+        ~After() { Mark(d, cb, "after copy buffer to image"); }
+    } after{d, cb};
     if (!IsBcImage(d, dst)) return d->CmdCopyBufferToImage(cb, src, dst, layout, n, regions);
     std::vector<BcRegion> r(n);
     for (uint32_t i = 0; i < n; ++i)
@@ -1433,6 +1509,14 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage2KHR(VkCommandBuffer cb, const Vk
 VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout srcLayout, VkImage dst,
                                         VkImageLayout dstLayout, uint32_t n, const VkImageCopy* regions) {
     DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before copy image %p (layout %d) -> %p (layout %d), %u regions, first %ux%u aspect 0x%x", (void*)src,
+         srcLayout, (void*)dst, dstLayout, n, n ? regions[0].extent.width : 0u, n ? regions[0].extent.height : 0u,
+         n ? regions[0].srcSubresource.aspectMask : 0u);
+    struct After {
+        DeviceData* d;
+        VkCommandBuffer cb;
+        ~After() { Mark(d, cb, "after copy image"); }
+    } after{d, cb};
     VkFormat s = VK_FORMAT_UNDEFINED, t = VK_FORMAT_UNDEFINED;
     {
         std::lock_guard l(d->mtx);
@@ -1453,6 +1537,13 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb, VkImage src, VkImage
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb, VkImage src, VkImageLayout layout, VkBuffer dst,
                                                 uint32_t n, const VkBufferImageCopy* regions) {
     DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before copy image %p (layout %d) -> buffer %p, %u regions, aspect 0x%x", (void*)src, layout, (void*)dst,
+         n, n ? regions[0].imageSubresource.aspectMask : 0u);
+    struct After {
+        DeviceData* d;
+        VkCommandBuffer cb;
+        ~After() { Mark(d, cb, "after copy image to buffer"); }
+    } after{d, cb};
     if (!IsBcImage(d, src)) return d->CmdCopyImageToBuffer(cb, src, layout, dst, n, regions);
     d->bcSkipped.fetch_add(1, std::memory_order_relaxed);
     if (!d->warnedBcDownload.exchange(true)) Log("BC emulation: WARNING download of a BC image skipped (it holds decoded texels)");
@@ -1943,6 +2034,41 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
         const bool failed = r != VK_SUCCESS || out[i] == VK_NULL_HANDLE;
         if (failed) d->pipelinesFailed.fetch_add(1, std::memory_order_relaxed);
         else d->pipelinesMade.fetch_add(1, std::memory_order_relaxed);
+        if (!failed && DrawMarks()) {
+            uint32_t st = 0;
+            for (uint32_t k = 0; k < cis[i].stageCount; ++k) st |= cis[i].pStages[k].stage;
+            const auto* pr = FindInChain<const VkPipelineRenderingCreateInfo>(
+                cis[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+            std::string vi;
+            if (const auto* v = cis[i].pVertexInputState) {
+                char t[96];
+                for (uint32_t k = 0; k < v->vertexBindingDescriptionCount; ++k) {
+                    std::snprintf(t, sizeof(t), " b%u:stride %u rate %d", v->pVertexBindingDescriptions[k].binding,
+                                  v->pVertexBindingDescriptions[k].stride, v->pVertexBindingDescriptions[k].inputRate);
+                    vi += t;
+                }
+                for (uint32_t k = 0; k < v->vertexAttributeDescriptionCount; ++k) {
+                    const auto& a = v->pVertexAttributeDescriptions[k];
+                    std::snprintf(t, sizeof(t), " a%u:b%u fmt %u +%u", a.location, a.binding, a.format, a.offset);
+                    vi += t;
+                }
+            }
+            for (uint32_t k = 0; k < cis[i].stageCount; ++k) {
+                char t[64];
+                std::snprintf(t, sizeof(t), " module[0x%x] %p", cis[i].pStages[k].stage, (void*)cis[i].pStages[k].module);
+                vi += t;
+            }
+            char desc[1024];
+            std::snprintf(desc, sizeof(desc), "(stages 0x%x, topology %d, colours %u fmt0 %u, depth %u, depth clamp %u, bias %u;%s)",
+                          st, cis[i].pInputAssemblyState ? (int)cis[i].pInputAssemblyState->topology : -1,
+                          pr ? pr->colorAttachmentCount : 0u,
+                          pr && pr->colorAttachmentCount && pr->pColorAttachmentFormats ? pr->pColorAttachmentFormats[0] : 0u,
+                          pr ? pr->depthAttachmentFormat : 0u,
+                          cis[i].pRasterizationState ? cis[i].pRasterizationState->depthClampEnable : 0u,
+                          cis[i].pRasterizationState ? cis[i].pRasterizationState->depthBiasEnable : 0u, vi.c_str());
+            std::lock_guard l(d->mtx);
+            d->pipelineDesc[out[i]] = desc;
+        }
         if (!failed && !(Trace() && d->pipelinesTraced.fetch_add(1, std::memory_order_relaxed) < 400)) continue;
         if (failed && d->pipelinesFailed.load(std::memory_order_relaxed) > 40) continue;
         uint32_t stages = 0, caps = 0;
@@ -2017,6 +2143,293 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool poo
     d->FreeCommandBuffers(device, pool, n, cbs);
 }
 
+// ---- GPU marks (diagnosis) ----
+// BONFIRE_MALI_MARKS=1: around every copy, clear, fill, blit, dispatch and dynamic rendering pass the layer records
+// a full barrier and a vkCmdFillBuffer of a sequence number into a host-visible buffer; at a device loss (a submit
+// refused with VK_ERROR_DEVICE_LOST) it prints the last mark the GPU wrote and the commands recorded after it.
+// Slow (a barrier per command): only to locate a GPU fault or hang.
+bool Marks() {
+    static const bool on = [] {
+        const char* e = std::getenv("BONFIRE_MALI_MARKS");
+        return e && (*e == '1' || *e == '2');
+    }();
+    return on;
+}
+
+void MarksInit(DeviceData* d) {
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, 256, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                           VK_SHARING_MODE_EXCLUSIVE};
+    if (d->CreateBuffer(d->device, &bci, nullptr, &d->markBuf) != VK_SUCCESS) return;
+    VkMemoryRequirements req;
+    d->GetBufferMemoryRequirements(d->device, d->markBuf, &req);
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size,
+                             PickMemoryType(d, d->physical, req.memoryTypeBits,
+                                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+    void* p = nullptr;
+    if (d->AllocateMemory(d->device, &mai, nullptr, &d->markMem) != VK_SUCCESS ||
+        d->BindBufferMemory(d->device, d->markBuf, d->markMem, 0) != VK_SUCCESS ||
+        d->MapMemory(d->device, d->markMem, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) {
+        d->markBuf = VK_NULL_HANDLE;
+        return;
+    }
+    d->markPtr = static_cast<volatile uint32_t*>(p);
+    *d->markPtr = 0;
+    d->markText.assign(8192, std::string());
+    Log("marks: on (a barrier and a buffer fill around each copy, clear, dispatch and pass)");
+}
+
+void Mark(DeviceData* d, VkCommandBuffer cb, const char* fmt, ...) {
+    if (!Marks() || !d->markBuf) return;
+    char text[1536];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    uint32_t seq;
+    {
+        std::lock_guard l(d->markMtx);
+        seq = ++d->markSeq;
+        d->markText[seq % d->markText.size()] = text;
+    }
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                       VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    d->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0,
+                          nullptr, 0, nullptr);
+    d->CmdFillBuffer(cb, d->markBuf, 0, 4, seq);
+}
+
+void MarksReportLost(DeviceData* d) {
+    if (!Marks() || !d->markPtr || d->markReported.exchange(true)) return;
+    const uint32_t last = *d->markPtr;
+    std::lock_guard l(d->markMtx);
+    Log("marks: DEVICE LOST: the GPU wrote mark %u of %u recorded", last, d->markSeq);
+    for (uint32_t s = last > 3 ? last - 3 : 1; s <= last + 8 && s <= d->markSeq; ++s)
+        Log("marks: %s %u: %s", s < last ? "done" : (s == last ? "LAST" : "next"), s,
+            d->markText[s % d->markText.size()].c_str());
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src, VkBuffer dst, uint32_t n,
+                                         const VkBufferCopy* r) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before copy buffer %p -> %p, %u regions, first %llu bytes", (void*)src, (void*)dst, n,
+         n ? (unsigned long long)r[0].size : 0ull);
+    d->CmdCopyBuffer(cb, src, dst, n, r);
+    Mark(d, cb, "after copy buffer");
+}
+VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer2(VkCommandBuffer cb, const VkCopyBufferInfo2* i) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before copy buffer2 %p -> %p, %u regions", (void*)i->srcBuffer, (void*)i->dstBuffer, i->regionCount);
+    (d->CmdCopyBuffer2 ? d->CmdCopyBuffer2 : d->CmdCopyBuffer2KHR)(cb, i);
+    Mark(d, cb, "after copy buffer2");
+}
+VKAPI_ATTR void VKAPI_CALL CmdCopyImage2(VkCommandBuffer cb, const VkCopyImageInfo2* i) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before copy image2 %p -> %p, %u regions", (void*)i->srcImage, (void*)i->dstImage, i->regionCount);
+    (d->CmdCopyImage2 ? d->CmdCopyImage2 : d->CmdCopyImage2KHR)(cb, i);
+    Mark(d, cb, "after copy image2");
+}
+VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer2(VkCommandBuffer cb, const VkCopyImageToBufferInfo2* i) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before copy image2 %p -> buffer %p, %u regions", (void*)i->srcImage, (void*)i->dstBuffer,
+         i->regionCount);
+    (d->CmdCopyImageToBuffer2 ? d->CmdCopyImageToBuffer2 : d->CmdCopyImageToBuffer2KHR)(cb, i);
+    Mark(d, cb, "after copy image to buffer2");
+}
+VKAPI_ATTR void VKAPI_CALL CmdClearColorImage(VkCommandBuffer cb, VkImage image, VkImageLayout layout,
+                                              const VkClearColorValue* c, uint32_t n, const VkImageSubresourceRange* r) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before clear colour image %p layout %d", (void*)image, layout);
+    d->CmdClearColorImage(cb, image, layout, c, n, r);
+    Mark(d, cb, "after clear colour image");
+}
+VKAPI_ATTR void VKAPI_CALL CmdClearDepthStencilImage(VkCommandBuffer cb, VkImage image, VkImageLayout layout,
+                                                     const VkClearDepthStencilValue* c, uint32_t n,
+                                                     const VkImageSubresourceRange* r) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before clear depth image %p layout %d aspect 0x%x", (void*)image, layout, n ? r[0].aspectMask : 0u);
+    d->CmdClearDepthStencilImage(cb, image, layout, c, n, r);
+    Mark(d, cb, "after clear depth image");
+}
+VKAPI_ATTR void VKAPI_CALL CmdFillBuffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, VkDeviceSize size,
+                                         uint32_t v) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before fill buffer %p +%llu size %lld", (void*)b, (unsigned long long)off, (long long)size);
+    d->CmdFillBuffer(cb, b, off, size, v);
+    Mark(d, cb, "after fill buffer");
+}
+VKAPI_ATTR void VKAPI_CALL CmdUpdateBuffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, VkDeviceSize size,
+                                           const void* p) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before update buffer %p +%llu size %llu", (void*)b, (unsigned long long)off, (unsigned long long)size);
+    d->CmdUpdateBuffer(cb, b, off, size, p);
+    Mark(d, cb, "after update buffer");
+}
+VKAPI_ATTR void VKAPI_CALL CmdBlitImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst,
+                                        VkImageLayout dl, uint32_t n, const VkImageBlit* r, VkFilter f) {
+    DeviceData* d = FindDevice(cb);
+    Mark(d, cb, "before blit %p -> %p", (void*)src, (void*)dst);
+    d->CmdBlitImage(cb, src, sl, dst, dl, n, r, f);
+    Mark(d, cb, "after blit");
+}
+VKAPI_ATTR void VKAPI_CALL CmdDispatchMarked(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) {
+    DeviceData* d = FindDevice(cb);
+    VkPipeline p;
+    {
+        std::lock_guard l(d->mtx);
+        p = d->cbs[cb].computePipeline;
+    }
+    Mark(d, cb, "before dispatch %ux%ux%u pipeline %p", x, y, z, (void*)p);
+    d->CmdDispatch(cb, x, y, z);
+    Mark(d, cb, "after dispatch");
+}
+VKAPI_ATTR void VKAPI_CALL CmdDispatchIndirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off) {
+    DeviceData* d = FindDevice(cb);
+    VkPipeline p;
+    {
+        std::lock_guard l(d->mtx);
+        p = d->cbs[cb].computePipeline;
+    }
+    Mark(d, cb, "before dispatch indirect %p +%llu pipeline %p", (void*)b, (unsigned long long)off, (void*)p);
+    d->CmdDispatchIndirect(cb, b, off);
+    Mark(d, cb, "after dispatch indirect");
+}
+
+// BONFIRE_MALI_MARKS=2: also a mark after every draw. A dynamic rendering pass is ended after the draw and begun
+// again with its attachments loaded (the dynamic state is the command buffer's and stays).
+bool DrawMarks() {
+    static const bool on = [] {
+        const char* e = std::getenv("BONFIRE_MALI_MARKS");
+        return e && *e == '2';
+    }();
+    return on;
+}
+
+struct PassCopy {
+    VkRenderingInfo info{};
+    std::vector<VkRenderingAttachmentInfo> colors;
+    VkRenderingAttachmentInfo depth{}, stencil{};
+    bool active = false;
+};
+
+// Caller: inside the pass (not suspending/resuming chains: those are left whole).
+void DrawMark(DeviceData* d, VkCommandBuffer cb, const char* what, uint32_t a, uint32_t b) {
+    if (!DrawMarks() || !d->markBuf) return;
+    PassCopy pc;
+    VkPipeline pipe;
+    {
+        std::lock_guard l(d->mtx);
+        auto& st = d->cbs[cb];
+        if (!st.pass || !st.pass->active) return;
+        pc = *st.pass;
+        pipe = st.graphicsPipeline;
+    }
+    std::string desc;
+    {
+        std::lock_guard l(d->mtx);
+        auto it = d->pipelineDesc.find(pipe);
+        if (it != d->pipelineDesc.end()) desc = it->second;
+    }
+    d->CmdEndRendering(cb);
+    Mark(d, cb, "after %s %u x%u, pipeline %p %s", what, a, b, (void*)pipe, desc.c_str());
+    for (auto& c : pc.colors)
+        if (c.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR || c.loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+            c.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    for (auto* x : {&pc.depth, &pc.stencil})
+        if (x->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR || x->loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+            x->loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    pc.info.pColorAttachments = pc.colors.data();
+    if (pc.info.pDepthAttachment) pc.info.pDepthAttachment = &pc.depth;
+    if (pc.info.pStencilAttachment) pc.info.pStencilAttachment = &pc.stencil;
+    d->CmdBeginRendering(cb, &pc.info);
+    {
+        std::lock_guard l(d->mtx);
+        *d->cbs[cb].pass = pc; // the loads stay for the following draws
+        auto& p = *d->cbs[cb].pass;
+        p.info.pColorAttachments = p.colors.data();
+        if (p.info.pDepthAttachment) p.info.pDepthAttachment = &p.depth;
+        if (p.info.pStencilAttachment) p.info.pStencilAttachment = &p.stencil;
+    }
+}
+
+void DrawMarksPassBegin(DeviceData* d, VkCommandBuffer cb, const VkRenderingInfo* ri) {
+    if (!DrawMarks()) return;
+    std::lock_guard l(d->mtx);
+    auto& st = d->cbs[cb];
+    if (!st.pass) st.pass = std::make_shared<PassCopy>();
+    PassCopy& p = *st.pass;
+    p.active = !(ri->flags & (VK_RENDERING_SUSPENDING_BIT | VK_RENDERING_RESUMING_BIT)) && !ri->pNext;
+    p.info = *ri;
+    p.colors.assign(ri->pColorAttachments, ri->pColorAttachments + ri->colorAttachmentCount);
+    p.info.pColorAttachments = p.colors.data();
+    if (ri->pDepthAttachment) p.depth = *ri->pDepthAttachment, p.info.pDepthAttachment = &p.depth;
+    if (ri->pStencilAttachment) p.stencil = *ri->pStencilAttachment, p.info.pStencilAttachment = &p.stencil;
+}
+void DrawMarksPassEnd(DeviceData* d, VkCommandBuffer cb) {
+    if (!DrawMarks()) return;
+    std::lock_guard l(d->mtx);
+    auto& st = d->cbs[cb];
+    if (st.pass) st.pass->active = false;
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkIndexType t) {
+    DeviceData* d = FindDevice(cb);
+    {
+        std::lock_guard l(d->mtx);
+        auto& st = d->cbs[cb];
+        st.indexBuffer = b, st.indexOffset = o, st.indexType = t;
+    }
+    d->CmdBindIndexBuffer(cb, b, o, t);
+}
+
+VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb, uint32_t v, uint32_t i, uint32_t fv, uint32_t fi) {
+    DeviceData* d = FindDevice(cb);
+    d->CmdDraw(cb, v, i, fv, fi);
+    DrawMark(d, cb, "draw", v, i);
+}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t i, uint32_t fi, int32_t vo,
+                                          uint32_t fin) {
+    DeviceData* d = FindDevice(cb);
+    d->CmdDrawIndexed(cb, n, i, fi, vo, fin);
+    if (DrawMarks()) {
+        VkBuffer ib;
+        VkDeviceSize io;
+        int it;
+        {
+            std::lock_guard l(d->mtx);
+            auto& st = d->cbs[cb];
+            ib = st.indexBuffer, io = st.indexOffset, it = st.indexType;
+        }
+        char what[160];
+        std::snprintf(what, sizeof(what), "indexed draw (first %u, vertex offset %d, index buffer %p +%llu type %d)", fi, vo,
+                      (void*)ib, (unsigned long long)io, it);
+        DrawMark(d, cb, what, n, i);
+    }
+}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, uint32_t n, uint32_t s) {
+    DeviceData* d = FindDevice(cb);
+    d->CmdDrawIndirect(cb, b, o, n, s);
+    DrawMark(d, cb, "indirect draw", n, s);
+}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, uint32_t n,
+                                                  uint32_t s) {
+    DeviceData* d = FindDevice(cb);
+    d->CmdDrawIndexedIndirect(cb, b, o, n, s);
+    DrawMark(d, cb, "indexed indirect draw", n, s);
+}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkBuffer cbuf,
+                                                VkDeviceSize co, uint32_t n, uint32_t s) {
+    DeviceData* d = FindDevice(cb);
+    (d->CmdDrawIndirectCount ? d->CmdDrawIndirectCount : d->CmdDrawIndirectCountKHR)(cb, b, o, cbuf, co, n, s);
+    DrawMark(d, cb, "indirect count draw", n, s);
+}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkBuffer cbuf,
+                                                       VkDeviceSize co, uint32_t n, uint32_t s) {
+    DeviceData* d = FindDevice(cb);
+    (d->CmdDrawIndexedIndirectCount ? d->CmdDrawIndexedIndirectCount : d->CmdDrawIndexedIndirectCountKHR)(
+        cb, b, o, cbuf, co, n, s);
+    DrawMark(d, cb, "indexed indirect count draw", n, s);
+}
+
 // ---- pass dump (diagnosis) ----
 // BONFIRE_MALI_DUMP_DIR=<dir> BONFIRE_MALI_DUMP_TRIGGER=<file>: creating the trigger file makes the command
 // buffers begun next copy the colour attachments of their next BONFIRE_MALI_DUMP_PASSES (48) dynamic rendering
@@ -2065,6 +2478,21 @@ void DumpBeginLocked(DeviceData* d, CbState& st) {
 
 void BeginRenderingCommon(PFN_vkCmdBeginRendering next, VkCommandBuffer cb, const VkRenderingInfo* ri) {
     DeviceData* d = FindDevice(cb);
+    if (Marks() && !(ri->flags & VK_RENDERING_RESUMING_BIT))
+        Mark(d, cb, "before pass %ux%u, %u colours (view0 %p), depth view %p", ri->renderArea.extent.width,
+             ri->renderArea.extent.height, ri->colorAttachmentCount,
+             ri->colorAttachmentCount ? (void*)ri->pColorAttachments[0].imageView : nullptr,
+             ri->pDepthAttachment ? (void*)ri->pDepthAttachment->imageView : nullptr);
+    if (Marks()) {
+        std::lock_guard l(d->mtx);
+        d->cbs[cb].markSuspends = (ri->flags & VK_RENDERING_SUSPENDING_BIT) != 0;
+    }
+    struct PassBegun {
+        DeviceData* d;
+        VkCommandBuffer cb;
+        const VkRenderingInfo* ri;
+        ~PassBegun() { DrawMarksPassBegin(d, cb, ri); }
+    } begun{d, cb, ri};
     if (DumpDir()) {
         std::lock_guard l(d->mtx);
         CbState& st = d->cbs[cb];
@@ -2094,7 +2522,16 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRenderingKHR(VkCommandBuffer cb, const VkRend
 
 void EndRenderingCommon(PFN_vkCmdEndRendering next, VkCommandBuffer cb) {
     DeviceData* d = FindDevice(cb);
+    DrawMarksPassEnd(d, cb);
     next(cb);
+    if (Marks()) {
+        bool suspends;
+        {
+            std::lock_guard l(d->mtx);
+            suspends = d->cbs[cb].markSuspends;
+        }
+        if (!suspends) Mark(d, cb, "after pass");
+    }
     if (!DumpDir()) return;
     std::lock_guard l(d->mtx);
     CbState& st = d->cbs[cb];
@@ -2202,6 +2639,8 @@ void DumpAfterSubmit(DeviceData* d, VkQueue queue, const std::vector<VkCommandBu
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo* si, VkFence fence) {
     DeviceData* d = FindDevice(queue);
     const VkResult r = d->QueueSubmit(queue, n, si, fence);
+    if (r == VK_ERROR_DEVICE_LOST) MarksReportLost(d);
+
     if (DumpDir() && r == VK_SUCCESS) {
         std::vector<VkCommandBuffer> cbs;
         for (uint32_t i = 0; i < n; ++i)
@@ -2214,6 +2653,8 @@ VkResult QueueSubmit2Common(PFN_vkQueueSubmit2 next, VkQueue queue, uint32_t n, 
                             VkFence fence) {
     DeviceData* d = FindDevice(queue);
     const VkResult r = next(queue, n, si, fence);
+    if (r == VK_ERROR_DEVICE_LOST) MarksReportLost(d);
+
     if (DumpDir() && r == VK_SUCCESS) {
         std::vector<VkCommandBuffer> cbs;
         for (uint32_t i = 0; i < n; ++i)
@@ -2558,9 +2999,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         auto* f2 = FindInChain<VkPhysicalDeviceFeatures2>(ci->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
         const VkBool32 bcAsked = f2 ? f2->features.textureCompressionBC : VK_FALSE;
         if (f2) f2->features.textureCompressionBC = VK_FALSE;
+        VkPhysicalDeviceFeatures have{};
+        inst->GetFeatures(pd, &have);
         {
-            VkPhysicalDeviceFeatures have{};
-            inst->GetFeatures(pd, &have);
             const VkPhysicalDeviceFeatures* want = f2 ? &f2->features : copy.pEnabledFeatures;
             if (want)
                 Log("features (asked/driver): clipDistance %u/%u cullDistance %u/%u tessellation %u/%u geometry %u/%u "
@@ -2570,8 +3011,19 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
                     want->depthClamp, have.depthClamp, want->dualSrcBlend, have.dualSrcBlend, want->logicOp,
                     have.logicOp, want->multiViewport, have.multiViewport);
         }
+        // BONFIRE_MALI_ROBUST=1: robustBufferAccess forced on (a test: out-of-bounds buffer reads fault on Mali).
+        const char* robustEnv = std::getenv("BONFIRE_MALI_ROBUST");
+        const bool forceRobust = robustEnv && *robustEnv == '1';
+        const VkBool32 robustAsked = f2 ? f2->features.robustBufferAccess
+                                        : (copy.pEnabledFeatures ? copy.pEnabledFeatures->robustBufferAccess : VK_FALSE);
+        Log("features: robustBufferAccess asked %u%s", robustAsked, forceRobust ? ", forced on (BONFIRE_MALI_ROBUST=1)" : "");
+        if (forceRobust) {
+            if (f2) f2->features.robustBufferAccess = VK_TRUE;
+            else if (copy.pEnabledFeatures) features1.robustBufferAccess = VK_TRUE;
+        }
         r = nextCreate(pd, &copy, alloc, out);
         if (f2) f2->features.textureCompressionBC = bcAsked;
+        if (f2) f2->features.robustBufferAccess = robustAsked;
         Log("vkCreateDevice on the Arm driver: %d", static_cast<int>(r));
     }
     if (r != VK_SUCCESS) return r;
@@ -2593,6 +3045,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         d->CmdCopyBufferToImage2KHR =
             reinterpret_cast<PFN_vkCmdCopyBufferToImage2>(gdpa(*out, "vkCmdCopyBufferToImage2KHR"));
         d->physical = pd;
+        {
+            VkPhysicalDeviceProperties2 pp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            inst->GetProperties2(pd, &pp);
+            d->maxSsboRange = pp.properties.limits.maxStorageBufferRange;
+            d->maxTexelElements = pp.properties.limits.maxTexelBufferElements;
+            Log("limits: maxStorageBufferRange %u, maxUniformBufferRange %u, maxTexelBufferElements %u",
+                pp.properties.limits.maxStorageBufferRange, pp.properties.limits.maxUniformBufferRange,
+                pp.properties.limits.maxTexelBufferElements);
+        }
+        if (Marks()) MarksInit(d.get());
 #define BM_LOAD2(member, name) d->member = reinterpret_cast<decltype(d->member)>(gdpa(*out, name));
         BM_LOAD2(CmdBeginRendering, "vkCmdBeginRendering")
         BM_LOAD2(CmdBeginRenderingKHR, "vkCmdBeginRenderingKHR")
@@ -2600,6 +3062,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
         BM_LOAD2(CmdEndRenderingKHR, "vkCmdEndRenderingKHR")
         BM_LOAD2(QueueSubmit2, "vkQueueSubmit2")
         BM_LOAD2(QueueSubmit2KHR, "vkQueueSubmit2KHR")
+        BM_LOAD2(CmdCopyBuffer2, "vkCmdCopyBuffer2")
+        BM_LOAD2(CmdDrawIndirectCount, "vkCmdDrawIndirectCount")
+        BM_LOAD2(CmdDrawIndirectCountKHR, "vkCmdDrawIndirectCountKHR")
+        BM_LOAD2(CmdDrawIndexedIndirectCount, "vkCmdDrawIndexedIndirectCount")
+        BM_LOAD2(CmdDrawIndexedIndirectCountKHR, "vkCmdDrawIndexedIndirectCountKHR")
+        BM_LOAD2(CmdCopyBuffer2KHR, "vkCmdCopyBuffer2KHR")
+        BM_LOAD2(CmdCopyImage2, "vkCmdCopyImage2")
+        BM_LOAD2(CmdCopyImage2KHR, "vkCmdCopyImage2KHR")
+        BM_LOAD2(CmdCopyImageToBuffer2, "vkCmdCopyImageToBuffer2")
+        BM_LOAD2(CmdCopyImageToBuffer2KHR, "vkCmdCopyImageToBuffer2KHR")
 #undef BM_LOAD2
     }
     DeviceData* raw = d.get();
@@ -2720,6 +3192,20 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* ci, co
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char* name);
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance, const char* name);
 
+// Texel buffer views over maxTexelBufferElements are invalid (undefined: a GPU fault on Mali): logged.
+VKAPI_ATTR VkResult VKAPI_CALL CreateBufferView(VkDevice device, const VkBufferViewCreateInfo* ci,
+                                                const VkAllocationCallbacks* alloc, VkBufferView* out) {
+    DeviceData* d = FindDevice(device);
+    const uint32_t bpp = TexelBytes(ci->format);
+    if (bpp && ci->range != VK_WHOLE_SIZE && ci->range / bpp > d->maxTexelElements) {
+        const uint32_t n = d->bigTexelViews.fetch_add(1, std::memory_order_relaxed);
+        if (n < 8 || (n & (n - 1)) == 0)
+            Log("WARNING texel buffer view of %llu elements (format %u, %llu bytes) over maxTexelBufferElements %u (%u so far)",
+                (unsigned long long)(ci->range / bpp), ci->format, (unsigned long long)ci->range, d->maxTexelElements, n + 1);
+    }
+    return d->CreateBufferView(device, ci, alloc, out);
+}
+
 struct NamedFn {
     const char* name;
     PFN_vkVoidFunction fn;
@@ -2738,6 +3224,7 @@ const DeviceFn kDeviceFns[] = {
     {"vkCmdPushDescriptorSetWithTemplateKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdPushDescriptorSetWithTemplateKHR), true},
     {"vkCmdPushDescriptorSetWithTemplate", reinterpret_cast<PFN_vkVoidFunction>(CmdPushDescriptorSetWithTemplateKHR), true},
     {"vkDestroyDevice", reinterpret_cast<PFN_vkVoidFunction>(DestroyDevice), false},
+
     {"vkCreateDescriptorSetLayout", reinterpret_cast<PFN_vkVoidFunction>(CreateDescriptorSetLayout), false},
     {"vkDestroyDescriptorSetLayout", reinterpret_cast<PFN_vkVoidFunction>(DestroyDescriptorSetLayout), false},
     {"vkCreatePipelineLayout", reinterpret_cast<PFN_vkVoidFunction>(CreatePipelineLayout), false},
@@ -2770,6 +3257,7 @@ const DeviceFn kDeviceFns[] = {
     {"vkCreateImage", reinterpret_cast<PFN_vkVoidFunction>(CreateImage), false},
     {"vkDestroyImage", reinterpret_cast<PFN_vkVoidFunction>(DestroyImage), false},
     {"vkCreateImageView", reinterpret_cast<PFN_vkVoidFunction>(CreateImageView), false},
+    {"vkCreateBufferView", reinterpret_cast<PFN_vkVoidFunction>(CreateBufferView), false},
     {"vkCmdCopyBufferToImage", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBufferToImage), false},
     {"vkCmdCopyBufferToImage2", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBufferToImage2), false},
     {"vkCmdCopyBufferToImage2KHR", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBufferToImage2KHR), false},
@@ -2786,16 +3274,47 @@ VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice device, VkImageView v, cons
     d->DestroyImageView(device, v, a);
 }
 
+// The GPU marks' hooks: only with BONFIRE_MALI_MARKS=1.
+const DeviceFn kMarkFns[] = {
+    {"vkCmdCopyBuffer", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBuffer), false},
+    {"vkCmdCopyBuffer2", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBuffer2), false},
+    {"vkCmdCopyBuffer2KHR", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyBuffer2), false},
+    {"vkCmdCopyImage2", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImage2), false},
+    {"vkCmdCopyImage2KHR", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImage2), false},
+    {"vkCmdCopyImageToBuffer2", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImageToBuffer2), false},
+    {"vkCmdCopyImageToBuffer2KHR", reinterpret_cast<PFN_vkVoidFunction>(CmdCopyImageToBuffer2), false},
+    {"vkCmdClearColorImage", reinterpret_cast<PFN_vkVoidFunction>(CmdClearColorImage), false},
+    {"vkCmdClearDepthStencilImage", reinterpret_cast<PFN_vkVoidFunction>(CmdClearDepthStencilImage), false},
+    {"vkCmdFillBuffer", reinterpret_cast<PFN_vkVoidFunction>(CmdFillBuffer), false},
+    {"vkCmdUpdateBuffer", reinterpret_cast<PFN_vkVoidFunction>(CmdUpdateBuffer), false},
+    {"vkCmdBlitImage", reinterpret_cast<PFN_vkVoidFunction>(CmdBlitImage), false},
+    {"vkCmdDispatch", reinterpret_cast<PFN_vkVoidFunction>(CmdDispatchMarked), false},
+    {"vkCmdDispatchIndirect", reinterpret_cast<PFN_vkVoidFunction>(CmdDispatchIndirect), false},
+};
+
+// Per-draw marks: BONFIRE_MALI_MARKS=2.
+const DeviceFn kDrawMarkFns[] = {
+    {"vkCmdDraw", reinterpret_cast<PFN_vkVoidFunction>(CmdDraw), false},
+    {"vkCmdBindIndexBuffer", reinterpret_cast<PFN_vkVoidFunction>(CmdBindIndexBuffer), false},
+    {"vkCmdDrawIndexed", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndexed), false},
+    {"vkCmdDrawIndirect", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndirect), false},
+    {"vkCmdDrawIndexedIndirect", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndexedIndirect), false},
+    {"vkCmdDrawIndirectCount", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndirectCount), false},
+    {"vkCmdDrawIndirectCountKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndirectCount), false},
+    {"vkCmdDrawIndexedIndirectCount", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndexedIndirectCount), false},
+    {"vkCmdDrawIndexedIndirectCountKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdDrawIndexedIndirectCount), false},
+};
+
 // The pass dump's hooks: only with BONFIRE_MALI_DUMP_DIR.
 const DeviceFn kDumpFns[] = {
     {"vkCmdBeginRendering", reinterpret_cast<PFN_vkVoidFunction>(CmdBeginRendering), false},
     {"vkCmdBeginRenderingKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdBeginRenderingKHR), false},
     {"vkCmdEndRendering", reinterpret_cast<PFN_vkVoidFunction>(CmdEndRendering), false},
     {"vkCmdEndRenderingKHR", reinterpret_cast<PFN_vkVoidFunction>(CmdEndRenderingKHR), false},
+    {"vkDestroyImageView", reinterpret_cast<PFN_vkVoidFunction>(DestroyImageView), false},
     {"vkQueueSubmit", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit), false},
     {"vkQueueSubmit2", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit2), false},
     {"vkQueueSubmit2KHR", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit2KHR), false},
-    {"vkDestroyImageView", reinterpret_cast<PFN_vkVoidFunction>(DestroyImageView), false},
 };
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char* name) {
@@ -2806,8 +3325,14 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
     if (!d->active) return next;
     for (const auto& f : kDeviceFns)
         if (std::strcmp(f.name, name) == 0) return (next || f.always) ? f.fn : nullptr;
-    if (DumpDir())
+    if (DumpDir() || Marks())
         for (const auto& f : kDumpFns)
+            if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
+    if (Marks())
+        for (const auto& f : kMarkFns)
+            if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
+    if (DrawMarks())
+        for (const auto& f : kDrawMarkFns)
             if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
     return next;
 }
