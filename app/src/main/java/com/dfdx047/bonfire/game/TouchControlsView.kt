@@ -165,7 +165,7 @@ class TouchControlsView(context: Context) : View(context) {
     }
 
     private val palette: SoulsPalette get() = if (game == SoulsGame.DS2) paletteDs2 else paletteDs1
-    private val density = resources.displayMetrics.density
+    private val density: Float get() = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
 
     private data class ActivePointer(
@@ -244,8 +244,18 @@ class TouchControlsView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun centerOf(el: ControlElement): Pair<Float, Float> =
-        (el.x * width) to (el.y * height)
+    private fun centerOf(el: ControlElement): Pair<Float, Float> {
+        val rawX = el.x * width
+        val rawY = el.y * height
+        if (width <= 0 || height <= 0 || el.kind == ElementKind.LOOK) return rawX to rawY
+        val r = radiusOf(el)
+        val (hw, hh) = if (isMenuPill(el)) menuPillHalfSize(el, r) else (r to r)
+        val pad = dp(4f)
+        val minX = (hw + pad).coerceAtMost(width * 0.5f)
+        val minY = (hh + pad).coerceAtMost(height * 0.5f)
+        return rawX.coerceIn(minX, (width - minX).coerceAtLeast(minX)) to
+            rawY.coerceIn(minY, (height - minY).coerceAtLeast(minY))
+    }
 
     private fun radiusOf(el: ControlElement): Float {
         val s = if (el.kind == ElementKind.LOOK) 1f else globalScale

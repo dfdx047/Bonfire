@@ -236,7 +236,7 @@ fun LauncherApp(
         }
         LauncherRoute.SETTINGS -> {
             BackHandler {
-                if (!tab.main) tab = SettingsTab.MORE else route = LauncherRoute.HOME
+                route = LauncherRoute.HOME
             }
             val config = LocalConfiguration.current
             val rail = config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 600
@@ -317,7 +317,7 @@ fun LauncherApp(
                                 tab = tab,
                                 selectedGame = vm.selectedGame,
                                 onSelectGame = vm::selectGame,
-                                onBack = { if (!tab.main) tab = SettingsTab.MORE else route = LauncherRoute.HOME },
+                                onBack = { route = LauncherRoute.HOME },
                             )
                             BusyBar(vm.busy)
                             Box(Modifier.weight(1f).fillMaxWidth()) {

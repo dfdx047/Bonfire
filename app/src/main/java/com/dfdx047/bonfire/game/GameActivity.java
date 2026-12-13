@@ -2,6 +2,7 @@ package com.dfdx047.bonfire.game;
 
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -26,6 +27,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.dfdx047.bonfire.data.AppLog;
@@ -103,6 +105,12 @@ public class GameActivity extends SDLActivity {
         NativeGameState.INSTANCE.setVolume(GameConfig.Companion.load(mGame).getVolume());
         reportDisplayRefreshRate();
 
+        if (mSurface != null) {
+            mSurface.setLayoutParams(new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+        }
         if (mLayout != null) {
             mOverlay = new GameOverlay(this, mGame);
             mOverlay.attachTo(mLayout);
@@ -137,7 +145,23 @@ public class GameActivity extends SDLActivity {
         runOnUiThread(() -> applyOrientation(new LauncherPrefs(this).getGameOrientation()));
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        enterImmersive();
+        if (mSurface != null) {
+            mSurface.setLayoutParams(new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+            mSurface.requestLayout();
+        }
+    }
+
     private void applyOrientation(GameOrientation mode) {
+        if (isInMultiWindowMode()) {
+            return;
+        }
         int ori;
         if (mode == GameOrientation.PORTRAIT) {
             ori = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
@@ -579,7 +603,7 @@ public class GameActivity extends SDLActivity {
                 return false;
             });
 
-            mLayout.addView(backdrop, new FrameLayout.LayoutParams(
+            mLayout.addView(backdrop, new RelativeLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
             ));

@@ -432,8 +432,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         val surface = holder.surface ?: return
         if (started && (surface !== lastSurface || (width > 0 && height > 0 && (width != lastW || height != lastH)))) {
-            // Ignora a primeira chamada redundante logo apos surfaceCreated se a surface for a mesma
-            if (surface === lastSurface && lastW > 0 && lastH > 0) return
+            if (surface === lastSurface && width == lastW && height == lastH && lastW > 0 && lastH > 0) return
             lastSurface = surface
             lastW = width
             lastH = height
@@ -446,6 +445,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun applyOrientation(mode: GameOrientation) {
+        if (isInMultiWindowMode) return
         requestedOrientation = when (mode) {
             GameOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             GameOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT

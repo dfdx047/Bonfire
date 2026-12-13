@@ -59,7 +59,7 @@
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
             android:preferMinimalPostProcessing="true"
-            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation" />
 
         <!-- Dark Souls III: processo proprio (o jogo e um processo filho; libbbpresent, som e controle aqui). -->
         <activity
@@ -73,7 +73,7 @@
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
             android:preferMinimalPostProcessing="true"
-            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation" />
 
         <activity
             android:name=".game.PcGameActivity"
@@ -86,7 +86,7 @@
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
             android:preferMinimalPostProcessing="true"
-            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation" />
 
         <activity
             android:name=".controls.PadMapperActivity"

@@ -61,6 +61,7 @@ class GameOverlay(
     private var composeView: ComposeView? = null
     private var overlayOwner: OverlayOwner? = null
     private var overlayState: InGameOverlayState? = null
+    private var rootLayoutListener: View.OnLayoutChangeListener? = null
 
     private var currentKind: LayoutKind = LayoutKind.MENU
     private var manualOverride: Boolean = false
@@ -176,14 +177,21 @@ class GameOverlay(
                 }
             }
         }
+        fun matchParentParams(parent: ViewGroup): ViewGroup.LayoutParams =
+            if (parent is RelativeLayout) {
+                RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            } else {
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+
         touchView = view
-        root.addView(
-            view,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
-        )
+        root.addView(view, matchParentParams(root))
 
         val isDs2 = game == SoulsGame.DS2
         val pillBg = {
@@ -331,13 +339,17 @@ class GameOverlay(
             }
         }
         composeView = cv
-        root.addView(
-            cv,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
-        )
+        root.addView(cv, matchParentParams(root))
+
+        val listener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                touchView?.invalidate()
+                menuBtn?.requestLayout()
+                layoutBtn?.requestLayout()
+            }
+        }
+        rootLayoutListener = listener
+        root.addOnLayoutChangeListener(listener)
 
         currentKind = if (prefs.touchAutoSwitch) LayoutKind.MENU else LayoutKind.GAMEPLAY
         reloadAppearance()
@@ -486,6 +498,8 @@ class GameOverlay(
     }
 
     fun onDestroy() {
+        rootLayoutListener?.let { rootView?.removeOnLayoutChangeListener(it) }
+        rootLayoutListener = null
         main.removeCallbacks(attachRunnable)
         main.removeCallbacks(autoSwitchRunnable)
         main.removeCallbacks(dismissToastRunnable)

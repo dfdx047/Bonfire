@@ -46,9 +46,11 @@ object LogExporter {
                 AppPaths.lastRunLog(SoulsGame.DS1),
                 AppPaths.lastRunLog(SoulsGame.DS1_PC),
                 AppPaths.lastRunLog(SoulsGame.DS2),
+                AppPaths.lastRunLog(SoulsGame.DS3),
                 AppPaths.userToml(SoulsGame.DS3),
                 File(AppPaths.appDir, "ds3_settings.toml"),
                 // DS3: o log do runtime (run-bionic.sh + bb-probe), o anterior e o que o Bonfire escreveu para ele
+                File(AppPaths.logsDir, "android-game.prev.log"),
                 File(AppPaths.internalDir, "ds3/bbport/logs/android-game.log"),
                 File(AppPaths.internalDir, "ds3/bbport/logs/android-game.prev.log"),
                 File(AppPaths.internalDir, "ds3/bbport/logs/aot-misses.log"),

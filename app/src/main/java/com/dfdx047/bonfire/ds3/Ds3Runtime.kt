@@ -51,7 +51,10 @@ object Ds3Runtime {
     fun base(ctx: Context) = File(files(ctx), "bbport")
     fun aotDir(ctx: Context) = File(base(ctx), "aot")
     fun dataDir(ctx: Context) = File(base(ctx), "data")
-    fun logFile(ctx: Context) = File(base(ctx), "logs/android-game.log")
+    fun logFile(ctx: Context): File {
+        AppPaths.init(ctx)
+        return AppPaths.lastRunLog(SoulsGame.DS3)
+    }
     fun savesDir(): File = File(AppPaths.userDataDir(SoulsGame.DS3), "savedata")
     fun libDir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
     fun maliLayer(ctx: Context): File? = File(libDir(ctx), "libVkLayer_bonfire_mali.so").takeIf { it.isFile }
@@ -345,6 +348,24 @@ object Ds3Runtime {
         writeText(live, cfg.ctrlLive(dev))
         var local = cfg.bionicLocal(dev, pick.maliLayer)
         if (cfg.turnipSysmem == "on" && !dev.turnipSysmemByDefault) local += "export TU_DEBUG=sysmem\n"
+        val envOverride = File(AppPaths.appDir, "ds3_env.txt")
+        if (envOverride.isFile) {
+            runCatching {
+                envOverride.readLines().forEach { raw ->
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#")) return@forEach
+                    val clean = if (line.startsWith("export ")) line.removePrefix("export ").trim() else line
+                    val eq = clean.indexOf('=')
+                    if (eq > 0) {
+                        val k = clean.substring(0, eq).trim()
+                        val v = clean.substring(eq + 1).trim().removeSurrounding("\"")
+                        if (k.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+                            local += "export $k='" + v.replace("'", "'\\''") + "'\n"
+                        }
+                    }
+                }
+            }
+        }
         writeText(File(base, "bionic-local.sh"), local)
     }
 

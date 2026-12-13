@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -511,7 +512,8 @@ private fun InGameSideMenuDrawer(state: InGameOverlayState) {
             border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.65f)),
             modifier = Modifier
                 .fillMaxHeight()
-                .width(334.dp)
+                .widthIn(max = 334.dp)
+                .fillMaxWidth(0.86f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

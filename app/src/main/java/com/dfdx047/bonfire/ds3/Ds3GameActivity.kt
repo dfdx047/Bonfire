@@ -74,11 +74,16 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         AppPaths.init(this)
         current = this
         val prefs = LauncherPrefs(this)
-        requestedOrientation = when (prefs.gameOrientation) {
-            GameOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            GameOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val params = if (isInMultiWindowMode) {
+            null
+        } else {
+            when (prefs.gameOrientation) {
+                GameOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                GameOrientation.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
         }
+        if (params != null) requestedOrientation = params
         cfg = Ds3Config.load()
         val problem = when {
             !Ds3Runtime.runtimePresent(this) -> "Este APK nao traz o runtime do DS3 (build sem -Pds.buildDs3)."
