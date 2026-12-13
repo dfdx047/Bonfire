@@ -3677,6 +3677,33 @@ const DeviceFn kDumpFns[] = {
     {"vkQueueSubmit2KHR", reinterpret_cast<PFN_vkVoidFunction>(QueueSubmit2KHR), false},
 };
 
+VKAPI_ATTR VkResult VKAPI_CALL NoopSetDebugUtilsObjectNameEXT(VkDevice, const VkDebugUtilsObjectNameInfoEXT*) {
+    return VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL NoopSetDebugUtilsObjectTagEXT(VkDevice, const VkDebugUtilsObjectTagInfoEXT*) {
+    return VK_SUCCESS;
+}
+VKAPI_ATTR void VKAPI_CALL NoopCmdDebugUtilsLabelEXT(VkCommandBuffer, const VkDebugUtilsLabelEXT*) {}
+VKAPI_ATTR void VKAPI_CALL NoopCmdEndDebugUtilsLabelEXT(VkCommandBuffer) {}
+VKAPI_ATTR void VKAPI_CALL NoopQueueDebugUtilsLabelEXT(VkQueue, const VkDebugUtilsLabelEXT*) {}
+VKAPI_ATTR void VKAPI_CALL NoopQueueEndDebugUtilsLabelEXT(VkQueue) {}
+
+PFN_vkVoidFunction DebugUtilsFallback(const char* name) {
+    static const NamedFn kDebugFns[] = {
+        BM_FN("vkSetDebugUtilsObjectNameEXT", NoopSetDebugUtilsObjectNameEXT),
+        BM_FN("vkSetDebugUtilsObjectTagEXT", NoopSetDebugUtilsObjectTagEXT),
+        BM_FN("vkCmdBeginDebugUtilsLabelEXT", NoopCmdDebugUtilsLabelEXT),
+        BM_FN("vkCmdEndDebugUtilsLabelEXT", NoopCmdEndDebugUtilsLabelEXT),
+        BM_FN("vkCmdInsertDebugUtilsLabelEXT", NoopCmdDebugUtilsLabelEXT),
+        BM_FN("vkQueueBeginDebugUtilsLabelEXT", NoopQueueDebugUtilsLabelEXT),
+        BM_FN("vkQueueEndDebugUtilsLabelEXT", NoopQueueEndDebugUtilsLabelEXT),
+        BM_FN("vkQueueInsertDebugUtilsLabelEXT", NoopQueueDebugUtilsLabelEXT),
+    };
+    for (const auto& f : kDebugFns)
+        if (std::strcmp(f.name, name) == 0) return f.fn;
+    return nullptr;
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char* name) {
     if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(GetDeviceProcAddr);
     DeviceData* d = device ? FindDevice(device) : nullptr;
@@ -3694,6 +3721,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
     if (DrawMarks())
         for (const auto& f : kDrawMarkFns)
             if (std::strcmp(f.name, name) == 0) return next ? f.fn : nullptr;
+    if (!next)
+        if (PFN_vkVoidFunction fb = DebugUtilsFallback(name)) return fb;
     return next;
 }
 
@@ -3738,6 +3767,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
     // Device commands fetched through the instance: ours (they forward per device).
     for (const auto& f : kDeviceFns)
         if (std::strcmp(f.name, name) == 0) return (next || f.always) ? f.fn : nullptr;
+    if (!next)
+        if (PFN_vkVoidFunction fb = DebugUtilsFallback(name)) return fb;
     return next;
 }
 

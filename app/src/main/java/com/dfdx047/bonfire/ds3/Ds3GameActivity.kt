@@ -222,8 +222,10 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
 
     private fun applyPause() {
         synchronized(pauseLock) {
-            val hold = userPaused || backgrounded
+            // No Mali, SIGSTOP com a janela visivel congela fences/buffers do ASurfaceControl e trava o Choreographer (ANR).
+            val hold = backgrounded || (userPaused && !Ds3Device.get().mali)
             val stop = hold && gamePid > 0
+            if (userPaused) pad?.reset()
             if (stop && !stopped) { pad?.reset(); android.os.Process.sendSignal(gamePid, SIGSTOP) }
             else if (!stop && stopped && gamePid > 0) android.os.Process.sendSignal(gamePid, SIGCONT)
             stopped = stop

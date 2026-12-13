@@ -41,6 +41,15 @@ data class Ds3Device(
     val turnipSysmemByDefault: Boolean
         get() = adreno in 800..899 || adreno in setOf(650, 660, 710, 720, 722)
 
+    /** Mali-G57 (Unisoc T820/T760): desativa cluster cull por padrao quando em Auto. */
+    val isMaliG57: Boolean
+        get() = mali && (
+            name.contains("T820", ignoreCase = true) ||
+                name.contains("T760", ignoreCase = true) ||
+                name.contains("G57", ignoreCase = true) ||
+                Build.HARDWARE.contains("ums9620", ignoreCase = true)
+            )
+
     companion object {
         @Volatile private var cached: Ds3Device? = null
 

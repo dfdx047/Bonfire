@@ -207,13 +207,19 @@ data class Ds3Config(
         val sb = StringBuilder("# Bonfire (Ds3Config.kt): reescrito a cada inicio. Valores aqui vencem o preset do runtime.\n")
         fun on(v: String, auto: Boolean) = if (v == "auto") auto else v == "1"
         val a8 = device.gpuClass == Ds3Device.GpuClass.ADRENO8
-        // Os dois ganhos que o ds3-recomp so liga no Adreno 7xx: no 8xx medidos em reports/11 (-1 ms de GPU).
+        val mali = device.gpuClass == Ds3Device.GpuClass.MALI
+        // Os dois ganhos que o ds3-recomp so liga no Adreno 7xx: no 8xx medidos em reports/11 (-1 ms de GPU);
+        // no Mali o cluster cull / hoist extra travam a GPU ao mover a camera, entao ficam desligados por padrao.
         if (on(copyDest, a8)) sb.append("export DS3_COPY_DEST_IMAGE=1\n")
         else if (copyDest == "0") sb.append("export DS3_COPY_DEST_IMAGE=0\n")
+        if (mali && clusterCull == "auto") sb.append("export DS3_CLUSTER_CULL=0\n")
         if (on(clusterCullMore, a8)) sb.append("export DS3_CLUSTER_CULL_MORE=1\n")
         else if (clusterCullMore == "0") sb.append("export DS3_CLUSTER_CULL_MORE=0\n")
         if (on(lodCull, a8 && lodGen > 0)) sb.append("export DS3_LOD_CULL=1\n")
         if (gameSpeed == "fixed") sb.append("export DS3_GAME_SPEED=fixed\n")
+        if (mali) {
+            sb.append("export BONFIRE_MALI_MAX_ANISO=1\n")
+        }
         if (maliLayerPath != null) {
             // Camada Vulkan do Bonfire para Mali (tools/ds3/mali_layer): o runtime a carrega como driver direto e ela
             // chama o driver do sistema por baixo.
@@ -277,7 +283,7 @@ data class Ds3Config(
             fun b(k: String, d: Boolean) = m[k]?.toBooleanStrictOrNull() ?: d
             val q = m["quality"]?.split(',')?.mapNotNull { it.trim().toIntOrNull()?.coerceIn(0, 4) }
                 ?.takeIf { it.size == Q_ENV.size } ?: Q_DEFAULT
-            return Ds3Config(
+            val loaded = Ds3Config(
                 profile = s("profile", "custom"),
                 scene = s("scene", "auto"), upscaler = s("upscaler", "auto"), gsr2Res = s("gsr2_res", "auto"),
                 sharpness = fl("sharpness", 0.6f).coerceIn(0f, 1f), fpsLimit = i("fps_limit", 30),
@@ -296,6 +302,16 @@ data class Ds3Config(
                 language = i("language", phoneLanguage()), gameSpeed = s("game_speed", "realtime"),
                 overlayLevel = i("overlay_level", 0).coerceIn(0, 3), gameDir = m["game_dir"] ?: "",
             )
+            if (loaded.profile == Ds3Profile.MALI_LOW.id &&
+                loaded.upscaler == "auto" &&
+                loaded.aaMode == "game" &&
+                loaded.foliage == "auto" &&
+                loaded.textureQuality == "auto" &&
+                loaded.quality == Q_DEFAULT
+            ) {
+                return Ds3Profile.MALI_LOW.apply(loaded)
+            }
+            return loaded
         }
 
         private fun quote(text: String) = "'" + text.replace("'", "'\\''") + "'"
@@ -336,7 +352,12 @@ enum class Ds3Profile(val id: String) {
                 quality = Ds3Config.Q_DEFAULT.toMutableList().also { it[Ds3Config.Q_SSAO] = 1; it[Ds3Config.Q_REFLECTION] = 1 },
             )
             LOW -> keep.copy(perfPreset = "low", fpsLimit = 30, fpsUnlock = "0")
-            MALI_LOW -> keep.copy(perfPreset = "low", fpsLimit = 30, fpsUnlock = "0", driver = "auto")
+            MALI_LOW -> keep.copy(
+                perfPreset = "low", fpsLimit = 30, fpsUnlock = "0", driver = "auto",
+                upscaler = "sharpen", aaMode = "off", foliage = "off", modelLod = 3,
+                textureQuality = "quarter",
+                quality = listOf(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0),
+            )
         }
     }
 
