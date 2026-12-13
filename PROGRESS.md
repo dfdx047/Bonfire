@@ -2,6 +2,19 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Fechamento da Release Bonfire v0.6.0 (2026-12-13, branch dev/bonfire-0.5)
+
+- **Relatório final:** [`reports/13-validacao-final-saves-avancados.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/13-validacao-final-saves-avancados.md) e fechamento em [`reports/07-validacao-issues-e-release.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/07-validacao-issues-e-release.md).
+- **Release APK final:** `APK/versao-jogavel/Bonfire-v0.6.0.apk` (**122 MB**, `versionCode=14`, `versionName=0.6.0`, cert SHA-256 `1a7325cf…3fa9f532`, APK SHA-256 `d6d541dd6a1185cee2a30abc03d920a1b0291a13334e37583fdc645a620aac40`, `libVkLayer_bonfire_mali.so` SHA-256 `b9427e6c1b9a8e2d87acd4b2b270c21358c2ac660c4feed2cd70b59f6aef7259`).
+- **Correções finais integradas (`acc34d8`, `170fd97`):** viewport/controles em DeX/janela livre `1080x1080` (#14), retorno direto do Voltar em Configurações para a Home, captura de log do DS3, preset `MALI_LOW` embutido (sem necessidade de `ds3_env.txt`), fix de passes de sombra `4096x4096`/`ErrorDeviceLost`/ANR no menu lateral `:ds3` (Poco X6 Pro), e fix de `SIGSEGV` em `DebugUtils` na `libVkLayer_bonfire_mali.so` (RG Cube Mali-G57 r40p0).
+- **Validação nos 5 aparelhos da bancada:**
+  - **Odin 3 (`fan_mode=4`):** DS3 a **60 FPS** (`16,7 ms`, `1% 16,8–16,9 ms`) estável por **5 min** (`VmRSS` `:ds3` `241 MB`, saída limpa com **0 órfãos**); DS2 Xbox `2560x1440` estável por **5 min** (**25–26 FPS** inicial / `17 FPS` `t300`, `VmRSS 1,11→1,38 GB`, **0 underruns** estacionários); DS1 Xbox `2560x1440` a **27–29 FPS** (`0 underruns`, filme `1080p`); DS1 PC `60,0 FPS` com HUD limpo e artefato 3D conhecido no driver stock Qualcomm `0.891.7`.
+  - **Poco X6 Pro (`Mali-G615`):** DS1 Xbox **30 FPS** (`960x540 → 720p`, Undead Asylum limpo fechando #5/#11, **0 underruns**); DS2 Xbox **25–30 FPS** (**0 underruns**); DS3 `MALI_LOW` **16 FPS** (`63,6 ms`, **0 underruns**, Quit Game **0 órfãos**).
+  - **Xiaomi Mi A3 (`Adreno 610`):** DRS ativo de verdade (`75% → 50%` `640x360`) em DS1 (**26–27 FPS**) e DS2 (**23–25 FPS**), **0 underruns**; DS1 PC menu `60,0 fps`.
+  - **Retroid Pocket 5 (`Adreno 650`):** DS1 PC `DXVK 2.7.1` + `Turnip 26.99.99` a **47,9–53,1 FPS** em Undead Asylum.
+  - **Anbernic RG Cube (`Mali-G57 r40p0`):** DS1 PC a **39,2–42,2 FPS** limpo; DS3 boota até Cemetery of Ash sem `SIGSEGV` (**0 underruns**), limitado por driver/GPU a `10–11 FPS` com quadrado sólido verde-oliva.
+- **Upgrade e saves:** todos os 5 aparelhos atualizados para `v0.6.0` (release `install -r` no Poco/RG Cube/Mi A3; migração segura `BonfireHold` no Odin 3/RP5), **109/109** arquivos de save validados contra `MD5SUMS.txt` (`mismatches=0`), todos parados e em temperatura amena, Odin 2 Mini intocado. **Sem push / sem release no GitHub.**
+
 ## Atualização — Pausa a pedido do desenvolvedor (2026-12-11, branch dev/bonfire-0.5, HEAD 026685b)
 
 - **Relatórios completos:** `relatorios/2026-12-11_estado-geral-e-pendencias.md` (tudo, aparelhos, issues, como
