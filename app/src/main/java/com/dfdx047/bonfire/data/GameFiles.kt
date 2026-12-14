@@ -150,22 +150,42 @@ object GameFiles {
         val totalSize = pfd.statSize
         pfd.use {
             FileInputStream(it.fileDescriptor).channel.use { ch ->
+                val headBuf = ByteBuffer.allocate(16)
+                val headN = ch.read(headBuf, 0L)
+                if (headN > 0) {
+                    when (ImportValidator.detectNonIsoFormat(headBuf.array().copyOf(headN))) {
+                        NonIsoFormat.ZIP -> error(context.getString(R.string.games_err_iso_zip))
+                        NonIsoFormat.SEVEN_Z -> error(context.getString(R.string.games_err_iso_archive, "7z"))
+                        NonIsoFormat.RAR -> error(context.getString(R.string.games_err_iso_archive, "RAR"))
+                        NonIsoFormat.PS4_PKG -> error(context.getString(R.string.games_err_iso_pkg))
+                        NonIsoFormat.WIN_EXE -> error(context.getString(R.string.games_err_iso_exe))
+                        NonIsoFormat.XBOX_STFS -> error(context.getString(R.string.games_err_iso_stfs))
+                        null -> Unit
+                    }
+                }
                 val disc = Xdvdfs.open(ch) ?: error("Imagem não reconhecida como disco Xbox 360 (XISO/Redump).")
                 val xexEntry = disc.files.firstOrNull { f -> f.path.equals("default.xex", ignoreCase = true) }
                     ?: error("default.xex não encontrado na raiz do disco.")
 
                 val dir = AppPaths.gameDir(game).apply { mkdirs() }
-                val xexDst = AppPaths.xexFile(game)
+                val tmpXex = File(dir, ".tmp_default.xex")
                 onProgress("Extraindo default.xex…", 0.15f)
-                copyRange(ch, xexEntry.offset, xexEntry.size, xexDst)
+                copyRange(ch, xexEntry.offset, xexEntry.size, tmpXex)
 
-                val header = ByteArray(minOf(xexDst.length(), 65536L).toInt())
-                xexDst.inputStream().use { s -> s.read(header) }
-                val ids = xexIds(header) ?: error("default.xex inválido (não é XEX2).")
+                val header = ByteArray(minOf(tmpXex.length(), 65536L).toInt())
+                tmpXex.inputStream().use { s -> s.read(header) }
+                val ids = xexIds(header) ?: run {
+                    tmpXex.delete()
+                    error(context.getString(R.string.games_err_invalid_xex))
+                }
                 runCatching { checkXexTitle(context, game, ids.first) }.onFailure {
-                    xexDst.delete()
+                    tmpXex.delete()
                     throw it
                 }
+                File(dir, "default.xex").delete()
+                File(dir, "Default.xex").delete()
+                val xexDst = File(dir, "default.xex")
+                check(tmpXex.renameTo(xexDst)) { "Falha ao gravar default.xex" }
                 AppLog.i("import", "${game.id} ISO XEX2 TitleID=%08X MediaID=%08X".format(ids.first, ids.second))
 
                 if (IsoSource.save(game, uri, totalSize)) {
@@ -187,7 +207,16 @@ object GameFiles {
         return inspect(game)
     }
 
-    /** Importa a partir de uma pasta ja extraida (contendo default.xex e os arquivos de dados). */
+    private fun mapFolderPrefixError(context: Context, code: String): Nothing = when (code) {
+        "REMASTERED_NOT_SUPPORTED" -> error(context.getString(R.string.pc_err_remastered))
+        "PC_NO_EXE" -> error(context.getString(R.string.pc_err_no_exe))
+        "PC_NO_BDT" -> error(context.getString(R.string.pc_err_no_bdt))
+        "XBOX_NO_XEX" -> error(context.getString(R.string.games_err_no_xex))
+        "XBOX_INCOMPLETE" -> error(context.getString(R.string.games_err_incomplete_folder))
+        else -> error(code)
+    }
+
+    /** Importa a partir de uma pasta ja extraida (contendo default.xex ou DARKSOULS.exe e os arquivos de dados). */
     fun importFolder(
         context: Context,
         game: SoulsGame,
@@ -205,27 +234,42 @@ object GameFiles {
         }
         onProgress("Listando arquivos…", null)
         walk(root, "")
-        if (game.isPc) {
-            val hasExe = files.any {
-                it.second.equals("DARKSOULS.exe", ignoreCase = true) ||
-                    it.second.endsWith("/DARKSOULS.exe", ignoreCase = true)
+        val allRels = files.map { it.second }
+        val basePrefix = if (game.isPc) {
+            runCatching { ImportValidator.resolvePcRootPrefix(allRels) }.getOrElse {
+                mapFolderPrefixError(context, it.message ?: "PC_NO_EXE")
             }
-            if (!hasExe) error(context.getString(R.string.pc_err_no_exe))
         } else {
-            val xexDoc = files.firstOrNull { it.second.equals("default.xex", ignoreCase = true) }?.first
-                ?: error("default.xex não encontrado na pasta selecionada.")
+            val prefix = runCatching { ImportValidator.resolveXboxRootPrefix(allRels) }.getOrElse {
+                mapFolderPrefixError(context, it.message ?: "XBOX_NO_XEX")
+            }
+            val xexDoc = files.first {
+                it.second.startsWith(prefix) &&
+                    it.second.substring(prefix.length).equals("default.xex", ignoreCase = true)
+            }.first
             val header = ByteArray(65536)
             val n = context.contentResolver.openInputStream(xexDoc.uri)?.use { it.read(header) } ?: -1
             val ids = if (n > 0) xexIds(header.copyOf(n)) else null
-            if (ids != null) checkXexTitle(context, game, ids.first)
+            if (ids == null) error(context.getString(R.string.games_err_invalid_xex))
+            checkXexTitle(context, game, ids.first)
+            prefix
+        }
+
+        val filtered = files.mapNotNull { (doc, rel) ->
+            if (!rel.startsWith(basePrefix)) null
+            else doc to rel.substring(basePrefix.length)
         }
 
         IsoSource.clear(game)
         val dstRoot = AppPaths.gameDir(game).apply { mkdirs() }
-        val total = files.sumOf { it.first.length().coerceAtLeast(1L) }.coerceAtLeast(1L)
+        if (!game.isPc) {
+            File(dstRoot, "default.xex").delete()
+            File(dstRoot, "Default.xex").delete()
+        }
+        val total = filtered.sumOf { it.first.length().coerceAtLeast(1L) }.coerceAtLeast(1L)
         var done = 0L
         val buf = ByteArray(1 shl 20)
-        for ((doc, rel) in files) {
+        for ((doc, rel) in filtered) {
             val outFile = File(dstRoot, rel)
             outFile.parentFile?.mkdirs()
             context.contentResolver.openInputStream(doc.uri)?.use { input ->
@@ -378,50 +422,85 @@ object GameFiles {
         AppLog.i("import", "Pacote PT-BR/dublagem removido para ${game.id}")
     }
 
+    private fun validatePtbrOrThrow(ctx: Context, game: SoulsGame, staging: File) {
+        val res = ImportValidator.validatePtbrPackDirectory(game, staging)
+        if (res.ok) return
+        when (res.error) {
+            PtbrValidationError.EMPTY -> error(ctx.getString(R.string.games_ptbr_err_empty))
+            PtbrValidationError.INSTALLER_EXE -> error(ctx.getString(R.string.games_ptbr_err_exe, res.detail))
+            PtbrValidationError.NESTED_ARCHIVE -> error(ctx.getString(R.string.games_ptbr_err_archive, res.detail))
+            PtbrValidationError.REMASTERED_UNSUPPORTED -> error(ctx.getString(R.string.games_ptbr_err_remastered))
+            PtbrValidationError.XBOX_PACK_ON_PC -> error(ctx.getString(R.string.games_ptbr_err_xbox_on_pc, res.detail))
+            PtbrValidationError.PC_PACK_ON_XBOX -> error(ctx.getString(R.string.games_ptbr_err_pc_on_xbox, res.detail))
+            PtbrValidationError.WRONG_GAME_ON_DS2 -> error(ctx.getString(R.string.games_ptbr_err_wrong_ds2, res.detail))
+            PtbrValidationError.NO_RECOGNIZED_FILES, null -> error(ctx.getString(R.string.games_ptbr_err_unrecognized))
+        }
+    }
+
+    private fun promoteStagingToDir(staging: File, dstRoot: File) {
+        dstRoot.deleteRecursively()
+        dstRoot.parentFile?.mkdirs()
+        if (!staging.renameTo(dstRoot)) {
+            dstRoot.mkdirs()
+            staging.copyRecursively(dstRoot, overwrite = true)
+            staging.deleteRecursively()
+        }
+    }
+
     fun importPtbrPackZip(
         ctx: Context,
         game: SoulsGame,
         uri: Uri,
         onProgress: (detail: String, progress: Float?) -> Unit = { _, _ -> },
     ): PtbrPackInfo {
-        val dstRoot = AppPaths.ptbrPackDir(game).apply { mkdirs() }
+        val finalRoot = AppPaths.ptbrPackDir(game)
+        val staging = File(finalRoot.parentFile, ".ptbr_staging_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
         val buf = ByteArray(128 * 1024)
         var imported = 0
-        ctx.contentResolver.openInputStream(uri)?.use { raw ->
-            ZipInputStream(raw).use { zin ->
-                while (true) {
-                    val entry = zin.nextEntry ?: break
-                    val norm = entry.name.replace('\\', '/').trimStart('/')
-                    if (entry.isDirectory || norm.isEmpty() || norm.contains("..") ||
-                        norm.startsWith("__MACOSX/")
-                    ) {
-                        zin.closeEntry()
-                        continue
-                    }
-                    val baseName = norm.substringAfterLast('/')
-                    // Protege o executavel original compilado estaticamente (nunca sobrescrever default.xex).
-                    if (baseName.equals("default.xex", ignoreCase = true)) {
-                        zin.closeEntry()
-                        continue
-                    }
-                    val out = File(dstRoot, norm)
-                    out.parentFile?.mkdirs()
-                    FileOutputStream(out).use { fos ->
-                        while (true) {
-                            val n = zin.read(buf)
-                            if (n <= 0) break
-                            fos.write(buf, 0, n)
+        try {
+            ctx.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(raw).use { zin ->
+                    while (true) {
+                        val entry = zin.nextEntry ?: break
+                        val norm = entry.name.replace('\\', '/').trimStart('/')
+                        if (entry.isDirectory || norm.isEmpty() || norm.contains("..") ||
+                            norm.startsWith("__MACOSX/")
+                        ) {
+                            zin.closeEntry()
+                            continue
                         }
+                        val baseName = norm.substringAfterLast('/')
+                        // Protege o executavel original compilado estaticamente (nunca sobrescrever default.xex).
+                        if (baseName.equals("default.xex", ignoreCase = true)) {
+                            zin.closeEntry()
+                            continue
+                        }
+                        val out = File(staging, norm)
+                        out.parentFile?.mkdirs()
+                        FileOutputStream(out).use { fos ->
+                            while (true) {
+                                val n = zin.read(buf)
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                            }
+                        }
+                        zin.closeEntry()
+                        imported++
+                        if (imported % 8 == 1) onProgress("PT-BR: $baseName", null)
                     }
-                    zin.closeEntry()
-                    imported++
-                    if (imported % 8 == 1) onProgress("PT-BR: $baseName", null)
                 }
-            }
-        } ?: error("Nao foi possivel abrir o arquivo ZIP.")
-        normalizePtbrPackRoot(dstRoot)
-        AppLog.i("import", "Pacote PT-BR/dublagem ZIP importado para ${game.id}: $imported arquivos")
-        return inspectPtbrPack(game)
+            } ?: error("Nao foi possivel abrir o arquivo ZIP.")
+            normalizePtbrPackRoot(staging)
+            validatePtbrOrThrow(ctx, game, staging)
+            promoteStagingToDir(staging, finalRoot)
+            AppLog.i("import", "Pacote PT-BR/dublagem ZIP importado para ${game.id}: $imported arquivos")
+            return inspectPtbrPack(game)
+        } finally {
+            staging.deleteRecursively()
+        }
     }
 
     fun importPtbrPackFolder(
@@ -432,7 +511,11 @@ object GameFiles {
     ): PtbrPackInfo {
         val src = DocumentFile.fromTreeUri(ctx, treeUri)
             ?: error("Nao foi possivel abrir a pasta selecionada.")
-        val dstRoot = AppPaths.ptbrPackDir(game).apply { mkdirs() }
+        val finalRoot = AppPaths.ptbrPackDir(game)
+        val staging = File(finalRoot.parentFile, ".ptbr_staging_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
         val buf = ByteArray(128 * 1024)
         var imported = 0
         fun copyTree(doc: DocumentFile, target: File) {
@@ -459,10 +542,16 @@ object GameFiles {
                 }
             }
         }
-        copyTree(src, dstRoot)
-        normalizePtbrPackRoot(dstRoot)
-        AppLog.i("import", "Pacote PT-BR/dublagem (pasta) importado para ${game.id}: $imported arquivos")
-        return inspectPtbrPack(game)
+        try {
+            copyTree(src, staging)
+            normalizePtbrPackRoot(staging)
+            validatePtbrOrThrow(ctx, game, staging)
+            promoteStagingToDir(staging, finalRoot)
+            AppLog.i("import", "Pacote PT-BR/dublagem (pasta) importado para ${game.id}: $imported arquivos")
+            return inspectPtbrPack(game)
+        } finally {
+            staging.deleteRecursively()
+        }
     }
 
     /**
@@ -557,9 +646,12 @@ object GameFiles {
         if (!exe.isFile) {
             return GameInstallInfo(game, InstallStatus.MISSING, fromIso = false, xexFound = false)
         }
+        val pcRoot = AppPaths.pcGameRootDir(game)
         val diskFiles = dir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.toList()
-        val hasBdt = diskFiles.any { it.name.equals("dvdbnd0.bdt", ignoreCase = true) }
+        val hasBdt = pcRoot.listFiles()?.any { it.isFile && it.name.equals("dvdbnd0.bdt", ignoreCase = true) } == true
         val sha = pcExeSha1Short(exe)
+        val known = game.knownXexSha1
+        val versionMismatch = known != null && sha != null && !known.startsWith(sha, ignoreCase = true)
         val status = if (hasBdt) InstallStatus.READY else InstallStatus.PARTIAL
         return GameInstallInfo(
             game = game,
@@ -570,58 +662,64 @@ object GameFiles {
             xexSha1Short = sha,
             fileCount = diskFiles.size,
             totalBytes = diskFiles.sumOf { it.length() },
+            versionMismatch = versionMismatch,
         )
     }
 
-    /** Importa a pasta DATA do Dark Souls PC a partir de um arquivo .ZIP (detecta subpasta DATA automaticamente). */
+    /** Importa a pasta DATA do Dark Souls PC a partir de um arquivo .ZIP (valida DARKSOULS.exe + dvdbnd0.bdt). */
     fun importPcZip(
         context: Context,
         game: SoulsGame,
         uri: Uri,
         onProgress: (String, Float?) -> Unit = { _, _ -> },
     ): GameInstallInfo {
-        val dir = AppPaths.gameDir(game).apply { mkdirs() }
+        val finalDir = AppPaths.gameDir(game)
+        val staging = File(finalDir.parentFile, ".staging_${game.id}_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
         onProgress(context.getString(R.string.pc_zip_opening), null)
-        context.contentResolver.openInputStream(uri)?.use { raw ->
-            ZipInputStream(raw.buffered(256 * 1024)).use { zis ->
-                val buf = ByteArray(256 * 1024)
-                var count = 0
-                while (true) {
-                    val entry = zis.nextEntry ?: break
-                    val norm = entry.name.replace('\\', '/').trimStart('/')
-                    if (norm.contains("..") || entry.isDirectory) {
+        try {
+            val extractedRels = ArrayList<String>()
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(raw.buffered(256 * 1024)).use { zis ->
+                    val buf = ByteArray(256 * 1024)
+                    var count = 0
+                    while (true) {
+                        val entry = zis.nextEntry ?: break
+                        val norm = entry.name.replace('\\', '/').trimStart('/')
+                        if (norm.contains("..") || entry.isDirectory || norm.isEmpty() || norm.startsWith("__MACOSX/")) {
+                            zis.closeEntry()
+                            continue
+                        }
+                        val dst = File(staging, norm)
+                        dst.parentFile?.mkdirs()
+                        FileOutputStream(dst).use { out ->
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                            }
+                        }
+                        extractedRels += norm
                         zis.closeEntry()
-                        continue
-                    }
-                    // Se o ZIP contem "DATA/", extrai relativo a "DATA/"
-                    val dataIdx = norm.indexOf("/DATA/", ignoreCase = true)
-                    val rel = when {
-                        dataIdx >= 0 -> norm.substring(dataIdx + 6)
-                        norm.startsWith("DATA/", ignoreCase = true) -> norm.substring(5)
-                        else -> norm
-                    }
-                    if (rel.isEmpty()) {
-                        zis.closeEntry()
-                        continue
-                    }
-                    val dst = File(dir, rel)
-                    dst.parentFile?.mkdirs()
-                    FileOutputStream(dst).use { out ->
-                        while (true) {
-                            val n = zis.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
+                        count++
+                        if (count == 1 || count % 5 == 0) {
+                            onProgress(context.getString(R.string.pc_zip_extracting, norm, count), null)
                         }
                     }
-                    zis.closeEntry()
-                    count++
-                    if (count == 1 || count % 5 == 0) {
-                        onProgress(context.getString(R.string.pc_zip_extracting, rel, count), null)
-                    }
                 }
+            } ?: error(context.getString(R.string.pc_zip_open_fail))
+
+            val prefix = runCatching { ImportValidator.resolvePcRootPrefix(extractedRels) }.getOrElse {
+                mapFolderPrefixError(context, it.message ?: "PC_NO_EXE")
             }
-        } ?: error(context.getString(R.string.pc_zip_open_fail))
-        return inspectPc(game)
+            val sourceRoot = if (prefix.isEmpty()) staging else File(staging, prefix.trimEnd('/'))
+            promoteStagingToDir(sourceRoot, finalDir)
+            return inspectPc(game)
+        } finally {
+            staging.deleteRecursively()
+        }
     }
 
     fun sha1File(f: File): String {

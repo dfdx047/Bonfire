@@ -203,7 +203,14 @@ data class GameConfig(
         return if (lang == "pt" || lang == "es") lang else "en"
     }
 
-    private fun resolvedXboxLanguageId(): Int {
+    private fun resolvedXboxLanguageId(game: SoulsGame): Int {
+        // A traducao PT-BR embutida/pack do DS1 Xbox substitui /msg/ENGLISH/: forca English (1)
+        // quando PT-BR esta ativo com idioma Auto ou Portugues para o jogo carregar os textos PT-BR.
+        if (game == SoulsGame.DS1 && ptbrPackEnabled &&
+            (gameLanguage == GameLanguage.AUTO || gameLanguage == GameLanguage.PORTUGUESE)
+        ) {
+            return GameLanguage.ENGLISH.xboxId
+        }
         if (gameLanguage != GameLanguage.AUTO) return gameLanguage.xboxId
         return when (overlayLanguage()) {
             "pt" -> 9
@@ -252,7 +259,7 @@ data class GameConfig(
             "debug_overlay" to showFps,
             "debug_overlay_detail" to fpsDetail,
             "debug_overlay_language" to overlayLanguage(),
-            "user_language" to resolvedXboxLanguageId(),
+            "user_language" to resolvedXboxLanguageId(game),
             "souls_game_language" to gameLanguage.xboxId,
             "souls_ptbr_pack" to ptbrPackEnabled,
             "present_letterbox" to (aspect != "stretch"),
@@ -367,10 +374,16 @@ data class GameConfig(
             }
         }
 
+        fun defaultPtbrPack(game: SoulsGame): Boolean {
+            if (game != SoulsGame.DS1 && game != SoulsGame.DS1_PC) return false
+            val lang = AppCompatDelegate.getApplicationLocales()[0]?.language ?: Locale.getDefault().language
+            return lang == "pt"
+        }
+
         fun load(game: SoulsGame): GameConfig {
             val file: File = AppPaths.userToml(game)
             if (!file.isFile) {
-                return GameConfig().withPreset(recommendedPreset())
+                return GameConfig(ptbrPackEnabled = defaultPtbrPack(game)).withPreset(recommendedPreset())
             }
             val m = TomlLite.read(file)
             fun b(k: String, d: Boolean) = m[k]?.toBooleanStrictOrNull() ?: d
@@ -406,7 +419,7 @@ data class GameConfig(
                 vibration = b("vibration", true),
                 deadzone = d("left_stick_deadzone_percentage", 0.05).coerceIn(0.0, 0.5),
                 gameLanguage = GameLanguage.fromXboxId(m["souls_game_language"]?.toIntOrNull()),
-                ptbrPackEnabled = b("souls_ptbr_pack", false),
+                ptbrPackEnabled = b("souls_ptbr_pack", defaultPtbrPack(game)),
                 verboseLog = s("log_level", "info") == "debug",
                 perfLogging = b("dbz3_perf_logging", false),
                 safeGpu = b("souls_safe_gpu", false),

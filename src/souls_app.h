@@ -18,6 +18,7 @@
 
 #if defined(__ANDROID__)
 #include <rex/main_android.h>
+#include "ds1_bdt_overlay_device.h"
 void SoulsNotifyAchievementUnlocked(uint32_t id, uint32_t image_id, uint32_t score,
                                     const std::string& label, const std::string& desc);
 #endif
@@ -115,21 +116,52 @@ class SoulsApp : public rex::ReXApp {
         }
 #if defined(__ANDROID__)
         // Non-destructive PT-BR translation/dubbing overlay: mounted on top of game:
-        // from <appDir>/mods/<game>/ptbr without modifying the original game files.
+        // from <appDir>/mods/<game>/ptbr (or built-in PT-BR BHD5/BDT overlay for DS1).
         if (REXCVAR_GET(souls_ptbr_pack)) {
           if (auto* fs = runtime()->file_system()) {
             const auto mod_dir = rex::GetAndroidAppDirectory() / "mods" / app_id_ / "ptbr";
             std::error_code ec;
-            if (std::filesystem::is_directory(mod_dir, ec) &&
+            std::string game_mount;
+            const bool has_mod_dir =
+                std::filesystem::is_directory(mod_dir, ec) &&
                 std::filesystem::directory_iterator(mod_dir, ec) !=
-                    std::filesystem::directory_iterator()) {
-              std::string game_mount;
-              if (fs->FindSymbolicLink("game:", game_mount)) {
+                    std::filesystem::directory_iterator();
+            if (fs->FindSymbolicLink("game:", game_mount)) {
+              const bool is_ds1 = (std::string(app_id_) == "ds1");
+              const bool mod_has_loose_msg =
+                  has_mod_dir &&
+                  std::filesystem::is_directory(mod_dir / "msg", ec) &&
+                  !std::filesystem::is_regular_file(mod_dir / "dvdbnd1.bdt", ec);
+              if (has_mod_dir && !mod_has_loose_msg) {
                 auto overlay = std::make_unique<rex::filesystem::HostPathDevice>(
                     game_mount, mod_dir, /*read_only=*/true);
                 if (overlay->Initialize() && fs->RegisterOverlayDevice(std::move(overlay))) {
                   REXLOG_INFO("souls({}): pacote PT-BR/dublagem montado em overlay sobre {} ({})",
                               app_id_, game_mount, mod_dir.string());
+                }
+              } else if (is_ds1) {
+                std::filesystem::path bdt_overlay_dir;
+                if (mod_has_loose_msg) {
+                  bdt_overlay_dir = mod_dir;
+                } else if (const char* builtin = std::getenv("SOULS_BUILTIN_PTBR_DIR");
+                           builtin && *builtin &&
+                           std::filesystem::is_directory(builtin, ec)) {
+                  bdt_overlay_dir = builtin;
+                }
+                if (!bdt_overlay_dir.empty()) {
+                  auto bdt_overlay = std::make_unique<souls::ds1_overlay::Ds1BdtOverlayDevice>(
+                      game_mount, fs, bdt_overlay_dir);
+                  if (bdt_overlay->Initialize()) {
+                    const size_t patched = bdt_overlay->patched_count();
+                    if (fs->RegisterOverlayDevice(std::move(bdt_overlay))) {
+                      REXLOG_INFO(
+                          "souls(ds1): traducao PT-BR embutida montada em overlay BHD5/BDT ({} entradas, {})",
+                          patched, bdt_overlay_dir.string());
+                    }
+                  } else {
+                    REXLOG_WARN("souls(ds1): falha ao inicializar overlay BHD5/BDT de {}",
+                                bdt_overlay_dir.string());
+                  }
                 }
               }
             }

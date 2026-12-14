@@ -106,8 +106,10 @@ fun LauncherApp(
     var showExitConfirm by remember { mutableStateOf(false) }
     var showNotImported by remember { mutableStateOf(false) }
     var showNativeWip by remember { mutableStateOf(false) }
+    var showVersionWarn by remember { mutableStateOf(false) }
 
-    val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip || vm.updateDialogVisible
+    val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip || showVersionWarn ||
+        vm.alertDialog != null || vm.updateDialogVisible
     LaunchedEffect(route, anyDialogOpen) {
         onHomeStateChanged(route == LauncherRoute.HOME && !anyDialogOpen)
     }
@@ -145,6 +147,8 @@ fun LauncherApp(
                     showExitConfirm = false
                     showNotImported = false
                     showNativeWip = false
+                    showVersionWarn = false
+                    vm.dismissAlertDialog()
                 }
                 return@collect
             }
@@ -197,20 +201,8 @@ fun LauncherApp(
                                 )
                             info == null || !info.ready -> showNotImported = true
                             !gameBuilt -> showNativeWip = true
-                            else -> {
-                                com.dfdx047.bonfire.data.LauncherAudio.playEnterGame(context, fadeOutMusic = true)
-                                com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
-                                val targetCls = when {
-                                    vm.selectedGame.isPs4 -> com.dfdx047.bonfire.ds3.Ds3GameActivity::class.java
-                                    vm.selectedGame.isPc -> com.dfdx047.bonfire.game.PcGameActivity::class.java
-                                    else -> com.dfdx047.bonfire.game.GameActivity::class.java
-                                }
-                                val intent = android.content.Intent(
-                                    context,
-                                    targetCls,
-                                ).putExtra(SoulsGame.EXTRA, vm.selectedGame.id)
-                                context.startActivity(intent)
-                            }
+                            info.versionMismatch -> showVersionWarn = true
+                            else -> launchSelectedGame(context, vm.selectedGame)
                         }
                     },
                     onProfile = { route = LauncherRoute.ACHIEVEMENTS },
@@ -397,6 +389,43 @@ fun LauncherApp(
         )
     }
 
+    if (showVersionWarn) {
+        val info = vm.installs[vm.selectedGame]
+        AlertDialog(
+            onDismissRequest = { showVersionWarn = false },
+            title = { Text(stringResource(R.string.games_dialog_version_warn_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.games_dialog_version_warn_body,
+                        vm.selectedGame.displayName,
+                        info?.xexSha1Short ?: "?",
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showVersionWarn = false
+                    launchSelectedGame(context, vm.selectedGame)
+                }) { Text(stringResource(R.string.games_dialog_start_anyway)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVersionWarn = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    vm.alertDialog?.let { (title, body) ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissAlertDialog() },
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = { vm.dismissAlertDialog() }) { Text(stringResource(R.string.ok)) }
+            },
+        )
+    }
+
     if (showExitConfirm) {
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
@@ -503,6 +532,18 @@ fun LauncherApp(
             } else null,
         )
     }
+}
+
+private fun launchSelectedGame(context: android.content.Context, game: SoulsGame) {
+    com.dfdx047.bonfire.data.LauncherAudio.playEnterGame(context, fadeOutMusic = true)
+    com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
+    val targetCls = when {
+        game.isPs4 -> com.dfdx047.bonfire.ds3.Ds3GameActivity::class.java
+        game.isPc -> com.dfdx047.bonfire.game.PcGameActivity::class.java
+        else -> com.dfdx047.bonfire.game.GameActivity::class.java
+    }
+    val intent = android.content.Intent(context, targetCls).putExtra(SoulsGame.EXTRA, game.id)
+    context.startActivity(intent)
 }
 
 @Composable

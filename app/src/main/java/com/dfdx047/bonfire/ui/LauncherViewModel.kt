@@ -211,6 +211,37 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf<BusyState?>(null)
         private set
     var message by mutableStateOf<UiMessage?>(null)
+    var alertDialog by mutableStateOf<Pair<String, String>?>(null)
+        private set
+
+    fun dismissAlertDialog() {
+        alertDialog = null
+    }
+
+    private fun handleImportSuccess(ctx: Context, game: SoulsGame, info: GameInstallInfo) {
+        installs = installs + (game to info)
+        when {
+            info.versionMismatch -> {
+                val body = if (game.isPc) {
+                    ctx.getString(R.string.games_status_version_mismatch_pc, info.xexSha1Short ?: "?")
+                } else {
+                    ctx.getString(R.string.games_dialog_version_warn_body, game.displayName, info.xexSha1Short ?: "?")
+                }
+                alertDialog = ctx.getString(R.string.games_dialog_version_warn_title) to body
+            }
+            info.status != com.dfdx047.bonfire.data.InstallStatus.READY -> {
+                alertDialog = ctx.getString(R.string.games_dialog_import_err_title) to
+                    ctx.getString(R.string.games_status_partial)
+            }
+            else -> {
+                message = UiMessage(R.string.games_import_ok, listOf(game.displayName))
+            }
+        }
+    }
+
+    private fun handleImportFailure(ctx: Context, detail: String) {
+        alertDialog = ctx.getString(R.string.games_dialog_import_err_title) to detail
+    }
 
     init {
         LauncherAudio.init(app)
@@ -308,13 +339,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    installs = installs + (game to info)
-                    message = UiMessage(R.string.games_import_ok, listOf(game.displayName))
+                    handleImportSuccess(ctx, game, info)
                 }
             } catch (t: Throwable) {
                 AppLog.e("import", "Falha ao importar ZIP PC", t)
                 withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.games_import_fail, listOf(t.message ?: "Erro"))
+                    handleImportFailure(ctx, t.message ?: "Erro")
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = null }
@@ -333,13 +363,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    installs = installs + (game to info)
-                    message = UiMessage(R.string.games_import_ok, listOf(game.displayName))
+                    handleImportSuccess(ctx, game, info)
                 }
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar ISO (${game.id})", e)
                 withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                    handleImportFailure(ctx, e.message ?: "erro")
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = null }
@@ -358,13 +387,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    installs = installs + (game to info)
-                    message = UiMessage(R.string.games_import_ok, listOf(game.displayName))
+                    handleImportSuccess(ctx, game, info)
                 }
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar pasta (${game.id})", e)
                 withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                    handleImportFailure(ctx, e.message ?: "erro")
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = null }
@@ -390,7 +418,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar Disco 2 / DLC (ds2)", e)
                 withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                    handleImportFailure(ctx, e.message ?: "erro")
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = null }
@@ -418,7 +446,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar pacote PT-BR ZIP (${game.id})", e)
                 withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                    handleImportFailure(ctx, e.message ?: "erro")
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = null }
@@ -446,7 +474,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar pacote PT-BR pasta (${game.id})", e)
                 withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.games_import_fail, listOf(e.message ?: "erro"))
+                    handleImportFailure(ctx, e.message ?: "erro")
                 }
             } finally {
                 withContext(Dispatchers.Main) { busy = null }

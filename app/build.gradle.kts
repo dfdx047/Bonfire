@@ -65,8 +65,8 @@ android {
         applicationId = "com.dfdx047.bonfire"
         minSdk = 30
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.6.0"
+        versionCode = 15
+        versionName = "0.6.1"
 
         buildConfigField("boolean", "NATIVE_READY", (!uiOnly).toString())
         buildConfigField("boolean", "HAS_DS1", buildDs1.toString())
@@ -195,6 +195,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 

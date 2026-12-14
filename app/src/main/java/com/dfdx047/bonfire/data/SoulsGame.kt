@@ -63,12 +63,13 @@ enum class SoulsGame(
     /** Roda no runtime do DS3 (processo :ds3, Ds3GameActivity), nao no ReXGlue nem no DFDRecomp. */
     val isPs4: Boolean get() = this == DS3
 
-    /** SHA-1 do default.xex usado na recompilacao (tools/versions.env). */
+    /** SHA-1 do executavel usado na recompilacao (tools/versions.env / pc_source). */
     val knownXexSha1: String?
         get() = when (this) {
             DS1 -> "50a6d16f479a75edc28fbd01c0324f7876d50c70"
+            DS1_PC -> "06f3120323dfedb4123219bb7cd141993a2dcbad"
             DS2 -> "a3e7f5f4970e13d5b5d25f947e393a04afe49449"
-            DS1_PC, DS3 -> null
+            DS3 -> null
         }
 
     val libName: String get() = if (isPc) "libds1pc" else "libgame_$id"

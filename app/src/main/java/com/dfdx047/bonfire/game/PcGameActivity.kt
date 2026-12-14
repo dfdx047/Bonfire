@@ -121,10 +121,13 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         val cfg = GameConfig.load(game)
         GameConfig.save(game, cfg)
 
-        val gameDir = AppPaths.gameDir(game).apply { mkdirs() }
+        val gameDir = AppPaths.pcGameRootDir(game).apply { mkdirs() }
         val exeFile = AppPaths.pcExeFile(game)
         val logFile = AppPaths.lastRunLog(game).also { it.parentFile?.mkdirs() }
         val dxvkCacheDir = File(AppPaths.userDataDir(game), "dxvk_cache").apply { mkdirs() }
+        val builtinPtbrDir = com.dfdx047.bonfire.data.BuiltinPtbr.ensureExtracted(this, game)
+        val customPackInstalled = com.dfdx047.bonfire.data.GameFiles.inspectPtbrPack(game).installed
+        val effectivePtbrDir = if (customPackInstalled) AppPaths.ptbrPackDir(game) else (builtinPtbrDir ?: AppPaths.ptbrPackDir(game))
 
         runCatching {
             Os.setenv("REX_APP_DIR", AppPaths.appDir.absolutePath, true)
@@ -141,10 +144,9 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             Os.setenv("MGR_DXVK_FP16", if (cfg.pcDxvkFp16) "1" else "0", true)
             Os.setenv("DS1_PC_DEBUG", if (cfg.pcDebugLog) "1" else "0", true)
             Os.setenv("DS1_PC_VSYNC", if (cfg.pcVsync) "1" else "0", true)
-            // Pacote PT-BR (mesma opcao do Xbox, GameConfig.ptbrPackEnabled): o runtime sobrepoe os arquivos de
-            // mods/ds1_pc/ptbr aos dos dvdbnd*.bdt em memoria, sem alterar os arquivos do jogo.
+            // Pacote PT-BR: usa o pacote customizado se importado pelo usuario, senao usa o PT-BR embutido no APK.
             Os.setenv("DS1_PC_PTBR", if (cfg.ptbrPackEnabled) "1" else "0", true)
-            Os.setenv("DS1_PC_PTBR_DIR", AppPaths.ptbrPackDir(game).absolutePath, true)
+            Os.setenv("DS1_PC_PTBR_DIR", effectivePtbrDir.absolutePath, true)
             // Só em debug: `am start ... --es com.dfdx047.bonfire.ENV "K=V;K2=V2"` para testes A/B pelo adb.
             if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
                 intent?.getStringExtra("com.dfdx047.bonfire.ENV")?.split(';')?.forEach { kv ->
@@ -398,7 +400,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             lastW = cfg.pcWidth
             lastH = cfg.pcHeight
             val exePath = AppPaths.pcExeFile(game).absolutePath
-            val gameDir = AppPaths.gameDir(game).absolutePath
+            val gameDir = AppPaths.pcGameRootDir(game).absolutePath
             Thread({
                 try {
                     // O libds1pc escolhe e abre o DXVK (1.9.2b ou 2.7.1) no boot; ver ds1_d3d9.cpp.

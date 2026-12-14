@@ -43,7 +43,8 @@ object AppPaths {
             else -> upper
         }
     }
-    fun pcIniFile(game: SoulsGame): File = File(gameDir(game), "DarkSouls.ini")
+    fun pcGameRootDir(game: SoulsGame): File = pcExeFile(game).parentFile ?: gameDir(game)
+    fun pcIniFile(game: SoulsGame): File = File(pcGameRootDir(game), "DarkSouls.ini")
     fun xexFile(game: SoulsGame): File {
         val dir = gameDir(game)
         val upper = File(dir, "Default.xex")

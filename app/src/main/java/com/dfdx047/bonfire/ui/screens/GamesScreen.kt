@@ -108,7 +108,11 @@ fun GamesScreen(vm: LauncherViewModel) {
             }
             StatusLine(statusText, level)
             if (info?.versionMismatch == true) {
-                StatusLine(stringResource(R.string.games_status_version_mismatch), Level.WARN)
+                StatusLine(
+                    if (game.isPc) stringResource(R.string.games_status_version_mismatch_pc, info.xexSha1Short ?: "?")
+                    else stringResource(R.string.games_status_version_mismatch),
+                    Level.WARN,
+                )
             }
 
             if (info != null && info.xexFound) {
@@ -265,25 +269,27 @@ fun GamesScreen(vm: LauncherViewModel) {
             ) {
                 val pack = vm.ptbrPacks[game]
                 val packInstalled = pack?.installed == true
+                val hasBuiltinPtbr = com.dfdx047.bonfire.data.BuiltinPtbr.hasBuiltin(game)
                 StatusLine(
-                    if (packInstalled) {
-                        stringResource(
+                    when {
+                        packInstalled -> stringResource(
                             R.string.games_ptbr_pack_status_ready,
                             pack!!.fileCount,
                             formatBytes(pack.totalBytes),
                         )
-                    } else {
-                        stringResource(R.string.games_ptbr_pack_status_empty)
+                        hasBuiltinPtbr -> stringResource(R.string.games_ptbr_builtin_ready)
+                        else -> stringResource(R.string.games_ptbr_pack_status_empty)
                     },
-                    if (packInstalled) Level.OK else Level.INFO,
+                    if (packInstalled || hasBuiltinPtbr) Level.OK else Level.INFO,
                 )
                 SettingSwitch(
                     title = stringResource(R.string.games_ptbr_pack_toggle),
                     subtitle = stringResource(R.string.games_ptbr_pack_toggle_sub),
                     checked = vm.config.ptbrPackEnabled,
-                    enabled = packInstalled && vm.busy == null,
+                    enabled = (hasBuiltinPtbr || packInstalled) && vm.busy == null,
                     onChange = { enabled -> vm.updateConfig { it.copy(ptbrPackEnabled = enabled) } },
                 )
+                StatusLine(stringResource(R.string.games_ptbr_security_warn), Level.WARN)
                 ButtonRow {
                     FilledTonalButton(
                         onClick = { pickPtbrZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },

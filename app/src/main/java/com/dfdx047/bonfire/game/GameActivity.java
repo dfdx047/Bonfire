@@ -94,6 +94,13 @@ public class GameActivity extends SDLActivity {
             Log.i(TAG, "Montando ISO direta (fd=" + isoFd + ") para " + mGame.getId());
         }
 
+        if (mGame == SoulsGame.DS1) {
+            File builtinPtbr = com.dfdx047.bonfire.data.BuiltinPtbr.ensureExtracted(this, mGame);
+            if (builtinPtbr != null) {
+                setEnv("SOULS_BUILTIN_PTBR_DIR", builtinPtbr.getAbsolutePath());
+            }
+        }
+
         installCustomVulkanDriver(appDir);
         applyTurnipAutoEnv(appDir);
         applyCvarOverrides(new File(appDir, "cvars.txt"));

@@ -89,6 +89,18 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
     var aot by remember { mutableStateOf<Ds3Runtime.AotState?>(null) }
     var storageOk by remember { mutableStateOf(Environment.isExternalStorageManager()) }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                storageOk = Environment.isExternalStorageManager()
+                refresh++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(c.gameDir, refresh) {
         withContext(Dispatchers.IO) {
             val chk = Ds3Runtime.checkGame(c.gameDir)
@@ -98,7 +110,14 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
     }
 
     fun setDir(p: String) {
-        vm.updateDs3 { it.copy(gameDir = p.trimEnd('/')) }
+        val clean = p.trimEnd('/')
+        val resolved = File(clean).let { dir ->
+            if (File(dir, "eboot.bin").isFile) dir.path
+            else Ds3Runtime.TITLES.map { File(dir, it) }.firstOrNull { File(it, "eboot.bin").isFile }?.path
+                ?: dir.listFiles()?.firstOrNull { it.isDirectory && File(it, "eboot.bin").isFile }?.path
+                ?: clean
+        }
+        vm.updateDs3 { it.copy(gameDir = resolved) }
         vm.refreshInstalls()
     }
 
