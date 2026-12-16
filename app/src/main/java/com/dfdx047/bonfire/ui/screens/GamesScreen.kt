@@ -100,6 +100,12 @@ fun GamesScreen(vm: LauncherViewModel) {
                 InstallStatus.MISSING -> stringResource(R.string.games_status_missing) to Level.INFO
             }
             StatusLine(statusText, level)
+            if (info != null && info.xexFound && info.xexSupported == false) {
+                StatusLine(
+                    stringResource(R.string.games_xex_unsupported, info.xexMediaId ?: "?", game.supportedMediaIdHex),
+                    Level.WARN,
+                )
+            }
 
             if (info != null && info.xexFound) {
                 Text(
@@ -108,6 +114,7 @@ fun GamesScreen(vm: LauncherViewModel) {
                 )
                 val meta = listOfNotNull(
                     info.xexTitleId?.let { "Title ID: $it" },
+                    info.xexMediaId?.let { "Media ID: $it" },
                     info.xexSha1Short?.let { "XEX SHA-1: $it…" },
                     if (info.fileCount > 0) stringResource(R.string.games_files_count, info.fileCount, formatBytes(info.totalBytes)) else null,
                 ).joinToString(" · ")
