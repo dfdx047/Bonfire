@@ -21,6 +21,10 @@ data class GameInstallInfo(
     val xexFound: Boolean,
     val xexTitleId: String? = null,
     val xexSha1Short: String? = null,
+    /** Media ID do default.xex importado (8 hex maiusculos). */
+    val xexMediaId: String? = null,
+    /** true se o SHA-1 do default.xex e o da revisao suportada; null se nao deu para calcular. */
+    val xexSupported: Boolean? = null,
     val fileCount: Int = 0,
     val totalBytes: Long = 0L,
 ) {
@@ -69,6 +73,13 @@ object GameFiles {
         return null
     }
 
+    /** Apenas registra no log (mesmo criterio SHA-1 da UI): a revisao do disco nao bloqueia o jogo. */
+    private fun logIfUnsupported(game: SoulsGame, info: GameInstallInfo) {
+        if (info.xexSupported == false) {
+            AppLog.w("import", "${game.id} default.xex difere da revisao suportada (Media ID ${info.xexMediaId ?: "?"}, esperado ${game.supportedMediaIdHex}, SHA-1 ${info.xexSha1Short ?: "?"}...); o jogo pode fechar ao abrir")
+        }
+    }
+
     fun inspect(game: SoulsGame): GameInstallInfo {
         val dir = AppPaths.gameDir(game)
         val xex = AppPaths.xexFile(game)
@@ -80,7 +91,10 @@ object GameFiles {
         runCatching { xex.inputStream().use { it.read(header) } }
         val ids = xexIds(header)
         val titleHex = ids?.first?.let { "%08X".format(it) }
-        val sha = runCatching { sha1File(xex).take(12) }.getOrNull()
+        val shaFull = runCatching { sha1File(xex) }.getOrNull()
+        val sha = shaFull?.take(12)
+        val mediaHex = ids?.second?.let { "%08X".format(it) }
+        val supported = shaFull?.equals(game.supportedXexSha1, ignoreCase = true)
 
         val isoFiles = if (iso != null) IsoSource.files(game) else null
         val diskFiles = dir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.toList()
@@ -100,6 +114,8 @@ object GameFiles {
             xexFound = true,
             xexTitleId = titleHex,
             xexSha1Short = sha,
+            xexMediaId = mediaHex,
+            xexSupported = supported,
             fileCount = count,
             totalBytes = bytes,
         )
@@ -148,7 +164,9 @@ object GameFiles {
                 }
             }
         }
-        return inspect(game)
+        val info = inspect(game)
+        logIfUnsupported(game, info)
+        return info
     }
 
     /** Importa a partir de uma pasta ja extraida (contendo default.xex e os arquivos de dados). */
@@ -192,7 +210,9 @@ object GameFiles {
                 }
             }
         }
-        return inspect(game)
+        val info = inspect(game)
+        logIfUnsupported(game, info)
+        return info
     }
 
     fun inspectDs2Dlc(): Ds2DlcInfo {

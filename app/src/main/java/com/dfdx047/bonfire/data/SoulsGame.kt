@@ -15,6 +15,9 @@ enum class SoulsGame(
     val userDataName: String,
     val titleIdHex: String,
     val titleId: Long,
+    /** Media ID (8 hex) e SHA-1 do default.xex da unica revisao recompilada (ver tools/versions.env). */
+    val supportedMediaIdHex: String,
+    val supportedXexSha1: String,
     @StringRes val titleRes: Int,
 ) {
     DS1(
@@ -24,6 +27,8 @@ enum class SoulsGame(
         userDataName = "ds1",
         titleIdHex = "4E4D083A",
         titleId = 0x4E4D083AL,
+        supportedMediaIdHex = "23025213",
+        supportedXexSha1 = "50a6d16f479a75edc28fbd01c0324f7876d50c70",
         titleRes = R.string.bonfire_ds1_title,
     ),
     DS2(
@@ -33,6 +38,8 @@ enum class SoulsGame(
         userDataName = "ds2",
         titleIdHex = "465307E4",
         titleId = 0x465307E4L,
+        supportedMediaIdHex = "458B3E06",
+        supportedXexSha1 = "a3e7f5f4970e13d5b5d25f947e393a04afe49449",
         titleRes = R.string.bonfire_ds2_title,
     );
 

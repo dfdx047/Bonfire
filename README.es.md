@@ -90,6 +90,9 @@ y generación de fotogramas.
 3. Elige un perfil en **Gráficos** (el launcher sugiere uno para tu GPU) y pulsa **Iniciar**.
 
 > [!NOTE]
+> Solo la revisión de disco indicada en [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md) corresponde al código recompilado (DS1 Media ID `23025213`, DS2 Disco 1 Media ID `458B3E06`). Si importas otra revisión, el launcher muestra un aviso en la pestaña **Juegos**.
+
+> [!NOTE]
 > `Bonfire-v0.4.5.apk` se instala **directamente encima** de `v0.4.3`+ (`com.dfdx047.bonfire`), conservando partidas y juegos.
 > Si actualizas desde versiones antiguas (`com.dfdx047.darksouls`), mueve o importa una vez tus archivos a
 > `Android/data/com.dfdx047.bonfire/files`.

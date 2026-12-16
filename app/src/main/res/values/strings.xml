@@ -52,6 +52,7 @@
     <string name="games_status_installed">Arquivos verificados e prontos</string>
     <string name="games_status_missing">Arquivos ainda não importados</string>
     <string name="games_status_partial">Importação incompleta ou executável divergente</string>
+    <string name="games_xex_unsupported">Executável do disco diferente do suportado pelo Bonfire (Media ID encontrado: %1$s; suportado: %2$s). O jogo provavelmente vai fechar ao abrir. Importe a revisão correta do disco.</string>
     <string name="games_source_iso">Lendo direto da ISO (sem ocupar espaço extra)</string>
     <string name="games_source_folder">Arquivos na pasta interna do app</string>
     <string name="games_import_iso">Importar ISO</string>

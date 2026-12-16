@@ -89,6 +89,9 @@ made for phones and handhelds, touch controls built for these games, gamepad sup
 3. Pick a preset in **Settings** (the launcher suggests one for your GPU) and press **Start**.
 
 > [!NOTE]
+> Only the disc revision listed in [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md) matches the recompiled code (DS1 Media ID `23025213`, DS2 Disc 1 Media ID `458B3E06`). If you import another revision, the launcher shows a warning in the **Games** tab.
+
+> [!NOTE]
 > `Bonfire-v0.4.5.apk` installs **directly over** `v0.4.3`+ (`com.dfdx047.bonfire`) without losing saves or game files.
 > If upgrading from older test builds (`com.dfdx047.darksouls`), move or re-import your game folders and saves once into
 > `Android/data/com.dfdx047.bonfire/files`.
