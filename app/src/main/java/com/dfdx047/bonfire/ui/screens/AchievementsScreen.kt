@@ -75,7 +75,9 @@ fun AchievementsScreen(
     initialGame: SoulsGame,
     onBack: () -> Unit,
 ) {
-    var activeGame by remember(initialGame) { mutableStateOf(initialGame) }
+    var activeGame by remember(initialGame) {
+        mutableStateOf(if (initialGame == SoulsGame.DS1_PC) SoulsGame.DS1 else initialGame)
+    }
     var filter by remember { mutableStateOf(AchFilter.ALL) }
     var revealSecrets by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -96,10 +98,17 @@ fun AchievementsScreen(
 
     // Atalhos de controle na tela de Conquistas
     LaunchedEffect(vm.gamepadEvents) {
+        val games = listOf(SoulsGame.DS1, SoulsGame.DS2, SoulsGame.DS3)
         vm.gamepadEvents.collect { action ->
             when (action) {
-                GamepadAction.L1 -> activeGame = SoulsGame.DS1
-                GamepadAction.R1 -> activeGame = SoulsGame.DS2
+                GamepadAction.L1 -> {
+                    val i = games.indexOf(activeGame).coerceAtLeast(0)
+                    activeGame = games[(i - 1 + games.size) % games.size]
+                }
+                GamepadAction.R1 -> {
+                    val i = games.indexOf(activeGame).coerceAtLeast(0)
+                    activeGame = games[(i + 1) % games.size]
+                }
                 GamepadAction.X -> {
                     val vals = AchFilter.entries
                     filter = vals[(filter.ordinal + 1) % vals.size]
@@ -152,6 +161,11 @@ fun AchievementsScreen(
                         selected = activeGame == SoulsGame.DS2,
                         onClick = { activeGame = SoulsGame.DS2 },
                         label = { Text("DS2", maxLines = 1) },
+                    )
+                    FilterChip(
+                        selected = activeGame == SoulsGame.DS3,
+                        onClick = { activeGame = SoulsGame.DS3 },
+                        label = { Text("DS3", maxLines = 1) },
                     )
                 }
                 Spacer(Modifier.width(6.dp))
@@ -218,8 +232,9 @@ fun AchievementsScreen(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
+                            val scoreUnit = if (activeGame.isPs4) "pts" else "G"
                             Text(
-                                text = "${catalog?.earnedScore ?: 0} / ${catalog?.totalScore ?: 0} G",
+                                text = "${catalog?.earnedScore ?: 0} / ${catalog?.totalScore ?: 0} $scoreUnit",
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
@@ -306,7 +321,7 @@ fun AchievementsScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(items, key = { "${activeGame.id}_${it.id}" }) { item ->
-                            AchievementRow(item = item, revealSecrets = revealSecrets)
+                            AchievementRow(item = item, revealSecrets = revealSecrets, isPs4 = activeGame.isPs4)
                         }
                     }
                 }
@@ -325,6 +340,7 @@ private fun rememberBitmap(file: File?): ImageBitmap? = remember(file?.absoluteP
 private fun AchievementRow(
     item: AchievementItem,
     revealSecrets: Boolean,
+    isPs4: Boolean = false,
 ) {
     val showDetails = item.unlocked || !item.secret || revealSecrets
     val title = if (showDetails) item.label else stringResource(R.string.ach_secret_title)
@@ -450,7 +466,7 @@ private fun AchievementRow(
                 },
             ) {
                 Text(
-                    text = "${item.gamerscore}G",
+                    text = if (isPs4) "${item.gamerscore} pts" else "${item.gamerscore}G",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (item.unlocked) {

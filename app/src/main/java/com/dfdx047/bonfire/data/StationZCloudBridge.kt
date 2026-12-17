@@ -32,7 +32,7 @@ object StationZCloudBridge {
     /** Exporta o `conquistas.json` com escrita atomica (arquivo temporario + renameTo). */
     fun exportAchievementsJson(context: Context): File? = runCatching {
         AppPaths.init(context.applicationContext)
-        val catalogs = listOf(SoulsGame.DS1, SoulsGame.DS2)
+        val catalogs = listOf(SoulsGame.DS1, SoulsGame.DS2, SoulsGame.DS3)
             .map { Achievements.load(it) }
             .filter { it.gameImported && it.items.isNotEmpty() }
         if (catalogs.isEmpty()) return null
@@ -126,14 +126,22 @@ object StationZCloudBridge {
             if (!backupZip.isFile) return
 
             ZipFile(backupZip).use { zf ->
-                for (game in listOf(SoulsGame.DS1, SoulsGame.DS2)) {
-                    val entryName = "save/${game.id}/achievements/${game.titleIdHex}.toml"
+                for (game in listOf(SoulsGame.DS1, SoulsGame.DS2, SoulsGame.DS3)) {
+                    val entryName = if (game.isPs4) {
+                        "save/user_data/${game.id}/achievements/${game.titleIdHex}.toml"
+                    } else {
+                        "save/${game.id}/achievements/${game.titleIdHex}.toml"
+                    }
                     val entry = zf.getEntry(entryName) ?: continue
                     val backupText = zf.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val backupUnlocks = parseUnlockTomlText(backupText)
                     if (backupUnlocks.isEmpty()) continue
 
-                    val target = File(AppPaths.runtimeUserDataDir(game), "achievements/${game.titleIdHex}.toml")
+                    val target = if (game.isPs4) {
+                        File(AppPaths.userDataDir(game), "achievements/${game.titleIdHex}.toml")
+                    } else {
+                        File(AppPaths.runtimeUserDataDir(game), "achievements/${game.titleIdHex}.toml")
+                    }
                     val restoredUnlocks = if (target.isFile) {
                         parseUnlockTomlText(target.readText(Charsets.UTF_8))
                     } else {

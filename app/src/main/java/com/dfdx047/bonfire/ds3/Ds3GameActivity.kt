@@ -68,6 +68,9 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     private var startHeld = false
     private var comboUsed = false
     @Volatile private var quitting = false
+    @Volatile private var trophyLogFile: File? = null
+    private var trophyLogOffset = 0L
+    private var trophyLogCarry = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -124,6 +127,8 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         perf = Ds3PerfOverlay(perfView, { gamePid }, ::describeImage).also { it.level = cfg.overlayLevel; it.start() }
         main.postDelayed(::pollIme, 500)
         main.postDelayed(::watchFrames, 1000)
+        main.postDelayed(::pollTrophies, 1000)
+        io.execute { runCatching { Ds3Trophies.ensureIconsExtracted(cfg.gameDir) } }
     }
 
     private fun describeImage(): String {
@@ -173,6 +178,9 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             log.parentFile?.mkdirs()
             val prev = File(log.parentFile, "android-game.prev.log")
             if (log.length() > 0) { prev.delete(); log.renameTo(prev) }
+            trophyLogOffset = 0L
+            trophyLogCarry = ""
+            trophyLogFile = log
             val extra = HashMap<String, String>()
             if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
                 intent?.getStringExtra("com.dfdx047.bonfire.ENV")?.split(';')?.forEach { kv ->
@@ -212,6 +220,60 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         if (BbPresent.frames() > 0) { status.visibility = View.GONE; return }
         main.postDelayed(::watchFrames, 500)
     }
+
+    /**
+     * Observa o log do runtime do DS3 (`Runtime: trophy <id> unlocked` emitido por sceNpTrophyUnlockTrophy)
+     * lendo apenas bytes novos desde o ultimo offset, gravando o trofeu e disparando AchievementToast + Station-Z.
+     */
+    private fun pollTrophies() {
+        if (destroyed) return
+        val f = trophyLogFile
+        if (f != null && f.isFile) {
+            io.execute {
+                val unlocked = readNewTrophyIds(f)
+                for (id in unlocked) {
+                    val items = Ds3Trophies.recordUnlock(id)
+                    for (item in items) {
+                        val ev = com.dfdx047.bonfire.game.NativeGameState.UnlockedAchievement(
+                            id = item.id,
+                            imageId = item.imageId,
+                            gamerscore = item.gamerscore,
+                            label = item.label,
+                            description = item.description,
+                        )
+                        overlay?.onExternalAchievementUnlocked(ev)
+                    }
+                }
+            }
+        }
+        main.postDelayed(::pollTrophies, 400)
+    }
+
+    private fun readNewTrophyIds(file: File): List<Int> = runCatching {
+        val len = file.length()
+        if (len < trophyLogOffset) {
+            trophyLogOffset = 0L
+            trophyLogCarry = ""
+        }
+        if (len <= trophyLogOffset) return emptyList()
+        val toRead = (len - trophyLogOffset).coerceAtMost(256L * 1024L).toInt()
+        val buf = ByteArray(toRead)
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            raf.seek(trophyLogOffset)
+            raf.readFully(buf)
+        }
+        trophyLogOffset += toRead
+        val chunk = trophyLogCarry + String(buf, Charsets.UTF_8)
+        val lastNl = chunk.lastIndexOf('\n')
+        val complete = if (lastNl >= 0) {
+            trophyLogCarry = chunk.substring(lastNl + 1)
+            chunk.substring(0, lastNl + 1)
+        } else {
+            trophyLogCarry = if (chunk.length > 512) chunk.takeLast(512) else chunk
+            ""
+        }
+        if (complete.contains("Runtime: trophy ")) Ds3Trophies.parseUnlockedIdsFromText(complete) else emptyList()
+    }.getOrDefault(emptyList())
 
     // ------------------------------------------------------------------ pausa (SIGSTOP/SIGCONT)
 

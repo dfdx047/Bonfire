@@ -269,7 +269,7 @@ fun AchievementToastBanner(
                             border = BorderStroke(0.75.dp, cs.primary.copy(alpha = 0.45f)),
                         ) {
                             Text(
-                                text = "+${shown.gamerscore}G",
+                                text = if (game.isPs4) "+${shown.gamerscore} pts" else "+${shown.gamerscore}G",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,

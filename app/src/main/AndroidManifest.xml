@@ -45,7 +45,7 @@
             android:value="external:" />
         <meta-data
             android:name="br.com.stationz.cloud.SAVE_PATHS"
-            android:value="ds1;ds2;games/ds1_pc/saves;games/ds1_pc/DATA/saves;user_data/ds3/savedata" />
+            android:value="ds1;ds2;games/ds1_pc/saves;games/ds1_pc/DATA/saves;user_data/ds3/savedata;user_data/ds3/achievements" />
         <meta-data
             android:name="br.com.stationz.cloud.SAVE_EXCLUDE"
             android:value="ds1/cache;ds1/dxvk_cache;ds1/dlc;ds1/0000000000000000/4E4D083A/00000002;ds1/B13EBABEBABEBABE/4E4D083A/00000002;ds2/cache;ds2/dxvk_cache;ds2/dlc;ds2/0000000000000000/465307E4/00000002;ds2/B13EBABEBABEBABE/465307E4/00000002" />

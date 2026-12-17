@@ -323,6 +323,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val map = mapOf(
                 SoulsGame.DS1 to Achievements.load(SoulsGame.DS1),
                 SoulsGame.DS2 to Achievements.load(SoulsGame.DS2),
+                SoulsGame.DS3 to Achievements.load(SoulsGame.DS3),
             )
             withContext(Dispatchers.Main) { achievements = map }
         }

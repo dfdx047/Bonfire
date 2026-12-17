@@ -86,6 +86,9 @@ object Achievements {
     }
 
     fun load(game: SoulsGame): AchievementsCatalog {
+        if (game.isPs4) {
+            return com.dfdx047.bonfire.ds3.Ds3Trophies.loadCatalog()
+        }
         val xex = AppPaths.xexFile(game)
         if (!xex.isFile) {
             return AchievementsCatalog(game, emptyList(), gameImported = false)

@@ -388,10 +388,8 @@ class GameOverlay(
         currentKind = if (prefs.touchAutoSwitch) LayoutKind.MENU else LayoutKind.GAMEPLAY
         reloadAppearance()
         refreshAchievementsAsync()
-        if (!game.isPs4) {
-            com.dfdx047.bonfire.data.StationZCloudBridge.queryFooterModeAsync(activity.applicationContext) { mode ->
-                main.post { overlayState?.stationZFooterMode = mode }
-            }
+        com.dfdx047.bonfire.data.StationZCloudBridge.queryFooterModeAsync(activity.applicationContext) { mode ->
+            main.post { overlayState?.stationZFooterMode = mode }
         }
 
         main.postDelayed(attachRunnable, 300L)
@@ -407,13 +405,17 @@ class GameOverlay(
     }
 
     private fun refreshAchievementsAsync() {
-        if (game.isPs4) return // o DS3 (runtime do DS3 Recomp) nao tem a ponte de conquistas
         io.execute {
             val catalog = runCatching { Achievements.load(game) }.getOrNull() ?: return@execute
             main.post {
                 overlayState?.achievementsCatalog = catalog
             }
         }
+    }
+
+    /** Ponte publica para conquistas vindas de processos externos (ex.: trofeus PS4 do DS3). */
+    fun onExternalAchievementUnlocked(ev: NativeGameState.UnlockedAchievement) {
+        main.post { onAchievementUnlocked(ev) }
     }
 
     private fun onAchievementUnlocked(raw: NativeGameState.UnlockedAchievement) {
