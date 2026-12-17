@@ -327,13 +327,85 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private var imeSink: ImeSinkView? = null
+    private var keyboardDialogOpen = false
 
-    /** Abre o teclado do Android; o texto digitado vira WM_CHAR no jogo (nativeSendChar). */
+    /**
+     * Abre dialogo nativo com EditText + teclado do Android e injeta os caracteres digitados no DS1 PC
+     * (WM_KEYDOWN + WM_CHAR + WM_KEYUP + Enter). Muito mais confiavel que View 1x1 invisivel em modo
+     * imersivo no Android 11-15, alem de oferecer botao ESC para sair do campo sem travar.
+     */
     fun showKeyboard() {
-        val v = imeSink ?: return
-        v.requestFocus()
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-        imm.showSoftInput(v, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        if (keyboardDialogOpen || isFinishing || isDestroyed) return
+        keyboardDialogOpen = true
+        resetPadState()
+        val field = android.widget.EditText(this).apply {
+            setSingleLine(true)
+            hint = getString(com.dfdx047.bonfire.R.string.pc_keyboard_dialog_hint)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(24))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        val padPx = (20 * resources.displayMetrics.density).roundToInt()
+        val container = FrameLayout(this).apply {
+            setPadding(padPx, padPx / 2, padPx, 0)
+            addView(field, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        var submitted = false
+        fun submitText(text: String) {
+            if (submitted || !nativeReady) return
+            submitted = true
+            val clean = text.replace("\r", "").replace("\n", "")
+            Thread({
+                // Envia caractere a caractere com folga entre quadros para nao estourar a fila de mensagens do DS1 PC.
+                for (ch in clean) {
+                    runCatching { nativeSendChar(ch.code) }
+                    Thread.sleep(35L)
+                }
+                Thread.sleep(60L)
+                runCatching { nativeSendChar(0x0D) } // Enter confirma o nome
+            }, "ds1-pc-kbd").apply { isDaemon = true }.start()
+        }
+        fun sendEscape() {
+            if (submitted || !nativeReady) return
+            submitted = true
+            Thread({
+                runCatching { nativeSendChar(0x1B) }
+            }, "ds1-pc-esc").apply { isDaemon = true }.start()
+        }
+
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(com.dfdx047.bonfire.R.string.pc_keyboard_dialog_title)
+            .setView(container)
+            .setPositiveButton(com.dfdx047.bonfire.R.string.ok) { _, _ ->
+                submitText(field.text?.toString().orEmpty())
+            }
+            .setNeutralButton(com.dfdx047.bonfire.R.string.pc_keyboard_send_esc) { _, _ ->
+                sendEscape()
+            }
+            .setNegativeButton(com.dfdx047.bonfire.R.string.cancel, null)
+            .create()
+
+        field.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                submitText(field.text?.toString().orEmpty())
+                dialog.dismiss()
+                true
+            } else {
+                false
+            }
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.setOnDismissListener {
+            keyboardDialogOpen = false
+            enterImmersive()
+        }
+        dialog.show()
+        field.requestFocus()
+        field.post {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     /** View invisivel que recebe o IME e repassa caracteres, Backspace e Enter para o jogo. */

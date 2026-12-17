@@ -58,6 +58,7 @@ class GameOverlay(
     private var touchView: TouchControlsView? = null
     private var menuBtn: TextView? = null
     private var layoutBtn: TextView? = null
+    private var kbdBtn: TextView? = null
     private var composeView: ComposeView? = null
     private var overlayOwner: OverlayOwner? = null
     private var overlayState: InGameOverlayState? = null
@@ -255,6 +256,33 @@ class GameOverlay(
             }
         }
         root.addView(lBtn, lLp)
+
+        if (game.isPc) {
+            val kBtn = TextView(activity).apply {
+                text = "⌨"
+                textSize = 14f
+                setTextColor(pillTextColor)
+                gravity = Gravity.CENTER
+                background = pillBg()
+                contentDescription = activity.getString(com.dfdx047.bonfire.R.string.pc_keyboard)
+                setOnClickListener { (activity as? PcGameActivity)?.showKeyboard() }
+            }
+            kbdBtn = kBtn
+            val kLp: ViewGroup.MarginLayoutParams = if (root is RelativeLayout) {
+                RelativeLayout.LayoutParams(dp(36), dp(30)).apply {
+                    addRule(RelativeLayout.ALIGN_PARENT_TOP)
+                    addRule(RelativeLayout.ALIGN_PARENT_END)
+                    topMargin = dp(8)
+                    marginEnd = dp(104)
+                }
+            } else {
+                FrameLayout.LayoutParams(dp(36), dp(30), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(8)
+                    marginEnd = dp(104)
+                }
+            }
+            root.addView(kBtn, kLp)
+        }
 
         val state = InGameOverlayState(
             game = game,
@@ -472,6 +500,21 @@ class GameOverlay(
             LayoutKind.FULL -> "FULL"
         }
         layoutBtn?.text = if (!manualOverride && prefs.touchAutoSwitch) "A·$tag" else tag
+        updateKbdVisibility()
+    }
+
+    private fun updateKbdVisibility() {
+        val btn = kbdBtn ?: return
+        val hideChrome = prefs.hideOverlayButtons
+        val visible = game.isPc && !hideChrome && currentKind != LayoutKind.GAMEPLAY
+        btn.visibility = if (visible) View.VISIBLE else View.GONE
+        val lp = btn.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val layoutVisible = layoutBtn?.visibility == View.VISIBLE
+        val wantEnd = ((if (layoutVisible) 104 else 52) * activity.resources.displayMetrics.density).toInt()
+        if (lp.marginEnd != wantEnd) {
+            lp.marginEnd = wantEnd
+            btn.layoutParams = lp
+        }
     }
 
     fun reloadAppearance() {
@@ -605,6 +648,7 @@ class GameOverlay(
         val chromeVis = if (hideChrome) View.GONE else View.VISIBLE
         menuBtn?.visibility = chromeVis
         layoutBtn?.visibility = if (showTouch && !hideChrome) View.VISIBLE else View.GONE
+        updateKbdVisibility()
     }
 
     fun closeSideMenu() {

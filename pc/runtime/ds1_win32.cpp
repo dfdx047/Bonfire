@@ -1066,8 +1066,27 @@ void dinput_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             std::memset(base + dst, 0, sz);
             if (sz == 256u) {
                 uint64_t now = now_ms_monotonic();
+                if (g_vk_down_until_ms[0x1B].load(std::memory_order_relaxed) > now) base[dst + 0x01] = 0x80u; // DIK_ESCAPE
                 if (g_vk_down_until_ms[0x0D].load(std::memory_order_relaxed) > now) base[dst + 0x1C] = 0x80u; // DIK_RETURN
                 if (g_vk_down_until_ms[0x08].load(std::memory_order_relaxed) > now) base[dst + 0x0E] = 0x80u; // DIK_BACK
+                if (g_vk_down_until_ms[0x20].load(std::memory_order_relaxed) > now) base[dst + 0x39] = 0x80u; // DIK_SPACE
+                static constexpr uint8_t kAlphaDik[26] = {
+                    0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
+                    0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C
+                };
+                for (int i = 0; i < 26; ++i) {
+                    if (g_vk_down_until_ms['A' + i].load(std::memory_order_relaxed) > now) {
+                        base[dst + kAlphaDik[i]] = 0x80u;
+                    }
+                }
+                static constexpr uint8_t kDigitDik[10] = {
+                    0x0B, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A
+                };
+                for (int i = 0; i < 10; ++i) {
+                    if (g_vk_down_until_ms['0' + i].load(std::memory_order_relaxed) > now) {
+                        base[dst + kDigitDik[i]] = 0x80u;
+                    }
+                }
             }
         }
         ret_stdcall(ctx, 3, 0);
@@ -1426,22 +1445,29 @@ void update_gamepad_state(uint16_t buttons, uint8_t lt, uint8_t rt, int16_t lx, 
 void enqueue_win_char(uint16_t ch) {
     std::lock_guard<std::mutex> lk(g_msg_mtx);
     uint64_t until = now_ms_monotonic() + 120u;
-    if (ch == '\r' || ch == '\n') {
+    if (ch == 0x1Bu) {
+        g_vk_down_until_ms[0x1B].store(until, std::memory_order_relaxed);
+        g_msg_queue.push_back({0x0100u, 0x1Bu, 0x00010001u}); // WM_KEYDOWN VK_ESCAPE
+        g_msg_queue.push_back({0x0101u, 0x1Bu, 0xC0010001u}); // WM_KEYUP VK_ESCAPE
+    } else if (ch == '\r' || ch == '\n') {
         g_vk_down_until_ms[0x0D].store(until, std::memory_order_relaxed);
-        g_msg_queue.push_back({0x0100u, 0x0Du, 1u}); // WM_KEYDOWN VK_RETURN
-        g_msg_queue.push_back({0x0102u, 0x0Du, 1u}); // WM_CHAR '\r'
-        g_msg_queue.push_back({0x0101u, 0x0Du, 0xC0000001u}); // WM_KEYUP VK_RETURN
+        g_msg_queue.push_back({0x0100u, 0x0Du, 0x001C0001u}); // WM_KEYDOWN VK_RETURN
+        g_msg_queue.push_back({0x0102u, 0x0Du, 0x001C0001u}); // WM_CHAR '\r'
+        g_msg_queue.push_back({0x0101u, 0x0Du, 0xC01C0001u}); // WM_KEYUP VK_RETURN
     } else if (ch == '\b') {
         g_vk_down_until_ms[0x08].store(until, std::memory_order_relaxed);
-        g_msg_queue.push_back({0x0100u, 0x08u, 1u}); // WM_KEYDOWN VK_BACK
-        g_msg_queue.push_back({0x0102u, 0x08u, 1u}); // WM_CHAR '\b'
-        g_msg_queue.push_back({0x0101u, 0x08u, 0xC0000001u}); // WM_KEYUP VK_BACK
+        g_msg_queue.push_back({0x0100u, 0x08u, 0x000E0001u}); // WM_KEYDOWN VK_BACK
+        g_msg_queue.push_back({0x0102u, 0x08u, 0x000E0001u}); // WM_CHAR '\b'
+        g_msg_queue.push_back({0x0101u, 0x08u, 0xC00E0001u}); // WM_KEYUP VK_BACK
     } else if (ch >= 0x20u) {
+        uint8_t vk = 0;
         if (ch < 128) {
-            uint8_t vk = static_cast<uint8_t>(std::toupper(static_cast<unsigned char>(ch)));
+            vk = static_cast<uint8_t>(std::toupper(static_cast<unsigned char>(ch)));
             g_vk_down_until_ms[vk].store(until, std::memory_order_relaxed);
         }
+        if (vk != 0) g_msg_queue.push_back({0x0100u, vk, 1u}); // WM_KEYDOWN
         g_msg_queue.push_back({0x0102u, static_cast<uint32_t>(ch), 1u}); // WM_CHAR
+        if (vk != 0) g_msg_queue.push_back({0x0101u, vk, 0xC0000001u}); // WM_KEYUP
     }
 }
 
