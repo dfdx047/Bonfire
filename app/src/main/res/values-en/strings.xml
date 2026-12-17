@@ -497,4 +497,7 @@
     <string name="pc_quitting_clean">Saving and quitting (Quit Game)…</string>
     <string name="games_err_zip_not_zip">The selected file is not a valid .ZIP archive (detected: %1$s). Extract or re-pack as .ZIP first.</string>
     <string name="games_err_stfs_wrong_title">This STFS/DLC package belongs to another game (Title ID %1$s; expected %2$s for Dark Souls II).</string>
+    <string name="port_subtitle_pc">PC Port (DXVK)</string>
+    <string name="kb_name_hint">Name</string>
+    <string name="kb_confirm">Confirm</string>
 </resources>

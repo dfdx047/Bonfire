@@ -262,8 +262,8 @@ data class Ds3Config(
         const val Q_REFLECTION = 9
         const val Q_WATER = 10
         const val Q_SHADER = 11
-        /** Idiomas com texto no DS3 (ids de idioma do PS4; GameLanguage.java). */
-        val LANGUAGES = listOf(1 to "English", 4 to "Deutsch", 2 to "Français", 5 to "Italiano", 3 to "Español",
+        /** Idiomas com texto no DS3 (ids de idioma do PS4; GameLanguage.java). PT-BR disponivel no dump CUSA03388. */
+        val LANGUAGES = listOf(1 to "English", 17 to "Português (BR)", 4 to "Deutsch", 2 to "Français", 5 to "Italiano", 3 to "Español",
             16 to "Polski", 8 to "Русский")
 
         /** Arquivo proprio (o ds3.toml fica com as chaves comuns do GameConfig: volume, vibracao etc.). */

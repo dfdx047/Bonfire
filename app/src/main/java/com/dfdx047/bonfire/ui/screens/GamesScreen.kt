@@ -87,9 +87,10 @@ fun GamesScreen(vm: LauncherViewModel) {
             SettingSegmented(
                 title = stringResource(R.string.tab_games),
                 options = listOf(
-                    SoulsGame.DS1 to "Dark Souls",
-                    SoulsGame.DS1_PC to "DS1 (PC)",
-                    SoulsGame.DS2 to "Dark Souls II",
+                    SoulsGame.DS1 to "DS1",
+                    SoulsGame.DS1_PC to "DS1 PC",
+                    SoulsGame.DS2 to "DS2",
+                    SoulsGame.DS3 to "DS3",
                 ),
                 selected = game,
                 onSelect = vm::selectGame,

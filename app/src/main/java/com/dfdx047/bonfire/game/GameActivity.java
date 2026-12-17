@@ -85,8 +85,10 @@ public class GameActivity extends SDLActivity {
         setEnv("REX_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir);
         setEnv("REX_ASYNC_SHADER_COMPILATION", "true");
         setEnv("SDL_POLL_SENTINEL", "0");
-        // Coleta automatica de funcoes indiretas faltantes na fase inicial de port
-        setEnv("DBZ3_COLLECT_UNREGISTERED", "1");
+        // Coleta automatica de funcoes indiretas faltantes apenas em builds de depuracao
+        if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
+            setEnv("DBZ3_COLLECT_UNREGISTERED", "1");
+        }
 
         int isoFd = IsoSource.openFd(this, mGame.getId());
         if (isoFd >= 0) {
@@ -540,7 +542,7 @@ public class GameActivity extends SDLActivity {
             String initial = (defaultText != null && !defaultText.isEmpty()) ? defaultText : "";
             input.setText(initial);
             input.setSelection(initial.length());
-            input.setHint("Nome");
+            input.setHint(getString(com.dfdx047.bonfire.R.string.kb_name_hint));
             card.addView(input);
 
             final Runnable[] closeRef = new Runnable[1];
@@ -561,7 +563,7 @@ public class GameActivity extends SDLActivity {
             actions.setPadding(0, (int) (12 * d), 0, 0);
 
             Button cancelBtn = new Button(this);
-            cancelBtn.setText("Cancelar");
+            cancelBtn.setText(getString(com.dfdx047.bonfire.R.string.cancel));
             cancelBtn.setTextColor(Color.rgb(196, 178, 152));
             cancelBtn.setBackgroundColor(Color.TRANSPARENT);
             cancelBtn.setOnClickListener(v -> {
@@ -572,7 +574,7 @@ public class GameActivity extends SDLActivity {
             });
 
             Button okBtn = new Button(this);
-            okBtn.setText("Confirmar");
+            okBtn.setText(getString(com.dfdx047.bonfire.R.string.kb_confirm));
             okBtn.setTextColor(Color.rgb(255, 232, 190));
             GradientDrawable okBg = new GradientDrawable();
             okBg.setColor(Color.rgb(142, 62, 22));

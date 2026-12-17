@@ -507,4 +507,7 @@
     <string name="pc_quitting_clean">Salvando e saindo (Sair do jogo)…</string>
     <string name="games_err_zip_not_zip">O arquivo selecionado não é um .ZIP válido (detectado: %1$s). Extraia ou converta para .ZIP antes de importar.</string>
     <string name="games_err_stfs_wrong_title">Este pacote DLC/STFS pertence a outro jogo (Title ID %1$s; esperado %2$s para Dark Souls II).</string>
+    <string name="port_subtitle_pc">Port de PC (DXVK)</string>
+    <string name="kb_name_hint">Nome</string>
+    <string name="kb_confirm">Confirmar</string>
 </resources>

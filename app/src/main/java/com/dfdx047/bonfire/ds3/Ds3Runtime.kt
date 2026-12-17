@@ -65,7 +65,15 @@ object Ds3Runtime {
 
     // ------------------------------------------------------------------ jogo
 
-    data class GameCheck(val dir: File, val ok: Boolean, val titleId: String?, val version: String?, val problem: String?)
+    data class GameCheck(
+        val dir: File,
+        val ok: Boolean,
+        val titleId: String?,
+        val version: String?,
+        val problem: String?,
+        val hasDlc1: Boolean = false,
+        val hasDlc2: Boolean = false,
+    )
 
     /** A pasta do dump: eboot.bin + sce_sys/param.sfo de um DS3 conhecido (o mesmo teste do GameCheck.java). */
     fun checkGame(path: String): GameCheck {
@@ -76,11 +84,16 @@ object Ds3Runtime {
         val title = sfo?.get("TITLE_ID")?.toString()
         val ver = sfo?.get("APP_VER")?.toString() ?: sfo?.get("VERSION")?.toString()
         if (title != null && title !in TITLES) return GameCheck(dir, false, title, ver, "$title nao e Dark Souls III (aceitos: ${TITLES.joinToString()})")
-        if (!File(dir, "dvdroot_ps4").isDirectory && !File(dir, "Data0.bdt").isFile && !File(dir, "data1.bdt").isFile) {
-            // O FFE tem os dados em dvdroot_ps4/; outros dumps podem variar: so avisa.
-            return GameCheck(dir, true, title, ver, "sem dvdroot_ps4/ (dump incompleto?)")
+        val dvdroot = File(dir, "dvdroot_ps4")
+        val hasDlc1 = File(dvdroot, "map/m45_00_00_00").isDirectory || File(dvdroot, "chr/c0000_dlc1.anibnd.dcx").isFile || File(dir, "DLC1.bdt").isFile
+        val hasDlc2 = File(dvdroot, "map/m50_00_00_00").isDirectory || File(dvdroot, "chr/c0000_dlc2.anibnd.dcx").isFile || File(dir, "DLC2.bdt").isFile
+        if (!dvdroot.isDirectory && !File(dir, "Data0.bdt").isFile && !File(dir, "data1.bdt").isFile) {
+            return GameCheck(dir, true, title, ver, "sem dvdroot_ps4/ (dump incompleto?)", hasDlc1, hasDlc2)
         }
-        return GameCheck(dir, true, title, ver, null)
+        if (!File(dir, "sce_module/libc.prx").isFile && !File(dir, "sce_module").isDirectory) {
+            return GameCheck(dir, true, title, ver, "sem sce_module/ (dump incompleto?)", hasDlc1, hasDlc2)
+        }
+        return GameCheck(dir, true, title, ver, null, hasDlc1, hasDlc2)
     }
 
     // ------------------------------------------------------------------ codigo nativo (libbbaot.so)
@@ -114,16 +127,26 @@ object Ds3Runtime {
     fun inspectInstall(): com.dfdx047.bonfire.data.GameInstallInfo {
         val cfg = Ds3Config.load()
         val chk = checkGame(cfg.gameDir)
-        val aot = installedAotIn(File(AppPaths.internalDir, "ds3/bbport/aot"))
+        val baseDir = File(AppPaths.internalDir, "ds3/bbport")
+        val aot = installedAotIn(File(baseDir, "aot"))
+        val cachedFnv = runCatching {
+            val boot = File(baseDir, "data/boot-linked.bin")
+            val cache = File(baseDir, "data/boot-linked.fnv")
+            if (boot.isFile && cache.isFile) {
+                val parts = cache.readText().trim().split(" ")
+                if (parts.size == 2 && parts[0] == "${boot.length()}:${boot.lastModified()}" && parts[1].length == 16) parts[1] else null
+            } else null
+        }.getOrNull()
+        val aotMismatch = aot != null && cachedFnv != null && !cachedFnv.equals(aot.imageHash, ignoreCase = true)
         val status = when {
             !chk.ok && chk.titleId != null -> com.dfdx047.bonfire.data.InstallStatus.WRONG_GAME
             !chk.ok -> com.dfdx047.bonfire.data.InstallStatus.MISSING
-            aot == null -> com.dfdx047.bonfire.data.InstallStatus.PARTIAL
+            chk.problem != null || aot == null -> com.dfdx047.bonfire.data.InstallStatus.PARTIAL
             else -> com.dfdx047.bonfire.data.InstallStatus.READY
         }
         return com.dfdx047.bonfire.data.GameInstallInfo(
             SoulsGame.DS3, status, fromIso = false, xexFound = chk.ok, xexTitleId = chk.titleId,
-            xexSha1Short = aot?.imageHash,
+            xexSha1Short = aot?.imageHash, versionMismatch = aotMismatch,
         )
     }
 

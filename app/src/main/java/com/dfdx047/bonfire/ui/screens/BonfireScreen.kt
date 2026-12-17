@@ -550,8 +550,12 @@ fun BonfireScreen(
         }
         val subSize = if (compact) 14.sp else 18.sp
         val narrowest = if (landscape) maxWidth / n else maxWidth
+        val narrow = maxWidth < 480.dp
         val titles = COVERS.map { stringResource(it.title) }
-        val subtitles = COVERS.map { stringResource(it.subtitle) }
+        val subtitles = COVERS.mapIndexed { idx, spec ->
+            if (idx == 0 && selected == SoulsGame.DS1_PC) stringResource(R.string.port_subtitle_pc)
+            else stringResource(spec.subtitle)
+        }
         val measurer = rememberTextMeasurer()
         val titleSize = remember(narrowest, baseTitle, density, titles) {
             val avail = with(density) { (narrowest - 24.dp - 8.dp).toPx() }
@@ -565,7 +569,10 @@ fun BonfireScreen(
             }
             if (widest <= avail) baseTitle else (baseTitle.value * avail / widest * 0.98f).sp
         }
-        val statusTexts = COVERS.map { coverStatus(it.game, installs[it.game]) }
+        val effectiveGames = COVERS.mapIndexed { idx, spec ->
+            if (idx == 0 && selected == SoulsGame.DS1_PC) SoulsGame.DS1_PC else spec.game
+        }
+        val statusTexts = effectiveGames.map { g -> coverStatus(g, installs[g]) }
 
         val fgModifier = Modifier.graphicsLayer {
             translationX = fgOffsetX
@@ -584,7 +591,7 @@ fun BonfireScreen(
                         title = titles[i],
                         subtitle = subtitles[i],
                         statusText = statusTexts[i],
-                        ready = installs[COVERS[i].game]?.ready == true,
+                        ready = installs[effectiveGames[i]]?.ready == true,
                         active = i == cur,
                         alpha = anims[i].titleAlpha,
                         hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.55f,
@@ -607,7 +614,7 @@ fun BonfireScreen(
                             title = titles[i],
                             subtitle = subtitles[i],
                             statusText = statusTexts[i],
-                            ready = installs[COVERS[i].game]?.ready == true,
+                            ready = installs[effectiveGames[i]]?.ready == true,
                             active = i == cur,
                             alpha = anims[i].titleAlpha,
                             hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.45f,
@@ -643,25 +650,31 @@ fun BonfireScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 22.dp else 44.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(
+                    if (narrow) 10.dp else if (compact) 22.dp else 44.dp,
+                    Alignment.CenterHorizontally,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BonfireMenuItem(
                     text = stringResource(R.string.bonfire_start),
                     emphasize = true,
                     focused = gamepadMode && focus == BonfireFocus.START,
+                    narrow = narrow,
                     onClick = onStart,
                 )
                 BonfireMenuItem(
                     text = stringResource(R.string.bonfire_settings),
                     emphasize = false,
                     focused = gamepadMode && focus == BonfireFocus.SETTINGS,
+                    narrow = narrow,
                     onClick = onSettings,
                 )
                 BonfireMenuItem(
                     text = stringResource(R.string.bonfire_exit),
                     emphasize = false,
                     focused = gamepadMode && focus == BonfireFocus.EXIT,
+                    narrow = narrow,
                     onClick = onExit,
                 )
             }
@@ -974,6 +987,7 @@ private fun BonfireMenuItem(
     text: String,
     emphasize: Boolean,
     focused: Boolean,
+    narrow: Boolean = false,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1002,13 +1016,14 @@ private fun BonfireMenuItem(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = if (narrow) 7.dp else 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             style = BonfireMenuStyle.copy(
-                fontSize = 13.5.sp,
+                fontSize = if (narrow) 12.sp else 13.5.sp,
+                letterSpacing = if (narrow) 1.4.sp else BonfireMenuStyle.letterSpacing,
                 shadow = Shadow(
                     color = if (highlighted || emphasize) Color(0xAAFF7828) else Color.Black,
                     offset = Offset(0f, 2f),
@@ -1017,6 +1032,7 @@ private fun BonfireMenuItem(
             ),
             color = color,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

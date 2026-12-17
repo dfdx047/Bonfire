@@ -196,6 +196,18 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
                     else -> chk.problem ?: "?"
                 }
                 StatusLine(txt, if (chk.ok && chk.problem == null) Level.OK else if (chk.ok) Level.WARN else Level.ERROR)
+                if (chk.ok && chk.problem == null) {
+                    val dlcs = buildList {
+                        if (chk.hasDlc1) add("Ashes of Ariandel")
+                        if (chk.hasDlc2) add("The Ringed City")
+                    }
+                    val dlcTxt = if (dlcs.isNotEmpty()) {
+                        tr("DLCs detectadas: ", "DLCs detected: ") + dlcs.joinToString(" + ")
+                    } else {
+                        tr("DLCs não detectadas neste dump (jogo base)", "No DLCs detected in this dump (base game)")
+                    }
+                    StatusLine(dlcTxt, if (dlcs.isNotEmpty()) Level.OK else Level.INFO)
+                }
             }
         }
 
