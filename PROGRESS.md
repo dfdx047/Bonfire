@@ -2,6 +2,20 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Auditoria Zero-Trust v0.6.1, Station-Z Cloud, PR #20 e Issues (2026-12-17, branch dev/bonfire-0.5)
+
+- **Relatório completo:** [`reports/14-auditoria-neon-high.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/14-auditoria-neon-high.md).
+- **Release APK final:** [`APK/versao-jogavel/Bonfire-v0.6.1.apk`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/APK/versao-jogavel/Bonfire-v0.6.1.apk) (**123 MB**, `versionCode=15`, `versionName=0.6.1`, cert SHA-256 `1a7325cf…3fa9f532`, APK SHA-256 `8b7c3cd75f4579381e2dff247f8ebbf52c71286d67a3b69da7e1d3f408e0c7f3`, paridade `481/481/481`, testes unitários 100% verdes).
+- **Commits locais aplicados (6 commits granulares):**
+  - `1c0f2cd` — DS1 PC: `WM_QUIT` em `u32_PostQuitMessage`, integração completa de `GameOverlay`, `quitToBonfire()` salvando e encerrando limpo (0 órfãos, sem aviso de saída incorreta, sem tela preta no relançamento), aba dedicada **Gráficos PC** no menu lateral, orientação PC e `killGameProcess()` antes de abrir jogos não-PS4.
+  - `5d31bf7` — Saves & Import: caminhos reais em `SaveManager` (excluindo DLC 1,1 GB do DS2 e caches), preservação de `saves/` no DS1 PC, validação de cabeçalho ZIP (`PK`) e STFS Title ID (`0x465307E4`) em `ImportValidator`, busca de DLC em `<appDir>/ds2/dlc` no `souls_app.h`.
+  - `6f83b4f` — DS3 & UI: detecção de `sce_module/`, DLC1/DLC2 e `versionMismatch` de AOT, `17 = Português (BR)` no `Ds3Config`, fix do corte de `SAIR` em retrato estreito (Poco X6 Pro), subtítulo dinâmico `Port de PC (DXVK)` na capa esquerda, chip `DS3` em `GamesScreen` e `DBZ3_COLLECT_UNREGISTERED` restrito a `BuildConfig.DEBUG`.
+  - `68b22df` — **Station-Z Cloud Kit** (`StationZ-Kit-Nuvem-2026-12-07.zip` auditado como 100% seguro): integrado como módulo-fonte `:stationz-cloud` (sem `.aar` binário), `SAVE_DIR`/`SAVE_PATHS`/`SAVE_EXCLUDE` protegendo caches e DLC DS2, `StationZCloudBridge` (exportação atômica de `conquistas.json` + merge sem perda no restore), `StationCloudGate` no `LauncherActivity` e rodapé condicional no `AchievementToast`.
+  - `d7a3922` — Melhorias complementares do **PR #20** (`Co-authored-by: Guilherme Augusto Paim`): `Media ID` na aba Jogos, comparação SHA-1 completo e `AppLog.w` na importação.
+  - `69d3bc7` — Correções da **issue #8**: limpeza de `internalDir/driver` em `DriverRepository.useSystem()` + fallback de `activeDriverName()`, e deduplicação de chaves por escopo em `TomlLite.mergeWrite()`.
+- **Validação em hardware:** instalado via `adb install -r` em **Odin 3, Poco X6 Pro, Mi A3 e RP5** (RG Cube offline; Odin 2 Mini e Honor intocados). 3D validado no RP5 (DS1 PC 45,5–51,5 FPS + `quitToBonfire` + relançamento), Poco X6 Pro (DS3 20–21 FPS, DS2 29–30 FPS + DLC, DS1 30 FPS, 0 underruns, 31,9 °C), Mi A3 (DS1 PC DXVK 1.9.2b 3D PT-BR, DS2 30 FPS + DLC, 0 underruns) e Odin 3 (DS2 3D pré-lock, `fan_mode=4` preservado). **237/237 saves 100% MD5 MATCH**, **0 órfãos** em todos os aparelhos.
+- **GitHub:** PR #20 revisado e comentado; issues `#5, #8, #11, #13, #14, #15, #16, #17, #18, #19` respondidas com dados validados. **Sem `git push` e sem `gh release`.**
+
 ## Atualização — Fechamento da Release Bonfire v0.6.0 (2026-12-13, branch dev/bonfire-0.5)
 
 - **Relatório final:** [`reports/13-validacao-final-saves-avancados.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/13-validacao-final-saves-avancados.md) e fechamento em [`reports/07-validacao-issues-e-release.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/07-validacao-issues-e-release.md).
