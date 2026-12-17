@@ -2,6 +2,28 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+## Atualização — Hotfix v0.6.2 (Blindagem Motor DS3, Conquistas DS3, Notificação de Atualização, ADPF em Todos os Jogos e Triagem Discord/Issues — 2026-12-17)
+
+- **Relatório completo:** [`reports/15-hotfix-0.6.2-motor-ds3.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/15-hotfix-0.6.2-motor-ds3.md).
+- **Release APK final:** [`APK/versao-jogavel/Bonfire-v0.6.2.apk`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/APK/versao-jogavel/Bonfire-v0.6.2.apk) (**123 MB**, `versionCode=16`, `versionName=0.6.2`, cert SHA-256 `1a7325cf…3fa9f532`, APK SHA-256 `8b60044f530a70542ab2d9b64761add979c5b58de14b0fc14c4ef43ef4419eed`, paridade `493/493/493`, testes unitários 100% verdes, `verifyReleaseEngines OK: 17 libs arm64-v8a + 4 assets DS3 confirmados`).
+- **Commits aplicados:**
+  - `f029c17` — Blindagem de Release: `discord/` no `.gitignore`, regra crítica em `AGENTS.md`/`CLAUDE.md`, flags obrigatórias em `assembleRelease`, `BONFIRE_REQUIRE_MALI_LAYER=1`, `merge*JniLibFolders` dependendo de `packageDs3Runtime`/`stripDs1PcLibs`, e task automática `verifyReleaseEngines`.
+  - `2709dfe` — Fix Issue #21 / Discord #226 (DS1 PC teclado para nome do personagem): diálogo nativo `AlertDialog` + `EditText`, botão `⌨` no topo direito (oculto no 3D), botão `Enviar ESC`, injeção Win32 (`WM_KEYDOWN/CHAR/KEYUP`) + DirectInput8.
+  - `68cc18c` — Fix Issue #8 & Discord ZIP: limpeza de `cache/shaders/shareable` (`.xsh`/`.vk.xpso`) ao trocar driver, `runCatching` no `GameConfig.save()` para TOML read-only (`EACCES`), aviso explícito de ZeroFG em Vulkan < 1.3, e erro claro para ZIP DS1 PC com método não-DEFLATE.
+  - `a50fff3` — Notificação Android de atualização (`UpdateNotifier`, canal `bonfire_updates`, `POST_NOTIFICATIONS`, tap abre diálogo) + auditoria/correção do `AppUpdater` (parser de notas com emoji + comparação secundária por `versionCode`) + botão QA na aba Depuração + `AppUpdaterTest`.
+  - `fadb3e7` — Conquistas (43 troféus PS4) do Dark Souls III em PT-BR/EN/ES, extrator binário TRP v3 de ícones oficiais de `trophy00.trp`, detecção ao vivo + retroativa + Platina automática, toast in-game e sincronização no Station-Z (`conquistas.json` + `SAVE_PATHS`) + `Ds3TrophiesTest`.
+  - `79e1f92` — **ADPF** (`AdpfController`: `PerformanceHintManager.Session`, `GameManager.setGameState`, `PowerManager` thermal listener/headroom) integrado em **todos os 4 jogos** (DS1 Xbox, DS2 Xbox, DS1 PC, DS3 PS4) + `AdpfControllerTest`.
+  - `ec9807e` — Bump `versionName = "0.6.2"`, `versionCode = 16`.
+- **Validação em hardware real (4 aparelhos):** instalado via `adb install -r` em **AYN Odin 3, Poco X6 Pro, Retroid Pocket 5 e Xiaomi Mi A3** (Odin 2 Mini intocado; DS3 não testado no Mi A3; Odin 3 `fan_mode=4` mantido):
+  - **DS3 PS4 3D:** Odin 3 `60.0 FPS` (`16.7 ms`), Poco X6 Pro `22 FPS` (camada Mali), RP5 `25 FPS`; conquistas DS3 (`2/43`, ícones reais do `.trp`) validadas no Odin 3.
+  - **DS1 PC 3D:** Odin 3 `96.9 FPS`, Poco X6 Pro `45.0 FPS`, RP5 `46.3 FPS` (+ diálogo `⌨` validado), Mi A3 3D limpo (title `30.0 FPS`).
+  - **DS1 Xbox 3D:** todos os 4 aparelhos em 3D limpo (Mi A3 `28–30 FPS`), **0 underruns** de áudio em todos os 4.
+  - **DS2 Xbox 3D:** Odin 3, Poco X6 Pro (`29–31 FPS`) e RP5 (`30–31 FPS`) no Altar Encantado; Mi A3 boot/title/load `30 FPS`; **0 underruns** de áudio em todos os 4.
+  - **ADPF:** confirmado ativo em todos os jogos nos 4 aparelhos (`hint=true tids=12` no Odin 3 e Poco X6 Pro; fallback gracioso no RP5 e Mi A3).
+  - **Auto-Updater + Notificação Android:** validado contra API real do GitHub no RP5 (`id=60201 channel=bonfire_updates` via `dumpsys notification`).
+  - **Higiene & Saves:** **95/95 saves íntegros** (`0 ausentes`), **0 órfãos** (`:game`/`:ds3`/`bbprobe`) após `am force-stop` em todos os 4 aparelhos.
+- **GitHub:** issues `#21` e `#8` respondidas após validação real; commits enviados para `main` e GitHub Release `v0.6.2` criada como **`--draft`** com `Bonfire-v0.6.2.apk` anexado.
+
 ## Atualização — Auditoria Zero-Trust v0.6.1, Station-Z Cloud, PR #20 e Issues (2026-12-17, branch dev/bonfire-0.5)
 
 - **Relatório completo:** [`reports/14-auditoria-neon-high.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/14-auditoria-neon-high.md).

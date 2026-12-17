@@ -2,6 +2,25 @@
 
 [English](CHANGELOG.md) · **Português** · [Español](CHANGELOG.es.md)
 
+## v0.6.2 (17/12/2026) — Hotfix: Blindagem de Release & Motor DS3, Conquistas DS3, Notificação de Atualização, ADPF em Todos os Jogos e Correções
+
+**Download:** `Bonfire-v0.6.2.apk` (123 MB, `versionCode 16`, Android 11+, ARM 64 bits). **Instala direto por cima da `v0.6.1` ou anteriores** (mesmo pacote `com.dfdx047.bonfire` e mesma assinatura — seus saves e jogos são preservados).
+
+### Novidades
+- **Conquistas (Troféus PS4) do Dark Souls III:** catálogo completo dos **43 troféus oficiais** em PT-BR/EN/ES (1350 pts + Platina automática), extração automática dos ícones oficiais diretamente do `sce_sys/trophy/trophy00.trp` do usuário, toast in-game ao desbloquear, aba dedicada em **Conquistas** e sincronização com o **Station-Z Cloud** (`conquistas.json`).
+- **ADPF (Android Dynamic Performance Framework) em todos os 4 jogos:** `PerformanceHintManager.Session`, `GameManager.setGameState` e monitoramento térmico (`PowerManager` headroom) integrados em **DS1 Xbox, DS2 Xbox, DS1 PC e DS3 PS4** para melhor estabilidade de frame-time em Adreno e Mali.
+- **Notificação Android de nova versão + auditoria do auto-updater:** canal dedicado de notificações (`bonfire_updates`) com suporte a `POST_NOTIFICATIONS` no Android 13+; tocar na notificação abre direto o diálogo de atualização. Corrigido o parser trilíngue das notas de lançamento no verificador de atualizações.
+- **Blindagem automática de Release (`verifyReleaseEngines`):** todo build Release agora exige e valida automaticamente todos os motores empacotados (DS1 Xbox, DS2 Xbox, DS1 PC + DXVK, DS3 + `libc++_bbrt.so` + `libVkLayer_bonfire_mali.so` + drivers Turnip).
+
+### Correções (Issues e Comunidade)
+- **Dark Souls (PC) — Teclado para nome do personagem (#21):** adicionado botão discreto **⌨** nos menus do DS1 PC (oculta automaticamente no 3D) que abre diálogo nativo do Android com teclado virtual automático, injetando caracteres via Win32 + DirectInput8, além do botão **Enviar ESC**.
+- **Troca de driver & Mali-G68 (#8):** limpeza automática do cache compartilhável de shaders (`cache/shaders/shareable`, `.xsh`/`.vk.xpso`) ao alternar driver, evitando crashes no compilador `libGLES_mali.so` (preservando os caches por chave de driver).
+- **TOML somente-leitura (#8):** `GameConfig.save()` protegido com `runCatching`, evitando crash por `EACCES` no boot quando um `.toml` está somente-leitura.
+- **ZeroFG em Vulkan < 1.3 (#8):** aviso visual explícito na tela de Desempenho quando o driver do sistema não suporta Vulkan 1.3.
+- **Importação ZIP do DS1 PC:** mensagem clara e localizada quando o arquivo `.zip` usa método de compressão incompatível (não-DEFLATE).
+
+---
+
 ## v0.6.1 (17/12/2026) — Dark Souls III (PS4), Dark Souls (PC / DXVK), DRS, ZeroFG, Station-Z Cloud e grandes correções
 
 **Download:** `Bonfire-v0.6.1.apk` (123 MB, `versionCode 15`, Android 11+, ARM 64 bits). **Instala direto por cima do `Bonfire-v0.4.5.apk`** (mesmo pacote `com.dfdx047.bonfire` e mesma assinatura — não precisa desinstalar, seus saves e jogos são preservados).
