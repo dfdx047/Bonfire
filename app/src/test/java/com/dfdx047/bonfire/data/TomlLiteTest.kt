@@ -1,0 +1,41 @@
+package com.dfdx047.bonfire.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class TomlLiteTest {
+    @Test
+    fun mergeWrite_deduplicatesRootKeysAndInsertsBeforeSections() {
+        val f = File.createTempFile("bonfire-toml-test", ".toml")
+        try {
+            f.writeText(
+                """
+                gpu_plugin = "xenos"
+                draw_resolution_scale_x = 1
+                gpu_plugin = "xenos"
+                [custom]
+                foo = 1
+                foo = 2
+                """.trimIndent() + "\n",
+            )
+            TomlLite.mergeWrite(
+                f,
+                linkedMapOf(
+                    "gpu_plugin" to "xenos",
+                    "draw_resolution_scale_x" to 2,
+                    "new_root_key" to true,
+                ),
+            )
+            val lines = f.readLines()
+            assertEquals(1, lines.count { it.startsWith("gpu_plugin =") })
+            assertEquals(1, lines.count { it.startsWith("foo =") })
+            val newIdx = lines.indexOfFirst { it.startsWith("new_root_key =") }
+            val secIdx = lines.indexOfFirst { it.trim() == "[custom]" }
+            assertTrue("new_root_key deve ficar antes da secao [custom]", newIdx in 0 until secIdx)
+        } finally {
+            f.delete()
+        }
+    }
+}

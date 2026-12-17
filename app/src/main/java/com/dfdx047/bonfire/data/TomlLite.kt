@@ -28,16 +28,33 @@ object TomlLite {
         file.parentFile?.mkdirs()
         val remaining = LinkedHashMap(updates)
         val lines = ArrayList<String>()
+        val seenTopLevel = HashSet<String>()
+        val seenInSection = HashSet<String>()
+        var inSection = false
         if (file.isFile) {
             runCatching {
                 file.forEachLine { raw ->
                     val clean = stripComment(raw).trim()
+                    if (clean.startsWith("[")) {
+                        inSection = true
+                        seenInSection.clear()
+                        lines += raw
+                        return@forEachLine
+                    }
                     val eq = clean.indexOf('=')
-                    if (eq > 0 && !clean.startsWith("[")) {
+                    if (eq > 0) {
                         val key = clean.substring(0, eq).trim()
-                        val v = remaining.remove(key)
-                        if (v != null) {
-                            lines += "$key = ${formatValue(v)}"
+                        if (!inSection) {
+                            if (!seenTopLevel.add(key)) {
+                                // Remove chave duplicada no nivel raiz (evita "cannot redefine existing string" no toml++).
+                                return@forEachLine
+                            }
+                            val v = remaining.remove(key)
+                            if (v != null) {
+                                lines += "$key = ${formatValue(v)}"
+                                return@forEachLine
+                            }
+                        } else if (!seenInSection.add(key)) {
                             return@forEachLine
                         }
                     }
@@ -45,8 +62,15 @@ object TomlLite {
                 }
             }
         }
-        for ((k, v) in remaining) {
-            lines += "$k = ${formatValue(v)}"
+        val extraTop = remaining.entries.map { (k, v) -> "$k = ${formatValue(v)}" }
+        if (extraTop.isNotEmpty()) {
+            // Garante que novas chaves de nivel raiz fiquem ANTES de qualquer [secao] TOML.
+            val firstSecIdx = lines.indexOfFirst { stripComment(it).trim().startsWith("[") }
+            if (firstSecIdx >= 0) {
+                lines.addAll(firstSecIdx, extraTop)
+            } else {
+                lines.addAll(extraTop)
+            }
         }
         file.writeText(lines.joinToString("\n") + "\n")
     }

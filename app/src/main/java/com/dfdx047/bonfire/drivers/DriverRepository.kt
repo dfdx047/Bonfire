@@ -255,7 +255,11 @@ object DriverRepository {
 
     fun activeDriverName(): String? {
         val marker = File(AppPaths.activeDriverDir, ".active_name")
-        return runCatching { marker.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } }.getOrNull()
+        val fromMarker = runCatching { marker.takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } }.getOrNull()
+        if (fromMarker != null) return fromMarker
+        // Se .active_name sumiu mas ainda ha uma .so em activeDriverDir, reflete a verdade na UI
+        // para que o painel nunca mostre "Driver do sistema" enquanto o processo :game carrega PanVK/Turnip.
+        return activeDriverInfo()?.name
     }
 
     fun libraryIn(dir: File): File? = parseDir(dir)?.library
@@ -284,6 +288,13 @@ object DriverRepository {
     fun useSystem(context: Context? = null) {
         killGameProcess(context)
         AppPaths.activeDriverDir.deleteRecursively()
+        // Limpa tambem a copia interna usada pelo hook_impl/libadrenotools para evitar driver residual.
+        File(AppPaths.internalDir, "driver").deleteRecursively()
+        val remaining = AppPaths.activeDriverDir.listFiles { _, name -> name.endsWith(".so") }.orEmpty()
+        if (remaining.isNotEmpty()) {
+            remaining.forEach { it.delete() }
+            AppLog.w("drivers", "Limpeza extra de driver residual em ${AppPaths.activeDriverDir}")
+        }
         AppLog.i("drivers", "Voltou para o driver Vulkan do sistema")
     }
 
