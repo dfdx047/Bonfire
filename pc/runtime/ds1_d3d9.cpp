@@ -1743,6 +1743,8 @@ void set_native_window(void* window, int width, int height) {
     if (g_dxvk_set_render_size) g_dxvk_set_render_size(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 }
 
+uint64_t present_count() { return g_present_count.load(std::memory_order_relaxed); }
+
 void register_ds1_d3d9_apis() {
     auto& rt = dfd::rt::Runtime::instance();
     rt.register_api("d3d9.dll", "Direct3DCreate9", api_Direct3DCreate9);

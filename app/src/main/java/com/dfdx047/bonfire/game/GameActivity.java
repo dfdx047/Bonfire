@@ -62,6 +62,7 @@ public class GameActivity extends SDLActivity {
     private SoulsGame mGame = SoulsGame.DS1;
     private GameOverlay mOverlay;
     private AutoPilot mAutoPilot;
+    private AdpfController mAdpf;
     private boolean mSelectHeld = false;
     private boolean mStartHeld = false;
     private boolean mComboConsumed = false;
@@ -128,7 +129,17 @@ public class GameActivity extends SDLActivity {
             mAutoPilot = new AutoPilot(this, mOverlay);
             mAutoPilot.register();
         }
-        applyPreferredRefreshRate(GameConfig.Companion.load(mGame));
+        GameConfig loadedCfg = GameConfig.Companion.load(mGame);
+        applyPreferredRefreshRate(loadedCfg);
+        int targetFps = (mGame == SoulsGame.DS1) ? 30 : (loadedCfg.getFrameRate() > 0 ? loadedCfg.getFrameRate() : 60);
+        mAdpf = new AdpfController(
+                this,
+                mGame,
+                targetFps,
+                () -> NativeGameState.INSTANCE.frames(),
+                () -> 0
+        );
+        mAdpf.start();
     }
 
     @Override
@@ -208,6 +219,7 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        if (mAdpf != null) mAdpf.onPause();
         if (mOverlay != null) mOverlay.onPause();
         NativeGameState.INSTANCE.setPaused(true);
         super.onPause();
@@ -216,6 +228,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (mAdpf != null) mAdpf.onResume();
         if (mOverlay != null) mOverlay.onResume();
         reportDisplayRefreshRate();
         // Also retry after SDLMain loads libgame_ds*.so so native never stays at 0 Hz!
@@ -225,7 +238,13 @@ public class GameActivity extends SDLActivity {
     }
 
     public void onLiveConfigRefreshRateChanged(GameConfig cfg) {
-        runOnUiThread(() -> applyPreferredRefreshRate(cfg));
+        runOnUiThread(() -> {
+            applyPreferredRefreshRate(cfg);
+            if (mAdpf != null) {
+                int fps = (mGame == SoulsGame.DS1) ? 30 : (cfg.getFrameRate() > 0 ? cfg.getFrameRate() : 60);
+                mAdpf.updateTargetFps(fps);
+            }
+        });
     }
 
     private void applyPreferredRefreshRate(GameConfig cfg) {
@@ -290,6 +309,7 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        if (mAdpf != null) mAdpf.stop();
         if (mOverlay != null) mOverlay.onDestroy();
         if (mAutoPilot != null) mAutoPilot.unregister();
         super.onDestroy();

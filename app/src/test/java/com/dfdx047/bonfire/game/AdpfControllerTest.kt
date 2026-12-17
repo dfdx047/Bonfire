@@ -1,0 +1,32 @@
+package com.dfdx047.bonfire.game
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdpfControllerTest {
+    @Test
+    fun computesTargetBudgetForStandardFpsLimits() {
+        assertEquals(33_333_333L, AdpfController.targetBudgetNs(30))
+        assertEquals(25_000_000L, AdpfController.targetBudgetNs(40))
+        assertEquals(16_666_666L, AdpfController.targetBudgetNs(60))
+        // Unlimited (0) defaults to 60fps target budget
+        assertEquals(16_666_666L, AdpfController.targetBudgetNs(0))
+        // Clamped within [20, 120]
+        assertEquals(50_000_000L, AdpfController.targetBudgetNs(10))
+        assertEquals(8_333_333L, AdpfController.targetBudgetNs(240))
+    }
+
+    @Test
+    fun identifiesPriorityEngineThreads() {
+        assertTrue(AdpfController.isPriorityThreadName("SDLThread"))
+        assertTrue(AdpfController.isPriorityThreadName("GPU Commands"))
+        assertTrue(AdpfController.isPriorityThreadName("Vulkan Pipeline"))
+        assertTrue(AdpfController.isPriorityThreadName("ds1-pc-main"))
+        assertTrue(AdpfController.isPriorityThreadName("bbpresent"))
+        assertTrue(AdpfController.isPriorityThreadName("dxvk-submit"))
+        assertFalse(AdpfController.isPriorityThreadName("Binder:1234_2"))
+        assertFalse(AdpfController.isPriorityThreadName("HeapTaskDaemon"))
+    }
+}

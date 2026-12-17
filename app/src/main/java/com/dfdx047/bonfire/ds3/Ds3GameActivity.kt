@@ -50,6 +50,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var status: TextView
     private var overlay: GameOverlay? = null
     private var perf: Ds3PerfOverlay? = null
+    private var adpf: com.dfdx047.bonfire.game.AdpfController? = null
     private var pad: Ds3Pad? = null
     private var audio: Ds3Audio? = null
     private var hud: Ds3Hud? = null
@@ -125,6 +126,13 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         })
         overlay = GameOverlay(this, SoulsGame.DS3).also { it.attachTo(root) }
         perf = Ds3PerfOverlay(perfView, { gamePid }, ::describeImage).also { it.level = cfg.overlayLevel; it.start() }
+        adpf = com.dfdx047.bonfire.game.AdpfController(
+            context = this,
+            game = SoulsGame.DS3,
+            initialTargetFps = if (cfg.fpsLimit > 0) cfg.fpsLimit else 60,
+            frameCountProvider = { BbPresent.frames() },
+            childPidProvider = { gamePid },
+        ).also { it.start() }
         main.postDelayed(::pollIme, 500)
         main.postDelayed(::watchFrames, 1000)
         main.postDelayed(::pollTrophies, 1000)
@@ -297,11 +305,13 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        adpf?.onResume()
         overlay?.onResume()
         immersive()
     }
 
     override fun onPause() {
+        adpf?.onPause()
         overlay?.onPause()
         pad?.reset()
         super.onPause()
@@ -321,6 +331,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
+        adpf?.stop()
         if (current === this) current = null
         SoulsPad.setPcSink(null)
         overlay?.onDestroy()
@@ -451,6 +462,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     fun onDs3ConfigChanged(next: Ds3Config) {
         cfg = next
         perf?.level = next.overlayLevel
+        adpf?.updateTargetFps(if (next.fpsLimit > 0) next.fpsLimit else 60)
         io.execute { runCatching { next.save(); Ds3Runtime.writeLive(this, next) }.onFailure { AppLog.w("ds3", "ajustes ao vivo: $it") } }
     }
 

@@ -130,5 +130,6 @@ std::string debug_play_state();
 void set_native_window(void* window, int width, int height);
 void update_gamepad_state(uint16_t buttons, uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry);
 void enqueue_win_char(uint16_t ch);
+uint64_t present_count();
 
 } // namespace ds1

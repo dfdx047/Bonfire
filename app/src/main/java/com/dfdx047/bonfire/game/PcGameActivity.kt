@@ -39,6 +39,7 @@ import kotlin.math.roundToInt
 class PcGameActivity : Activity(), SurfaceHolder.Callback {
     private var game: SoulsGame = SoulsGame.DS1_PC
     private var overlay: GameOverlay? = null
+    private var adpf: AdpfController? = null
     private lateinit var rootLayout: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private var started = false
@@ -246,6 +247,13 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             }
         })
         overlay = GameOverlay(this, game).also { it.attachTo(rootLayout) }
+        val targetFps = if (cfg.pcUnlockFps) cfg.pcFpsCap else 30
+        adpf = AdpfController(
+            context = this,
+            game = game,
+            initialTargetFps = targetFps,
+            frameCountProvider = { if (libLoaded) runCatching { nativeFrames() }.getOrDefault(0L) else 0L },
+        ).also { it.start() }
     }
 
     private fun installCustomVulkanDriver(appDir: File) {
@@ -445,11 +453,13 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        adpf?.onResume()
         overlay?.onResume()
         enterImmersive()
     }
 
     override fun onPause() {
+        adpf?.onPause()
         overlay?.onPause()
         resetPadState()
         super.onPause()
@@ -461,6 +471,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        adpf?.stop()
         mainHandler.removeCallbacksAndMessages(null)
         SoulsPad.setPcSink(null)
         overlay?.onDestroy()
@@ -752,6 +763,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             ry: Int,
         )
         @JvmStatic external fun nativeSendChar(ch: Int)
+        @JvmStatic external fun nativeFrames(): Long
         @JvmStatic external fun nativePlayControlState(): Int
         @JvmStatic external fun nativeDebugPlayState(): String
 

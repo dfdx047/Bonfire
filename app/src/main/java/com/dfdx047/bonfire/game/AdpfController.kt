@@ -1,0 +1,300 @@
+package com.dfdx047.bonfire.game
+
+import android.app.GameManager
+import android.app.GameState
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PerformanceHintManager
+import android.os.PowerManager
+import android.os.Process
+import com.dfdx047.bonfire.data.AppLog
+import com.dfdx047.bonfire.data.SoulsGame
+import java.io.File
+import java.util.Locale
+
+/**
+ * Controlador ADPF (Android Dynamic Performance Framework) unificado para todos os jogos do Bonfire
+ * (DS1 Xbox, DS2 Xbox, DS1 PC e DS3):
+ * - PerformanceHintManager.Session (Android 12+ / API 31+): informa as threads de CPU/GPU e o tempo
+ *   real de quadro ao escalonador do Android (schedutil/power HAL) para manter frametimes estaveis.
+ * - GameManager.setGameState (Android 13+ / API 33+): sinaliza LOADING durante boot/shaders e
+ *   GAMEPLAY_UNINTERRUPTIBLE durante o jogo.
+ * - PowerManager Thermal API (Android 11+ / API 30+): monitora status termico e headroom.
+ */
+class AdpfController(
+    context: Context,
+    private val game: SoulsGame,
+    initialTargetFps: Int,
+    private val frameCountProvider: () -> Long,
+    private val childPidProvider: () -> Int = { 0 },
+) {
+    private val appCtx = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private var hintSession: PerformanceHintManager.Session? = null
+    private var powerManager: PowerManager? = null
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+    private var started = false
+    private var resumed = false
+    private var targetFps = normalizeTargetFps(initialTargetFps)
+    private var targetNs = targetBudgetNs(targetFps)
+    private var lastFrames = 0L
+    private var lastSampleNs = 0L
+    private var activeTids: IntArray = intArrayOf()
+    private var tidRefreshCount = 0
+    private var loadingMode = true
+    @Volatile var thermalStatus: Int = PowerManager.THERMAL_STATUS_NONE
+        private set
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            if (!started || !resumed) return
+            sampleAndReport()
+            main.postDelayed(this, SAMPLE_INTERVAL_MS)
+        }
+    }
+
+    fun start() {
+        if (started) return
+        started = true
+        resumed = true
+        lastFrames = runCatching { frameCountProvider() }.getOrDefault(0L)
+        lastSampleNs = System.nanoTime()
+        loadingMode = lastFrames <= 0L
+
+        registerThermalListener()
+        updateGameState(isLoading = loadingMode, mode = GAME_STATE_PLAY)
+        ensureHintSession(forceRecreate = true)
+
+        val thermalName = thermalStatusName(thermalStatus)
+        val headroom = queryThermalHeadroom()
+        val headroomTxt = if (headroom.isNaN()) "n/a" else String.format(Locale.ROOT, "%.2f", headroom)
+        AppLog.i(
+            "adpf",
+            "ADPF ativo (${game.id}): api=${Build.VERSION.SDK_INT} hint=${hintSession != null} " +
+                "tids=${activeTids.size} target=${targetFps}fps (${targetNs / 1_000_000}ms) " +
+                "thermal=$thermalName headroom=$headroomTxt",
+        )
+        main.removeCallbacks(tickRunnable)
+        main.postDelayed(tickRunnable, SAMPLE_INTERVAL_MS)
+    }
+
+    fun onResume() {
+        if (!started) {
+            start()
+            return
+        }
+        resumed = true
+        lastFrames = runCatching { frameCountProvider() }.getOrDefault(0L)
+        lastSampleNs = System.nanoTime()
+        updateGameState(isLoading = loadingMode, mode = GAME_STATE_PLAY)
+        if (hintSession == null) ensureHintSession(forceRecreate = true)
+        main.removeCallbacks(tickRunnable)
+        main.postDelayed(tickRunnable, SAMPLE_INTERVAL_MS)
+    }
+
+    fun onPause() {
+        if (!started) return
+        resumed = false
+        main.removeCallbacks(tickRunnable)
+        updateGameState(isLoading = false, mode = GAME_STATE_NONE)
+    }
+
+    fun updateTargetFps(fps: Int) {
+        val next = normalizeTargetFps(fps)
+        if (next == targetFps) return
+        targetFps = next
+        targetNs = targetBudgetNs(next)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { hintSession?.updateTargetWorkDuration(targetNs) }
+        }
+    }
+
+    fun stop() {
+        if (!started) return
+        started = false
+        resumed = false
+        main.removeCallbacks(tickRunnable)
+        updateGameState(isLoading = false, mode = GAME_STATE_NONE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { hintSession?.close() }
+        }
+        hintSession = null
+        activeTids = intArrayOf()
+        thermalListener?.let { l ->
+            runCatching { powerManager?.removeThermalStatusListener(l) }
+        }
+        thermalListener = null
+    }
+
+    private fun registerThermalListener() {
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        powerManager = pm
+        thermalStatus = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+        val listener = PowerManager.OnThermalStatusChangedListener { status ->
+            if (status != thermalStatus) {
+                thermalStatus = status
+                val hr = queryThermalHeadroom()
+                val hrTxt = if (hr.isNaN()) "n/a" else String.format(Locale.ROOT, "%.2f", hr)
+                AppLog.i("adpf", "ADPF thermal (${game.id}): ${thermalStatusName(status)} headroom=$hrTxt")
+            }
+        }
+        thermalListener = listener
+        runCatching { pm.addThermalStatusListener(appCtx.mainExecutor, listener) }
+    }
+
+    private fun queryThermalHeadroom(): Float {
+        val pm = powerManager ?: return Float.NaN
+        return runCatching { pm.getThermalHeadroom(10) }.getOrDefault(Float.NaN)
+    }
+
+    private fun updateGameState(isLoading: Boolean, mode: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        runCatching {
+            val gm = appCtx.getSystemService(GameManager::class.java) ?: return
+            val gmMode = when (mode) {
+                GAME_STATE_PLAY -> GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
+                else -> GameState.MODE_NONE
+            }
+            gm.setGameState(GameState(isLoading, gmMode))
+        }
+    }
+
+    private fun sampleAndReport() {
+        val nowNs = System.nanoTime()
+        val frames = runCatching { frameCountProvider() }.getOrDefault(lastFrames)
+        val dtNs = nowNs - lastSampleNs
+        val df = frames - lastFrames
+        lastSampleNs = nowNs
+        lastFrames = frames
+
+        if (loadingMode && frames > 0L) {
+            loadingMode = false
+            updateGameState(isLoading = false, mode = GAME_STATE_PLAY)
+        }
+
+        // Atualiza a lista de threads worker durante os primeiros segundos do boot (quando SDL/DXVK/bb-probe sobem)
+        if (tidRefreshCount < 8) {
+            tidRefreshCount++
+            if (tidRefreshCount == 2 || tidRefreshCount == 5 || tidRefreshCount == 8) {
+                ensureHintSession(forceRecreate = false)
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val session = hintSession ?: return
+            val workNs = when {
+                df > 0L && dtNs > 0L -> (dtNs / df).coerceIn(MIN_WORK_NS, targetNs * 4L)
+                loadingMode -> (targetNs * 3L) / 2L // durante boot/compilacao de shaders pede boost limpo
+                else -> return
+            }
+            runCatching { session.reportActualWorkDuration(workNs) }
+        }
+    }
+
+    private fun ensureHintSession(forceRecreate: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val phm = appCtx.getSystemService(PerformanceHintManager::class.java) ?: return
+        val selfTids = discoverThreadIds(Process.myPid())
+        val childPid = runCatching { childPidProvider() }.getOrDefault(0)
+        val combinedTids = if (childPid > 0 && childPid != Process.myPid()) {
+            (selfTids + discoverThreadIds(childPid)).distinct().take(MAX_HINT_TIDS).toIntArray()
+        } else {
+            selfTids
+        }
+        if (combinedTids.isEmpty()) return
+        if (!forceRecreate && combinedTids.contentEquals(activeTids) && hintSession != null) return
+
+        val existing = hintSession
+        if (existing != null && !forceRecreate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val ok = runCatching { existing.setThreads(combinedTids) }.isSuccess
+            if (ok) {
+                activeTids = combinedTids
+                return
+            }
+            if (childPid > 0 && selfTids.isNotEmpty()) {
+                if (runCatching { existing.setThreads(selfTids) }.isSuccess) {
+                    activeTids = selfTids
+                    return
+                }
+            }
+        }
+
+        runCatching { existing?.close() }
+        hintSession = null
+        val created = runCatching { phm.createHintSession(combinedTids, targetNs) }.getOrNull()
+            ?: if (childPid > 0 && selfTids.isNotEmpty()) {
+                runCatching { phm.createHintSession(selfTids, targetNs) }.getOrNull()
+            } else {
+                null
+            }
+        if (created != null) {
+            hintSession = created
+            activeTids = if (childPid > 0 && combinedTids.size != selfTids.size) {
+                combinedTids
+            } else {
+                selfTids
+            }
+        }
+    }
+
+    companion object {
+        private const val SAMPLE_INTERVAL_MS = 250L
+        private const val MIN_WORK_NS = 1_000_000L // 1 ms
+        private const val MAX_HINT_TIDS = 12
+        private const val GAME_STATE_NONE = 0
+        private const val GAME_STATE_PLAY = 1
+
+        private val PRIORITY_THREAD_PREFIXES = listOf(
+            "sdl", "gpu", "vulkan", "xthread", "ds1-pc", "dxvk", "audio",
+            "bbpresent", "bb-probe", "bbgpu", "bbcpu", "render", "worker",
+        )
+
+        internal fun normalizeTargetFps(fps: Int): Int = when {
+            fps <= 0 -> 60
+            else -> fps.coerceIn(20, 120)
+        }
+
+        internal fun targetBudgetNs(fps: Int): Long {
+            val norm = normalizeTargetFps(fps)
+            return 1_000_000_000L / norm.toLong()
+        }
+
+        internal fun isPriorityThreadName(name: String): Boolean {
+            val lower = name.trim().lowercase(Locale.ROOT)
+            return PRIORITY_THREAD_PREFIXES.any { lower.contains(it) }
+        }
+
+        internal fun thermalStatusName(status: Int): String = when (status) {
+            PowerManager.THERMAL_STATUS_NONE -> "NONE"
+            PowerManager.THERMAL_STATUS_LIGHT -> "LIGHT"
+            PowerManager.THERMAL_STATUS_MODERATE -> "MODERATE"
+            PowerManager.THERMAL_STATUS_SEVERE -> "SEVERE"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "CRITICAL"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "EMERGENCY"
+            PowerManager.THERMAL_STATUS_SHUTDOWN -> "SHUTDOWN"
+            else -> "STATUS_$status"
+        }
+
+        private fun discoverThreadIds(pid: Int): IntArray {
+            val taskDir = File("/proc/$pid/task")
+            val entries = taskDir.listFiles() ?: return intArrayOf(Process.myTid())
+            val prioritized = ArrayList<Int>(MAX_HINT_TIDS)
+            val fallback = ArrayList<Int>(MAX_HINT_TIDS)
+            val mainTid = Process.myTid()
+            if (pid == Process.myPid()) prioritized += mainTid
+            for (d in entries) {
+                val tid = d.name.toIntOrNull() ?: continue
+                if (tid == mainTid) continue
+                val comm = runCatching { File(d, "comm").readText().trim() }.getOrDefault("")
+                if (isPriorityThreadName(comm)) {
+                    prioritized += tid
+                } else {
+                    fallback += tid
+                }
+            }
+            return (prioritized + fallback).distinct().take(MAX_HINT_TIDS).toIntArray()
+        }
+    }
+}
