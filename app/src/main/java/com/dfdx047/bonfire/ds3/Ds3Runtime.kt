@@ -59,9 +59,19 @@ object Ds3Runtime {
     fun libDir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
     fun maliLayer(ctx: Context): File? = File(libDir(ctx), "libVkLayer_bonfire_mali.so").takeIf { it.isFile }
 
-    /** O APK leva o runtime (build com -Pds.buildDs3) e os programas foram extraidos. */
-    fun runtimePresent(ctx: Context): Boolean =
-        BuildConfig.HAS_DS3 && File(libDir(ctx), "libbbprobe.so").isFile && File(libDir(ctx), "libbbgpu.so").isFile
+    /** O APK leva o runtime (build com -Pds.buildDs3) e todos os binarios foram extraidos. */
+    fun runtimePresent(ctx: Context): Boolean {
+        if (!BuildConfig.HAS_DS3) return false
+        val dir = libDir(ctx)
+        return listOf(
+            "libbbprobe.so",
+            "libbbprepare.so",
+            "libbbgpu.so",
+            "libbbcpu.so",
+            "libbbpresent.so",
+            "libc++_bbrt.so",
+        ).all { File(dir, it).isFile }
+    }
 
     // ------------------------------------------------------------------ jogo
 

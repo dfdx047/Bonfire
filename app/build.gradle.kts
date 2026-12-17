@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -24,37 +25,65 @@ fun cmakeVersionOf(binary: String): String? = try {
 val cmakeVersionFromDir: String? =
     if (cmakeDir != null) cmakeVersionOf("$cmakeDir/bin/cmake") else cmakeVersionOf("cmake")
 
+val isReleaseTask = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true) &&
+        !it.contains("Test", ignoreCase = true) &&
+        !it.contains("verifyReleaseEngines", ignoreCase = true)
+}
 val hasNativeReady = rootProject.file("external/rexglue-sdk/CMakeLists.txt").isFile &&
     (rootProject.file("generated/ds1/sources.cmake").isFile || rootProject.file("generated/ds2/sources.cmake").isFile)
 val uiOnly = when (project.findProperty("ds.uiOnly") as String?) {
-    "true" -> true
+    "true" -> {
+        check(!isReleaseTask) { "PROIBIDO compilar Release com -Pds.uiOnly=true: todo APK Release deve empacotar todos os motores." }
+        true
+    }
     "false" -> false
     else -> !hasNativeReady
 }
-val buildDs1 = !uiOnly && (project.findProperty("ds.buildDs1") as String?) != "false" &&
-    rootProject.file("generated/ds1/sources.cmake").isFile
-val buildDs2 = !uiOnly && (project.findProperty("ds.buildDs2") as String?) == "true" &&
-    rootProject.file("generated/ds2/sources.cmake").isFile
+val ds1Sources = rootProject.file("generated/ds1/sources.cmake")
+val ds2Sources = rootProject.file("generated/ds2/sources.cmake")
+val ds1PcSources = rootProject.file("pc/generated/dfd_gen_table.cpp")
+val ds3Runtime = rootProject.file("external/ds3_src/bb-full/out/bionic/bin/bb-probe")
+val ds3MaliLayer = rootProject.file("build/lab/ds3/mali/layer/libVkLayer_bonfire_mali.so")
+
+val buildDs1 = !uiOnly && (project.findProperty("ds.buildDs1") as String?) != "false" && ds1Sources.isFile
+// Em Release, todos os motores (DS1, DS2, DS1 PC + DXVK e DS3 + Mali layer) sao obrigatorios por padrao.
+val buildDs2 = !uiOnly && when (project.findProperty("ds.buildDs2") as String?) {
+    "true" -> true
+    "false" -> false
+    else -> isReleaseTask
+} && ds2Sources.isFile
 val march = (project.findProperty("ds.march") as String?) ?: "armv8-a"
-// DS1 PC (DFDRecomp + DXVK): -Pds.buildDs1Pc=true compila pc/ (CMake proprio) e empacota libds1pc.so +
-// libdxvk_android.so a partir de app/build/generated/ds1pc-jniLibs. Sem a flag o APK nao leva o DS1 PC.
+// DS1 PC (DFDRecomp + DXVK): em Release entra automaticamente; em debug use -Pds.buildDs1Pc=true.
 // DXVK do DS1 PC: "auto" (padrao) empacota os dois e o runtime escolhe no boot (2.7.1 com Vulkan 1.3 +
 // VK_KHR_maintenance5, senao 1.9.2b); "1" = so dxvk-native 1.9.2b (Vulkan 1.1); "2" = so DXVK 2.7.1.
 val dxvkVariant = (project.findProperty("ds.dxvk") as String?) ?: "auto"
-val buildDs1Pc = (project.findProperty("ds.buildDs1Pc") as String?) == "true" &&
-    rootProject.file("pc/generated/dfd_gen_table.cpp").isFile
+val buildDs1Pc = !uiOnly && when (project.findProperty("ds.buildDs1Pc") as String?) {
+    "true" -> true
+    "false" -> false
+    else -> isReleaseTask
+} && ds1PcSources.isFile
 val ds1PcJniDir = layout.buildDirectory.dir("generated/ds1pc-jniLibs")
 // DS3 (DS3 Recomp sobre Bloodborne-Android, runtime proprio em external/ds3_src/bb-full): "auto" (padrao) empacota
-// o runtime quando out/bionic existe; true exige; false deixa o DS3 fora. tools/ds3/package_runtime.sh gera
-// app/build/generated/ds3-jniLibs (programas e bibliotecas como lib*.so, libc++ do r29 renomeado) e o source set
-// src/ds3 traz o run-bionic.sh adaptado e os drivers Turnip. O jogo (libbbaot.so e dados) nunca vai no APK.
-val ds3Runtime = rootProject.file("external/ds3_src/bb-full/out/bionic/bin/bb-probe")
-val buildDs3 = when ((project.findProperty("ds.buildDs3") as String?) ?: "auto") {
+// o runtime quando out/bionic existe; em Release e OBRIGATORIO (nunca pode ficar fora silenciosamente).
+val buildDs3 = when ((project.findProperty("ds.buildDs3") as String?) ?: (if (isReleaseTask) "true" else "auto")) {
     "true" -> true.also { check(ds3Runtime.isFile) { "runtime do DS3 ausente: $ds3Runtime" } }
-    "false" -> false
+    "false" -> {
+        check(!isReleaseTask) { "PROIBIDO desativar DS3 (-Pds.buildDs3=false) em build Release." }
+        false
+    }
     else -> ds3Runtime.isFile
 }
 val ds3JniDir = layout.buildDirectory.dir("generated/ds3-jniLibs")
+
+if (isReleaseTask) {
+    check(buildDs1) { "Release exige DS1 Xbox (generated/ds1/sources.cmake ausente ou desativado)." }
+    check(buildDs2) { "Release exige DS2 Xbox (generated/ds2/sources.cmake ausente ou desativado)." }
+    check(buildDs1Pc) { "Release exige DS1 PC (pc/generated/dfd_gen_table.cpp ausente ou desativado)." }
+    check(buildDs3) { "Release exige runtime do DS3 ($ds3Runtime ausente ou desativado)." }
+    check(ds3MaliLayer.isFile) { "Release exige camada Vulkan Mali ($ds3MaliLayer ausente)." }
+    check(dxvkVariant == "auto") { "Release exige ambos os DXVK (dxvkVariant=auto, atual=$dxvkVariant)." }
+}
 
 android {
     namespace = "com.dfdx047.bonfire"
@@ -272,12 +301,15 @@ if (buildDs1Pc) {
         }
     }
     tasks.named("preBuild") { dependsOn(stripDs1PcLibs) }
+    tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+        dependsOn(stripDs1PcLibs)
+    }
 }
 
 if (buildDs3) {
     val packageDs3Runtime = tasks.register<Exec>("packageDs3Runtime") {
         val bionic = rootProject.file("external/ds3_src/bb-full/out/bionic")
-        val mali = rootProject.file("build/lab/ds3/mali/layer/libVkLayer_bonfire_mali.so")
+        val mali = ds3MaliLayer
         inputs.files(
             File(bionic, "bin/bb-probe"), File(bionic, "bin/bb-prepare"), File(bionic, "lib/libbbgpu.so"),
             File(bionic, "lib/libbbcpu.so"), File(bionic, "lib/libc++_shared.so"),
@@ -289,7 +321,74 @@ if (buildDs3) {
         environment("NDK", android.ndkDirectory.absolutePath)
         environment("OUT", ds3JniDir.get().asFile.absolutePath)
         environment("TMPDIR", rootProject.file("build/tmp").absolutePath)
+        environment("BONFIRE_REQUIRE_MALI_LAYER", if (isReleaseTask) "1" else "0")
         commandLine("bash", rootProject.file("tools/ds3/package_runtime.sh").absolutePath)
     }
     tasks.named("preBuild") { dependsOn(packageDs3Runtime) }
+    tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+        dependsOn(packageDs3Runtime)
+    }
+}
+
+// ---- Trava obrigatoria pos-assembleRelease: verifica todos os motores no APK Release ----
+val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
+    group = "verification"
+    description = "Audita o APK Release garantindo que todos os motores (DS1, DS2, DS1 PC + DXVK, DS3 + Mali) estao empacotados."
+    val apkProvider = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    doLast {
+        val apk = apkProvider.get().asFile
+        if (!apk.isFile) {
+            throw GradleException("verifyReleaseEngines: APK Release nao encontrado em ${apk.absolutePath}")
+        }
+        val requiredLibs = listOf(
+            // DS1 + DS2 Xbox 360 (ReXGlue + SDL3)
+            "lib/arm64-v8a/libgame_ds1.so",
+            "lib/arm64-v8a/libgame_ds2.so",
+            "lib/arm64-v8a/librexruntime.so",
+            "lib/arm64-v8a/librexgpu-xenos.so",
+            "lib/arm64-v8a/libSDL3.so",
+            "lib/arm64-v8a/libsouls_meta.so",
+            "lib/arm64-v8a/libc++_shared.so",
+            // DS1 PC (DFDRecomp + DXVK 1.9.2b e 2.7.1)
+            "lib/arm64-v8a/libds1pc.so",
+            "lib/arm64-v8a/libdxvk_android.so",
+            "lib/arm64-v8a/libdxvk2_android.so",
+            // DS3 (PS4 runtime completo + libc++ NDK r29 + camada Mali)
+            "lib/arm64-v8a/libbbprobe.so",
+            "lib/arm64-v8a/libbbprepare.so",
+            "lib/arm64-v8a/libbbgpu.so",
+            "lib/arm64-v8a/libbbcpu.so",
+            "lib/arm64-v8a/libbbpresent.so",
+            "lib/arm64-v8a/libc++_bbrt.so",
+            "lib/arm64-v8a/libVkLayer_bonfire_mali.so",
+        )
+        val requiredAssets = listOf(
+            "assets/ds3/run-bionic.sh",
+            "assets/ds3/bbport.default.ini",
+            "assets/ds3/drivers/Turnip_Gen8_V39_Patched.zip",
+            "assets/ds3/drivers/Turnip_v27.0.0-R3.zip",
+        )
+        val missing = mutableListOf<String>()
+        ZipFile(apk).use { zip ->
+            for (entryName in requiredLibs + requiredAssets) {
+                val entry = zip.getEntry(entryName)
+                if (entry == null || entry.size <= 0L) {
+                    missing += entryName
+                }
+            }
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "verifyReleaseEngines FALHOU! APK Release incompleto (${apk.name}). Entradas ausentes ou vazias:\n" +
+                    missing.joinToString("\n") { "  - $it" }
+            )
+        }
+        logger.lifecycle(
+            "verifyReleaseEngines OK: ${requiredLibs.size} libs arm64-v8a + ${requiredAssets.size} assets DS3 confirmados em ${apk.name} (${apk.length() / (1024 * 1024)} MB)."
+        )
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy(verifyReleaseEngines)
 }

@@ -49,11 +49,14 @@ fi
     -I"$root/app/src/ds3/bbpresent" "$root/app/src/ds3/bbpresent/bbpresent.c" \
     -landroid -llog -lnativewindow -o "$out/libbbpresent.so"
 "$bin/llvm-strip" --strip-unneeded "$out/libbbpresent.so"
-# Camada Mali (opcional, de outro trabalho: so copiada, nunca compilada aqui).
+# Camada Mali (obrigatoria em Release via BONFIRE_REQUIRE_MALI_LAYER=1; opcional em dev com BONFIRE_MALI_LAYER=off).
 mali=${BONFIRE_MALI_LAYER:-$root/build/lab/ds3/mali/layer/libVkLayer_bonfire_mali.so}
 if [ "$mali" != off ] && [ -f "$mali" ]; then
     cp "$mali" "$out/libVkLayer_bonfire_mali.so"
     echo "camada Mali incluida: $mali"
+elif [ "${BONFIRE_REQUIRE_MALI_LAYER:-0}" = "1" ]; then
+    echo "ERRO: camada Mali obrigatoria ausente: $mali" >&2
+    exit 1
 fi
 chmod 755 "$out"/*.so
 du -ch "$out"/*.so | tail -n 1
