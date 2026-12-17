@@ -2,11 +2,11 @@
 
 - **Data:** 17/12/2026
 - **Versão:** `v0.6.2` (`versionCode = 16`)
-- **APK Final:** `APK/versao-jogavel/Bonfire-v0.6.2.apk` (123 MB / 128.893.861 bytes)
-- **SHA-256 do APK:** `8b60044f530a70542ab2d9b64761add979c5b58de14b0fc14c4ef43ef4419eed`
+- **APK Final:** `APK/versao-jogavel/Bonfire-v0.6.2.apk` (175 MB / 183.738.301 bytes — inclui `libbbaot.so` + `libpkgtool.so` embutidos)
+- **SHA-256 do APK:** `f2c33600a6e66be36ae63a0330f7c1bca07bd6b57305b2f4dfbe79428e1b1f7e`
 - **Certificado de Assinatura (SHA-256):** `1a7325cfc351e27b9edf2882ace9ae2f1891989834de506e545c1f1a3fa9f532` (compatível com `adb install -r` sobre `v0.4.5`, `v0.6.0` e `v0.6.1`)
 - **Paridade de Strings (PT-BR / EN / ES):** `493 / 493 / 493` (0 divergências)
-- **Testes Unitários (`:stationz-cloud:test` + `:app:testDebugUnitTest`):** 100% verdes (`AppUpdaterTest`, `Ds3TrophiesTest`, `AdpfControllerTest`, suíte completa)
+- **Testes Unitários (`:stationz-cloud:test` + `:app:testDebugUnitTest`):** 100% verdes (`AppUpdaterTest`, `Ds3TrophiesTest`, `AdpfControllerTest`, `Ds3PkgExtractorTest`, suíte completa)
 
 ---
 
@@ -26,14 +26,17 @@ Ao inspecionar tanto o APK local (`APK/versao-jogavel/Bonfire-v0.6.1.apk`) quant
 - **`app/build.gradle.kts` e `tools/ds3/package_runtime.sh`:**
   - Qualquer task Release (`assembleRelease`, `bundleRelease`, `packageRelease`) agora **força automaticamente** `buildDs1 = true`, `buildDs2 = true`, `buildDs1Pc = true`, `buildDs3 = true`, `dxvkVariant = "auto"` e `BONFIRE_REQUIRE_MALI_LAYER=1`, rejeitando `-Pds.uiOnly=true` ou `-Pds.buildDs3=false` em Release.
   - `merge*JniLibFolders` agora depende diretamente de `packageDs3Runtime` e `stripDs1PcLibs`.
-  - Adicionada task automatizada **`verifyReleaseEngines`** acoplada via `finalizedBy` ao `assembleRelease`, que inspeciona o APK final e falha o build caso qualquer uma das **17 bibliotecas obrigatórias** de `lib/arm64-v8a/` ou dos **4 assets obrigatórios** de `assets/ds3/` esteja ausente.
-- **`Ds3Runtime.runtimePresent(ctx)`:** atualizado para verificar todas as 6 `.so` centrais do runtime DS3 (`libbbprobe.so`, `libbbprepare.so`, `libbbgpu.so`, `libbbcpu.so`, `libbbpresent.so`, `libc++_bbrt.so`).
+  - Adicionada task automatizada **`verifyReleaseEngines`** acoplada via `finalizedBy` ao `assembleRelease`, que inspeciona o APK final e falha o build caso qualquer uma das **19 bibliotecas obrigatórias** de `lib/arm64-v8a/` (incluindo **`libbbaot.so`** ARMv8.0-A universal e **`libpkgtool.so`**) ou dos **5 assets obrigatórios** de `assets/ds3/` (incluindo **`assets/ds3/libbbaot.json`**) esteja ausente.
+- **`Ds3Runtime.kt` e `Ds3PkgExtractor.kt`:**
+  - `libbbaot.so` (130.337.656 bytes, `aot-v80` ARMv8.0-A universal, `catalog_hash 359c5ddab7be88da`, `image_hash 2d68d980db99570d`) embutido em `lib/arm64-v8a/libbbaot.so` com `keepDebugSymbols` preservando tamanho/SHA-256 exatos — carregado automaticamente sem exigir import manual (override manual opcional preservado).
+  - Extrator nativo de `.PKG` PS4 (`ps4-pkg-tool`, shadPS4 PKG/PFS GPL-2.0, compilado com NDK r28 em `lib/arm64-v8a/libpkgtool.so`, 1,1 MB, zero dependências extras além de `libc/libm/libdl`) integrado à tela **Jogos → Dark Souls III** (**Instalar de .PKG**, progresso em bytes, cancelamento, suporte a jogo base `gd`, update `gp` e DLC `ac`, seguido automaticamente de `bb-prepare` + extração de ícones de troféus).
 
 ### Auditoria obrigatória `unzip -l APK/versao-jogavel/Bonfire-v0.6.2.apk`
 ```text
   1806416  1981-01-01 01:01   lib/arm64-v8a/libSDL3.so
    608048  1981-01-01 01:01   lib/arm64-v8a/libVkLayer_bonfire_mali.so
     10096  1981-01-01 01:01   lib/arm64-v8a/libandroidx.graphics.path.so
+130337656  1981-01-01 01:01   lib/arm64-v8a/libbbaot.so
    108832  1981-01-01 01:01   lib/arm64-v8a/libbbcpu.so
  31500448  1981-01-01 01:01   lib/arm64-v8a/libbbgpu.so
    348632  1981-01-01 01:01   lib/arm64-v8a/libbbprepare.so
@@ -50,6 +53,7 @@ Ao inspecionar tanto o APK local (`APK/versao-jogavel/Bonfire-v0.6.1.apk`) quant
      4392  1981-01-01 01:01   lib/arm64-v8a/libgsl_alloc_hook.so
     38704  1981-01-01 01:01   lib/arm64-v8a/libhook_impl.so
      4296  1981-01-01 01:01   lib/arm64-v8a/libmain_hook.so
+  1101080  1981-01-01 01:01   lib/arm64-v8a/libpkgtool.so
   6275344  1981-01-01 01:01   lib/arm64-v8a/librexgpu-xenos.so
   9954888  1981-01-01 01:01   lib/arm64-v8a/librexruntime.so
     86952  1981-01-01 01:01   lib/arm64-v8a/libsouls_meta.so
@@ -58,9 +62,11 @@ Ao inspecionar tanto o APK local (`APK/versao-jogavel/Bonfire-v0.6.1.apk`) quant
     49707  1981-01-01 01:01   assets/ds3/drivers/LICENSE-mesa.txt
   2705084  1981-01-01 01:01   assets/ds3/drivers/Turnip_Gen8_V39_Patched.zip
   2591380  1981-01-01 01:01   assets/ds3/drivers/Turnip_v27.0.0-R3.zip
-   108359  1981-01-01 01:01   assets/ds3/run-bionic.sh
+      768  1981-01-01 01:01   assets/ds3/libbbaot.json
+   108469  1981-01-01 01:01   assets/ds3/run-bionic.sh
 ```
-Saída Gradle: `verifyReleaseEngines OK: 17 libs arm64-v8a + 4 assets DS3 confirmados`.
+Saída Gradle: `verifyReleaseEngines OK: 19 libs arm64-v8a + 5 assets DS3 confirmados em app-release.apk (175 MB)`.
+Execução nativa de `libpkgtool.so --help` e presença de `libbbaot.so` (`124M`) no `nativeLibraryDir` confirmadas em hardware real no **AYN Odin 3**, **Poco X6 Pro** e **Retroid Pocket 5** (`Extrator de .PKG PS4 + AOT embutidos` validado na UI).
 
 ---
 

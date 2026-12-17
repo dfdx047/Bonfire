@@ -4,13 +4,14 @@
 
 ## v0.6.2 (2026-12-17) — Hotfix: Release Engine Guard & DS3 Packaging, DS3 Trophies, Update Notifications, ADPF for All Games & Fixes
 
-**Download:** `Bonfire-v0.6.2.apk` (123 MB, `versionCode 16`, Android 11+, ARM64). **Installs directly over `v0.6.1` or earlier** (same package `com.dfdx047.bonfire` and signing key — saves and game files are preserved).
+**Download:** `Bonfire-v0.6.2.apk` (175 MB, `versionCode 16`, Android 11+, ARM64). **Installs directly over `v0.6.1` or earlier** (same package `com.dfdx047.bonfire` and signing key — saves and game files are preserved).
 
 ### What's New
+- **Dark Souls III (PS4) — Bundled `libbbaot.so` & Built-in `.PKG` Extractor:** you now only need your Dark Souls III **`.PKG` (fPKG)** or extracted folder! Both the recompiled native library (`libbbaot.so`, universal ARMv8.0-A) and the native PS4 `.PKG` extractor (`libpkgtool.so`, supporting base game, update, and DLC with live byte progress and cancel) are now built directly into the APK.
 - **Dark Souls III (PS4) Achievements / Trophies:** full catalog of all **43 official trophies** in PT-BR/EN/ES (1350 pts + automatic Platinum unlock), automatic icon extraction from the user's `sce_sys/trophy/trophy00.trp`, in-game unlock toast, dedicated **DS3** filter in the Achievements tab, and **Station-Z Cloud** sync (`conquistas.json`).
 - **ADPF (Android Dynamic Performance Framework) across all 4 games:** `PerformanceHintManager.Session`, `GameManager.setGameState`, and thermal headroom monitoring integrated into **DS1 Xbox, DS2 Xbox, DS1 PC, and DS3 PS4** for improved frame-time stability on both Adreno and Mali GPUs.
 - **Android update notifications + auto-updater fixes:** dedicated `bonfire_updates` notification channel with Android 13+ `POST_NOTIFICATIONS` support; tapping the notification opens the update dialog directly. Fixed trilingual release-notes parsing in the built-in updater.
-- **Automated Release Packaging Guard (`verifyReleaseEngines`):** every Release build now strictly enforces and verifies that all supported engines and assets are bundled (DS1 Xbox, DS2 Xbox, DS1 PC + DXVK, DS3 + `libc++_bbrt.so` + `libVkLayer_bonfire_mali.so` + Turnip drivers).
+- **Automated Release Packaging Guard (`verifyReleaseEngines`):** every Release build now strictly enforces and verifies that all supported engines and recompiled libraries are bundled (DS1 Xbox, DS2 Xbox, DS1 PC + DXVK, DS3 + `libbbaot.so` + `libpkgtool.so` + `libc++_bbrt.so` + `libVkLayer_bonfire_mali.so` + Turnip drivers).
 
 ### Bug Fixes (Community & GitHub Issues)
 - **Dark Souls (PC) — Character Name Keyboard (#21):** added an unobtrusive **⌨** button in DS1 PC menus (auto-hides during 3D gameplay) opening a native Android `EditText` dialog with automatic soft keyboard, Win32 + DirectInput8 key injection, and a dedicated **Send ESC** button.

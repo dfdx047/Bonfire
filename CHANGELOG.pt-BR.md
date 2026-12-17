@@ -4,13 +4,14 @@
 
 ## v0.6.2 (17/12/2026) — Hotfix: Blindagem de Release & Motor DS3, Conquistas DS3, Notificação de Atualização, ADPF em Todos os Jogos e Correções
 
-**Download:** `Bonfire-v0.6.2.apk` (123 MB, `versionCode 16`, Android 11+, ARM 64 bits). **Instala direto por cima da `v0.6.1` ou anteriores** (mesmo pacote `com.dfdx047.bonfire` e mesma assinatura — seus saves e jogos são preservados).
+**Download:** `Bonfire-v0.6.2.apk` (175 MB, `versionCode 16`, Android 11+, ARM 64 bits). **Instala direto por cima da `v0.6.1` ou anteriores** (mesmo pacote `com.dfdx047.bonfire` e mesma assinatura — seus saves e jogos são preservados).
 
 ### Novidades
+- **Dark Souls III (PS4) — `libbbaot.so` e Extrator de `.PKG` embutidos no APK:** agora basta fornecer o **`.PKG` (fPKG)** ou a pasta extraída do Dark Souls III! O código nativo recompilado (`libbbaot.so` ARMv8.0-A universal) e o extrator nativo de `.PKG` PS4 (`libpkgtool.so`, com suporte a jogo base, update e DLC + progresso em bytes + cancelamento) já vêm integrados dentro do APK, sem precisar de ferramentas externas.
 - **Conquistas (Troféus PS4) do Dark Souls III:** catálogo completo dos **43 troféus oficiais** em PT-BR/EN/ES (1350 pts + Platina automática), extração automática dos ícones oficiais diretamente do `sce_sys/trophy/trophy00.trp` do usuário, toast in-game ao desbloquear, aba dedicada em **Conquistas** e sincronização com o **Station-Z Cloud** (`conquistas.json`).
 - **ADPF (Android Dynamic Performance Framework) em todos os 4 jogos:** `PerformanceHintManager.Session`, `GameManager.setGameState` e monitoramento térmico (`PowerManager` headroom) integrados em **DS1 Xbox, DS2 Xbox, DS1 PC e DS3 PS4** para melhor estabilidade de frame-time em Adreno e Mali.
 - **Notificação Android de nova versão + auditoria do auto-updater:** canal dedicado de notificações (`bonfire_updates`) com suporte a `POST_NOTIFICATIONS` no Android 13+; tocar na notificação abre direto o diálogo de atualização. Corrigido o parser trilíngue das notas de lançamento no verificador de atualizações.
-- **Blindagem automática de Release (`verifyReleaseEngines`):** todo build Release agora exige e valida automaticamente todos os motores empacotados (DS1 Xbox, DS2 Xbox, DS1 PC + DXVK, DS3 + `libc++_bbrt.so` + `libVkLayer_bonfire_mali.so` + drivers Turnip).
+- **Blindagem automática de Release (`verifyReleaseEngines`):** todo build Release agora exige e valida automaticamente todos os motores e recompilados empacotados (DS1 Xbox, DS2 Xbox, DS1 PC + DXVK, DS3 + `libbbaot.so` + `libpkgtool.so` + `libc++_bbrt.so` + `libVkLayer_bonfire_mali.so` + drivers Turnip).
 
 ### Correções (Issues e Comunidade)
 - **Dark Souls (PC) — Teclado para nome do personagem (#21):** adicionado botão discreto **⌨** nos menus do DS1 PC (oculta automaticamente no 3D) que abre diálogo nativo do Android com teclado virtual automático, injetando caracteres via Win32 + DirectInput8, além do botão **Enviar ESC**.

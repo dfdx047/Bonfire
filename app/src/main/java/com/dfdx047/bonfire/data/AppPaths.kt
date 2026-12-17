@@ -22,12 +22,16 @@ object AppPaths {
         private set
     lateinit var cacheDir: File
         private set
+    var nativeLibDir: File? = null
+        private set
 
     fun init(context: Context) {
         appDir = (context.getExternalFilesDir(null) ?: context.filesDir).also { it.mkdirs() }
         internalDir = context.filesDir
         cacheDir = context.cacheDir
+        nativeLibDir = context.applicationInfo?.nativeLibraryDir?.let { File(it) }
         IsoSource.init(context)
+        runCatching { com.dfdx047.bonfire.ds3.Ds3Runtime.primeBundledAot(context) }
     }
 
     fun gameDir(game: SoulsGame): File = File(appDir, "games/${game.dirName}")

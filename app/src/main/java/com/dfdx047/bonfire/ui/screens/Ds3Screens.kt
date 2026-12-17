@@ -40,8 +40,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.dfdx047.bonfire.ds3.Ds3Config
 import com.dfdx047.bonfire.ds3.Ds3Device
+import com.dfdx047.bonfire.ds3.Ds3PkgExtractor
 import com.dfdx047.bonfire.ds3.Ds3Profile
 import com.dfdx047.bonfire.ds3.Ds3Runtime
+import com.dfdx047.bonfire.ds3.Ds3Trophies
+import java.util.concurrent.atomic.AtomicBoolean
 import com.dfdx047.bonfire.ui.Ds3Entry
 import com.dfdx047.bonfire.ui.LauncherViewModel
 import com.dfdx047.bonfire.ui.components.ButtonRow
@@ -121,6 +124,87 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
         vm.refreshInstalls()
     }
 
+    var pkgStatus by remember { mutableStateOf<String?>(null) }
+    var pkgProgress by remember { mutableStateOf<Float?>(null) }
+    val pkgCancel = remember { AtomicBoolean(false) }
+    val isPt = tr("pt", "en") == "pt"
+    fun loc(pt: String, en: String): String = if (isPt) pt else en
+
+    fun extractPkgFile(pkgFile: File) {
+        if (busy != null) return
+        if (!storageOk) {
+            note = loc(
+                "Conceda primeiro 'Acesso a todos os arquivos' antes de extrair o .PKG.",
+                "Grant 'All files access' first before extracting the .PKG.",
+            ) to Level.WARN
+            return
+        }
+        pkgCancel.set(false)
+        busy = "pkg"; pkgProgress = null; note = null
+        pkgStatus = loc("Preparando extração de ", "Preparing extraction of ") + pkgFile.name
+        scope.launch(Dispatchers.IO) {
+            val res = Ds3PkgExtractor.extractPkg(
+                ctx = ctx,
+                pkgFile = pkgFile,
+                existingGameDir = c.gameDir,
+                onProgress = { u ->
+                    val frac = u.fraction
+                    val detail = if (u.bytesTotal > 0L) {
+                        val pct = ((frac ?: 0f) * 100f).toInt()
+                        "${u.phase} ${Ds3PkgExtractor.formatSize(u.bytesDone)} / ${Ds3PkgExtractor.formatSize(u.bytesTotal)} ($pct%)"
+                    } else {
+                        u.phase
+                    }
+                    scope.launch(Dispatchers.Main) {
+                        pkgStatus = detail
+                        pkgProgress = frac
+                    }
+                },
+                isCancelled = { pkgCancel.get() },
+            )
+            if (res.ok && res.gameDir != null) {
+                scope.launch(Dispatchers.Main) {
+                    pkgStatus = loc("Montando imagem do jogo (bb-prepare)...", "Preparing game image (bb-prepare)...")
+                    pkgProgress = null
+                }
+                Ds3Runtime.ensureFiles(ctx)
+                Ds3Runtime.prepare(ctx, res.gameDir)
+                File(Ds3Runtime.dataDir(ctx), "boot-linked.fnv").delete()
+                runCatching { Ds3Trophies.ensureIconsExtracted(res.gameDir.path) }
+                val st = Ds3Runtime.aotState(ctx, computeHash = true)
+                withContext(Dispatchers.Main) {
+                    busy = null; pkgProgress = null; pkgStatus = null
+                    setDir(res.gameDir.path)
+                    aot = st
+                    val verTxt = res.info?.appVer?.let { " v$it" } ?: ""
+                    note = (loc("PKG extraído com sucesso: ", "PKG extracted successfully: ") +
+                        "${res.info?.titleId ?: "DS3"}$verTxt (${res.gameDir.path.substringAfter("/0/")})") to Level.OK
+                    refresh++
+                    vm.refreshInstalls()
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    busy = null; pkgProgress = null; pkgStatus = null
+                    note = (res.error ?: loc("Falha ao extrair .PKG", "Failed to extract .PKG")) to Level.ERROR
+                    refresh++
+                }
+            }
+        }
+    }
+
+    val pickPkg = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val path = Ds3PkgExtractor.docUriToPath(uri)
+        if (path != null && File(path).isFile) {
+            extractPkgFile(File(path))
+        } else {
+            note = loc(
+                "Não foi possível localizar o caminho real do .PKG. Coloque o arquivo em Download/ ou DS3/ e use o botão abaixo.",
+                "Could not resolve real path for the .PKG. Place the file in Download/ or DS3/ and use the button below.",
+            ) to Level.WARN
+        }
+    }
+
     val pickGame = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(::treeUriToPath)?.let { setDir(it) }
     }
@@ -162,11 +246,12 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
             )
             StatusLine("GPU: ${dev.name} · ${tr("perfil recomendado", "recommended profile")}: ${profileName(Ds3Profile.forDevice(dev))}", Level.INFO)
             if (Ds3Runtime.maliLayer(ctx) != null) StatusLine(tr("Camada Mali do Bonfire incluída", "Bonfire Mali layer included"), Level.INFO)
+            if (Ds3PkgExtractor.isToolPresent(ctx)) StatusLine(tr("Extrator de .PKG PS4 + AOT embutidos", "PS4 .PKG extractor + AOT bundled"), Level.OK)
         }
 
-        SectionCard(tr("1. Pasta do jogo", "1. Game folder"), Icons.Filled.Album, subtitle = tr(
-            "A pasta do dump com eboot.bin, sce_sys/ e dvdroot_ps4/ (ex.: /sdcard/DS3/CUSA07439). O jogo é lido de lá, sem cópia.",
-            "The dump folder with eboot.bin, sce_sys/ and dvdroot_ps4/ (e.g. /sdcard/DS3/CUSA07439). The game is read from there, not copied.",
+        SectionCard(tr("1. Jogo (arquivo .PKG ou pasta)", "1. Game (.PKG file or folder)"), Icons.Filled.Album, subtitle = tr(
+            "Selecione o arquivo .PKG do Dark Souls III (PS4 fPKG — jogo base, update ou DLC) para extrair direto no Bonfire, ou escolha uma pasta já extraída (com eboot.bin, sce_sys/ e dvdroot_ps4/).",
+            "Select the Dark Souls III .PKG file (PS4 fPKG — base game, update, or DLC) to extract directly inside Bonfire, or choose an already extracted folder (with eboot.bin, sce_sys/ and dvdroot_ps4/).",
         )) {
             if (!storageOk) {
                 StatusLine(tr("Falta a permissão de acesso a todos os arquivos.", "All-files access permission is missing."), Level.WARN)
@@ -175,18 +260,44 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
                     runCatching { ctx.startActivity(i) }.onFailure { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
                 }) { Text(tr("Conceder acesso", "Grant access")) }
             }
+            ButtonRow {
+                Button(
+                    onClick = { pickPkg.launch(arrayOf("*/*")) },
+                    enabled = busy == null && Ds3PkgExtractor.isToolPresent(ctx),
+                ) { Text(tr("Instalar de .PKG", "Install from .PKG")) }
+                OutlinedButton(onClick = { pickGame.launch(null) }, enabled = busy == null) { Text(tr("Escolher pasta", "Choose folder")) }
+            }
+            val foundPkgs = remember(refresh, storageOk) { if (storageOk) Ds3PkgExtractor.pkgCandidates() else emptyList() }
+            for (pkg in foundPkgs) {
+                OutlinedButton(
+                    onClick = { extractPkgFile(pkg) },
+                    enabled = busy == null && Ds3PkgExtractor.isToolPresent(ctx),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        tr("Extrair ", "Extract ") + "${pkg.name} (${Ds3PkgExtractor.formatSize(pkg.length())})",
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (busy == "pkg") {
+                pkgStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                val pp = pkgProgress
+                if (pp != null) LinearProgressIndicator(progress = { pp }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { pkgCancel.set(true) }) { Text(tr("Cancelar extração", "Cancel extraction")) }
+            }
             OutlinedTextField(
                 value = pathText, onValueChange = { pathText = it }, singleLine = true,
-                label = { Text(tr("Caminho", "Path")) }, modifier = Modifier.fillMaxWidth(),
+                label = { Text(tr("Caminho da pasta", "Folder path")) }, modifier = Modifier.fillMaxWidth(),
             )
             ButtonRow {
-                OutlinedButton(onClick = { setDir(pathText) }) { Text(tr("Usar caminho", "Use path")) }
-                OutlinedButton(onClick = { pickGame.launch(null) }) { Text(tr("Escolher pasta", "Choose folder")) }
+                OutlinedButton(onClick = { setDir(pathText) }, enabled = busy == null) { Text(tr("Usar caminho", "Use path")) }
                 val guess = remember {
                     listOf("DS3/CUSA07439", "DS3/CUSA03388", "DS3/CUSA03365", "DS3").map { File(Environment.getExternalStorageDirectory(), it) }
                         .firstOrNull { File(it, "eboot.bin").isFile }
                 }
-                if (guess != null && guess.path != c.gameDir) OutlinedButton(onClick = { setDir(guess.path) }) { Text(guess.path.substringAfter("/0/")) }
+                if (guess != null && guess.path != c.gameDir) OutlinedButton(onClick = { setDir(guess.path) }, enabled = busy == null) { Text(guess.path.substringAfter("/0/")) }
             }
             check?.let { chk ->
                 val txt = when {
@@ -212,8 +323,8 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
         }
 
         SectionCard(tr("2. Código nativo (libbbaot.so)", "2. Native code (libbbaot.so)"), Icons.Filled.Memory, subtitle = tr(
-            "O jogo roda como código ARM64 gerado dos seus arquivos (Rebuild Tool do DS3 Recomp). Importe libbbaot.so + libbbaot.json de uma pasta, ou da pasta aot/ do jogo (onde o DS3 Recomp os deixa).",
-            "The game runs as ARM64 code built from your files (DS3 Recomp's Rebuild Tool). Import libbbaot.so + libbbaot.json from a folder, or from the game's aot/ folder (where DS3 Recomp leaves them).",
+            "Já vem embutido no Bonfire (ARM64 universal para DS3 01.00 — não precisa importar). Use o botão abaixo apenas se quiser substituir por um libbbaot.so customizado de outro dump/patch.",
+            "Already bundled inside Bonfire (universal ARM64 for DS3 01.00 — no import required). Use the button below only if you want to override it with a custom libbbaot.so for another dump/patch.",
         )) {
             aot?.let { st ->
                 val lvl = when (st.match) {
@@ -225,14 +336,17 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
                 StatusLine(st.note, lvl)
                 st.info?.let { Text("image ${it.imageHash} · ${it.gameId ?: "?"} ${it.gameVersion ?: ""} · ${(it.soSize shr 20)} MB · ${it.tool ?: ""}", style = MaterialTheme.typography.bodySmall) }
             }
-            val found = remember(c.gameDir, refresh) { Ds3Runtime.aotCandidates(c.gameDir) }
+            val usingBundled = remember(refresh, aot) { Ds3Runtime.isUsingBundledAot(ctx) }
+            val found = remember(c.gameDir, refresh) { if (usingBundled) emptyList() else Ds3Runtime.aotCandidates(c.gameDir) }
             for (dir in found) {
                 Button(onClick = { importFrom(dir) }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("Importar de ", "Import from ") + dir.path.removePrefix(Environment.getExternalStorageDirectory().path + "/"), maxLines = 1)
                 }
             }
             ButtonRow {
-                OutlinedButton(onClick = { pickAot.launch(null) }, enabled = busy == null) { Text(tr("Importar de uma pasta", "Import from a folder")) }
+                OutlinedButton(onClick = { pickAot.launch(null) }, enabled = busy == null) {
+                    Text(if (usingBundled) tr("Substituir AOT (opcional)", "Override AOT (optional)") else tr("Importar de uma pasta", "Import from a folder"))
+                }
                 OutlinedButton(enabled = busy == null && check?.ok == true, onClick = {
                     busy = "prep"; note = null
                     scope.launch(Dispatchers.IO) {

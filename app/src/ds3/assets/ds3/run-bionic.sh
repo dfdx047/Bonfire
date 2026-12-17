@@ -513,7 +513,7 @@ fi
 # stops here with the same message. A native-code miss is written to logs/aot-misses.log and stops the game (BB_AOT_STATS=1: counters).
 if [ "${BB_AOT:-0}" = 0 ]; then
     unset BB_AOT
-    for aot in "$base/aot/libbbaot.so" "$bionic/aot/libbbaot.so"; do
+    for aot in "$base/aot/libbbaot.so" "$bionic/aot/libbbaot.so" "${BB_LIB_DIR:-}/libbbaot.so"; do
         if [ -f "$aot" ]; then export BB_AOT="$aot"; break; fi
     done
 fi
@@ -704,11 +704,13 @@ if [ "$game_kind" = ds3 ] && [ "${1:-game}" = game ]; then
     case $ds3_scene in
         ''|native|1920x1080) ;;
         1280x720|960x540|640x360)
-            if grep -q '"catalog_hash": *"cbf29ce484222325"' "${BB_AOT%.so}.json" 2>/dev/null; then
+            aot_json="${BB_AOT%.so}.json"
+            [ -f "$aot_json" ] || aot_json="$base/libbbaot.json"
+            if grep -q '"catalog_hash": *"cbf29ce484222325"' "$aot_json" 2>/dev/null; then
                 echo "Scene: ds3_scene_res=$ds3_scene needs a native code library with the scene-size variants: this one has none; the game's 1920x1080"
-            elif grep -q '"catalog_hash": *"ad2d52b4eeaa1d74"' "${BB_AOT%.so}.json" 2>/dev/null; then
+            elif grep -q '"catalog_hash": *"ad2d52b4eeaa1d74"' "$aot_json" 2>/dev/null; then
                 echo "Scene: ds3_scene_res=$ds3_scene needs a native code library with the current scene-size variants (both patch sites): this one has the first catalog; the game's 1920x1080"
-            elif [ "$ds3_scene" = 640x360 ] && grep -q '"catalog_hash": *"ae55917aebb8dbb2"' "${BB_AOT%.so}.json" 2>/dev/null; then
+            elif [ "$ds3_scene" = 640x360 ] && grep -q '"catalog_hash": *"ae55917aebb8dbb2"' "$aot_json" 2>/dev/null; then
                 echo "Scene: ds3_scene_res=640x360 needs a native code library with its variant (catalog 80736bc01e05f99d or later): this one has 1280x720 and 960x540 only; the game's 1920x1080"
             else
                 export DS3_SCENE_RES=$ds3_scene BB_SCENE_RES=1920x1080

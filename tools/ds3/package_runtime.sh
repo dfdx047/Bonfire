@@ -25,14 +25,15 @@ out=${OUT:-$root/app/build/generated/ds3-jniLibs}/arm64-v8a
 bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export TMPDIR=${TMPDIR:-$root/build/tmp}
 mkdir -p "$TMPDIR"
-for f in bin/bb-probe bin/bb-prepare lib/libbbgpu.so lib/libbbcpu.so lib/libc++_shared.so; do
-    [ -f "$bb/$f" ] || { echo "runtime do DS3 ausente: $bb/$f (compile external/ds3_src/bb-full: tools/android/build_bionic.sh)" >&2; exit 1; }
+for f in bin/bb-probe bin/bb-prepare bin/ps4-pkg-tool lib/libbbgpu.so lib/libbbcpu.so lib/libc++_shared.so; do
+    [ -f "$bb/$f" ] || { echo "runtime do DS3 ausente: $bb/$f (compile external/ds3_src/bb-full: tools/android/build_bionic.sh / build_pkg_tool.sh)" >&2; exit 1; }
 done
 rm -rf "$out"
 mkdir -p "$out"
 strip() { "$bin/llvm-strip" --strip-unneeded -o "$out/$2" "$bb/$1"; }
 strip bin/bb-probe libbbprobe.so
 strip bin/bb-prepare libbbprepare.so
+cp "$bb/bin/ps4-pkg-tool" "$out/libpkgtool.so"
 strip lib/libbbgpu.so libbbgpu.so
 strip lib/libbbcpu.so libbbcpu.so
 strip lib/libc++_shared.so libc++_bbrt.so
@@ -40,7 +41,7 @@ for f in libbbprobe.so libbbgpu.so libbbcpu.so libc++_bbrt.so; do
     python3 "$root/tools/ds3/elf_rename_needed.py" "$out/$f" libc++_shared.so libc++_bbrt.so >/dev/null
 done
 # Conferencia: nada do runtime pode pedir o libc++_shared.so (o do Bonfire, r28).
-if "$bin/llvm-readelf" -d "$out"/libbb*.so "$out/libc++_bbrt.so" | grep -q 'libc++_shared.so'; then
+if "$bin/llvm-readelf" -d "$out"/libbb*.so "$out/libc++_bbrt.so" "$out/libpkgtool.so" | grep -q 'libc++_shared.so'; then
     echo "ainda ha NEEDED libc++_shared.so no runtime do DS3" >&2; exit 1
 fi
 # Ponte de quadros (minSdk 28 no original; as chamadas da API 29 sao resolvidas em tempo de execucao).
@@ -56,6 +57,24 @@ if [ "$mali" != off ] && [ -f "$mali" ]; then
     echo "camada Mali incluida: $mali"
 elif [ "${BONFIRE_REQUIRE_MALI_LAYER:-0}" = "1" ]; then
     echo "ERRO: camada Mali obrigatoria ausente: $mali" >&2
+    exit 1
+fi
+# Codigo nativo AOT do DS3 (libbbaot.so + libbbaot.json): empacotado direto no APK (obrigatorio em Release).
+# Usa por padrao aot-v80 (ARMv8.0-A universal, compativel com todos os SoCs ARM64).
+aot_dir=${BONFIRE_DS3_AOT_DIR:-$root/build/lab/ds3/aot-v80}
+assets_out=${ASSETS_OUT:-$root/app/build/generated/ds3-assets}/ds3
+rm -rf "$assets_out"
+mkdir -p "$assets_out"
+if [ "$aot_dir" != off ] && [ -f "$aot_dir/libbbaot.so" ] && [ -f "$aot_dir/libbbaot.json" ]; then
+    cp "$aot_dir/libbbaot.so" "$out/libbbaot.so"
+    cp "$aot_dir/libbbaot.json" "$assets_out/libbbaot.json"
+    if "$bin/llvm-readelf" -d "$out/libbbaot.so" | grep -q 'libc++_shared.so'; then
+        echo "ERRO: libbbaot.so tem NEEDED libc++_shared.so" >&2
+        exit 1
+    fi
+    echo "AOT DS3 incluido: $aot_dir/libbbaot.so ($(stat -c%s "$out/libbbaot.so") bytes)"
+elif [ "${BONFIRE_REQUIRE_DS3_AOT:-0}" = "1" ]; then
+    echo "ERRO: AOT DS3 obrigatorio ausente em $aot_dir (libbbaot.so + libbbaot.json)" >&2
     exit 1
 fi
 chmod 755 "$out"/*.so

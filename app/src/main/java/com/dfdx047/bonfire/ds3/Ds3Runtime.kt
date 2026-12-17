@@ -59,11 +59,13 @@ object Ds3Runtime {
     fun libDir(ctx: Context) = File(ctx.applicationInfo.nativeLibraryDir)
     fun maliLayer(ctx: Context): File? = File(libDir(ctx), "libVkLayer_bonfire_mali.so").takeIf { it.isFile }
 
-    /** O APK leva o runtime (build com -Pds.buildDs3) e todos os binarios foram extraidos. */
+    /** O APK leva o runtime + AOT (build com -Pds.buildDs3) e todos os binarios foram extraidos. */
     fun runtimePresent(ctx: Context): Boolean {
         if (!BuildConfig.HAS_DS3) return false
         val dir = libDir(ctx)
         return listOf(
+            AOT_SO,
+            Ds3PkgExtractor.PKG_TOOL_BIN,
             "libbbprobe.so",
             "libbbprepare.so",
             "libbbgpu.so",
@@ -131,14 +133,52 @@ object Ds3Runtime {
         return info
     }
 
-    fun installedAot(ctx: Context): AotInfo? = installedAotIn(aotDir(ctx))
+    @Volatile private var cachedBundledAot: AotInfo? = null
+    @Volatile private var bundledAotChecked: Boolean = false
+
+    /** Pre-carrega metadados do libbbaot.so embutido no APK (chamado em AppPaths.init). */
+    fun primeBundledAot(ctx: Context): AotInfo? {
+        if (bundledAotChecked) return cachedBundledAot
+        val so = File(libDir(ctx), AOT_SO)
+        val info = if (so.isFile && so.length() > 0L) {
+            runCatching {
+                val jsonText = ctx.assets.open("ds3/$AOT_JSON").bufferedReader().use { it.readText() }
+                parseAot(jsonText).takeIf { so.length() == it.soSize }
+            }.getOrNull()
+        } else null
+        cachedBundledAot = info
+        bundledAotChecked = true
+        return info
+    }
+
+    /** Retorna o AOT embutido no APK (lib/arm64-v8a/libbbaot.so + assets/ds3/libbbaot.json), se presente. */
+    fun bundledAot(ctx: Context): AotInfo? = primeBundledAot(ctx)
+
+    private fun bundledAotFromPaths(): AotInfo? {
+        cachedBundledAot?.let { return it }
+        val lib = AppPaths.nativeLibDir ?: return null
+        val so = File(lib, AOT_SO)
+        if (!so.isFile || so.length() <= 0L) return null
+        val copiedJson = File(AppPaths.internalDir, "ds3/bbport/$AOT_JSON")
+        if (copiedJson.isFile) {
+            val parsed = runCatching { parseAot(copiedJson.readText()) }.getOrNull()
+            if (parsed != null && so.length() == parsed.soSize) return parsed
+        }
+        return null
+    }
+
+    /** Retorna o AOT ativo: override manual importado pelo usuario, ou o libbbaot.so embutido no APK. */
+    fun installedAot(ctx: Context): AotInfo? = installedAotIn(aotDir(ctx)) ?: bundledAot(ctx)
+
+    /** True quando o jogo esta usando o libbbaot.so embutido no APK (sem override manual em files/ds3/bbport/aot/). */
+    fun isUsingBundledAot(ctx: Context): Boolean = installedAotIn(aotDir(ctx)) == null && bundledAot(ctx) != null
 
     /** O estado do DS3 para a tela inicial e a de jogos (GameFiles.inspect): pasta do dump + codigo nativo. */
     fun inspectInstall(): com.dfdx047.bonfire.data.GameInstallInfo {
         val cfg = Ds3Config.load()
         val chk = checkGame(cfg.gameDir)
         val baseDir = File(AppPaths.internalDir, "ds3/bbport")
-        val aot = installedAotIn(File(baseDir, "aot"))
+        val aot = installedAotIn(File(baseDir, "aot")) ?: bundledAotFromPaths()
         val cachedFnv = runCatching {
             val boot = File(baseDir, "data/boot-linked.bin")
             val cache = File(baseDir, "data/boot-linked.fnv")
@@ -287,17 +327,24 @@ object Ds3Runtime {
 
     fun aotState(ctx: Context, computeHash: Boolean): AotState {
         val info = installedAot(ctx) ?: return AotState(null, AotMatch.MISSING, null, "codigo nativo nao importado")
+        val bundled = isUsingBundledAot(ctx)
+        val prefix = if (bundled) "Embutido no Bonfire — " else ""
         val dev = if (computeHash) deviceImageHash(ctx) else null
         return when {
-            dev == null -> AotState(info, AotMatch.UNKNOWN, null, "imagem do jogo ainda nao preparada: toque em Preparar e validar")
-            dev.equals(info.imageHash, true) -> AotState(info, AotMatch.MATCH, dev, "imagem $dev confere")
-            else -> AotState(info, AotMatch.MISMATCH, dev, "libbbaot.so foi gerado para outro eboot.bin (imagem ${info.imageHash}; este dump ${dev}): gere o AOT a partir deste dump ou use o dump da mesma versao")
+            dev == null -> AotState(
+                info,
+                if (bundled) AotMatch.MATCH else AotMatch.UNKNOWN,
+                null,
+                if (bundled) "Embutido no Bonfire (pronto para iniciar)" else "imagem do jogo ainda nao preparada: toque em Preparar e validar",
+            )
+            dev.equals(info.imageHash, true) -> AotState(info, AotMatch.MATCH, dev, "${prefix}imagem $dev confere")
+            else -> AotState(info, AotMatch.MISMATCH, dev, "libbbaot.so foi gerado para outro eboot.bin (imagem ${info.imageHash}; este dump ${dev}): importe o AOT correspondente ou use o dump 01.00")
         }
     }
 
     // ------------------------------------------------------------------ arquivos do runtime
 
-    /** Copia o run-bionic.sh e o bbport.default.ini do APK quando o APK mudou (e cria as pastas). */
+    /** Copia o run-bionic.sh, bbport.default.ini e libbbaot.json do APK quando o APK mudou (e cria as pastas). */
     fun ensureFiles(ctx: Context) {
         val base = base(ctx).apply { mkdirs() }
         File(files(ctx), "home/bbport").mkdirs()
@@ -309,6 +356,9 @@ object Ds3Runtime {
         if (marker.isFile && marker.readText() == stamp && File(base, "run-bionic.sh").isFile) return
         for (name in listOf("run-bionic.sh", "bbport.default.ini")) {
             ctx.assets.open("ds3/$name").use { input -> writeAtomically(File(base, name)) { input.copyTo(it) } }
+        }
+        runCatching {
+            ctx.assets.open("ds3/$AOT_JSON").use { input -> writeAtomically(File(base, AOT_JSON)) { input.copyTo(it) } }
         }
         marker.writeText(stamp)
     }
@@ -428,6 +478,11 @@ object Ds3Runtime {
         env["BB_PROBE_BIN"] = File(lib, "libbbprobe.so").path
         env["BB_PREPARE_BIN"] = File(lib, "libbbprepare.so").path
         env["BB_LIB_DIR"] = lib.path
+        // Se o usuario nao importou um libbbaot.so customizado, usa diretamente o libbbaot.so embutido no APK.
+        if (installedAotIn(aotDir(ctx)) == null) {
+            val bundledSo = File(lib, AOT_SO)
+            if (bundledSo.isFile) env["BB_AOT"] = bundledSo.path
+        }
         env["BB_GAME_DIR"] = gameDir.path
         env["BB_APP0_DIR"] = gameDir.path
         val saves = savesDir()

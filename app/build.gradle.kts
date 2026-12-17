@@ -45,6 +45,9 @@ val ds2Sources = rootProject.file("generated/ds2/sources.cmake")
 val ds1PcSources = rootProject.file("pc/generated/dfd_gen_table.cpp")
 val ds3Runtime = rootProject.file("external/ds3_src/bb-full/out/bionic/bin/bb-probe")
 val ds3MaliLayer = rootProject.file("build/lab/ds3/mali/layer/libVkLayer_bonfire_mali.so")
+val ds3AotDir = rootProject.file((project.findProperty("ds.ds3AotDir") as String?) ?: "build/lab/ds3/aot-v80")
+val ds3AotSo = File(ds3AotDir, "libbbaot.so")
+val ds3AotJson = File(ds3AotDir, "libbbaot.json")
 
 val buildDs1 = !uiOnly && (project.findProperty("ds.buildDs1") as String?) != "false" && ds1Sources.isFile
 // Em Release, todos os motores (DS1, DS2, DS1 PC + DXVK e DS3 + Mali layer) sao obrigatorios por padrao.
@@ -75,6 +78,7 @@ val buildDs3 = when ((project.findProperty("ds.buildDs3") as String?) ?: (if (is
     else -> ds3Runtime.isFile
 }
 val ds3JniDir = layout.buildDirectory.dir("generated/ds3-jniLibs")
+val ds3AssetsDir = layout.buildDirectory.dir("generated/ds3-assets")
 
 if (isReleaseTask) {
     check(buildDs1) { "Release exige DS1 Xbox (generated/ds1/sources.cmake ausente ou desativado)." }
@@ -82,6 +86,7 @@ if (isReleaseTask) {
     check(buildDs1Pc) { "Release exige DS1 PC (pc/generated/dfd_gen_table.cpp ausente ou desativado)." }
     check(buildDs3) { "Release exige runtime do DS3 ($ds3Runtime ausente ou desativado)." }
     check(ds3MaliLayer.isFile) { "Release exige camada Vulkan Mali ($ds3MaliLayer ausente)." }
+    check(ds3AotSo.isFile && ds3AotJson.isFile) { "Release exige AOT do DS3 ($ds3AotSo e $ds3AotJson ausentes)." }
     check(dxvkVariant == "auto") { "Release exige ambos os DXVK (dxvkVariant=auto, atual=$dxvkVariant)." }
 }
 
@@ -151,6 +156,7 @@ android {
             if (buildDs3) {
                 jniLibs.srcDir(ds3JniDir)
                 assets.srcDir("src/ds3/assets")
+                assets.srcDir(ds3AssetsDir)
             }
             // Classes Java do SDL3 (SDLActivity) sempre compiladas quando o SDK existe
             if (rootProject.file("external/rexglue-sdk/thirdparty/sdl3/android-project/app/src/main/java").isDirectory) {
@@ -162,6 +168,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Preserva libbbaot.so intacto (tamanho/SHA-256 exatos do libbbaot.json e tabela AOT).
+            keepDebugSymbols += listOf("**/libbbaot.so")
         }
     }
 
@@ -311,21 +319,29 @@ if (buildDs3) {
         val bionic = rootProject.file("external/ds3_src/bb-full/out/bionic")
         val mali = ds3MaliLayer
         inputs.files(
-            File(bionic, "bin/bb-probe"), File(bionic, "bin/bb-prepare"), File(bionic, "lib/libbbgpu.so"),
-            File(bionic, "lib/libbbcpu.so"), File(bionic, "lib/libc++_shared.so"),
+            File(bionic, "bin/bb-probe"), File(bionic, "bin/bb-prepare"), File(bionic, "bin/ps4-pkg-tool"),
+            File(bionic, "lib/libbbgpu.so"), File(bionic, "lib/libbbcpu.so"), File(bionic, "lib/libc++_shared.so"),
             rootProject.file("tools/ds3/package_runtime.sh"), rootProject.file("tools/ds3/elf_rename_needed.py"),
         )
         inputs.dir("src/ds3/bbpresent")
         if (mali.isFile) inputs.file(mali)
+        if (ds3AotSo.isFile) inputs.file(ds3AotSo)
+        if (ds3AotJson.isFile) inputs.file(ds3AotJson)
         outputs.dir(ds3JniDir)
+        outputs.dir(ds3AssetsDir)
         environment("NDK", android.ndkDirectory.absolutePath)
         environment("OUT", ds3JniDir.get().asFile.absolutePath)
+        environment("ASSETS_OUT", ds3AssetsDir.get().asFile.absolutePath)
+        environment("BONFIRE_DS3_AOT_DIR", ds3AotDir.absolutePath)
         environment("TMPDIR", rootProject.file("build/tmp").absolutePath)
         environment("BONFIRE_REQUIRE_MALI_LAYER", if (isReleaseTask) "1" else "0")
+        environment("BONFIRE_REQUIRE_DS3_AOT", if (isReleaseTask) "1" else "0")
         commandLine("bash", rootProject.file("tools/ds3/package_runtime.sh").absolutePath)
     }
     tasks.named("preBuild") { dependsOn(packageDs3Runtime) }
-    tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    tasks.matching {
+        (it.name.startsWith("merge") && (it.name.endsWith("JniLibFolders") || it.name.endsWith("Assets")))
+    }.configureEach {
         dependsOn(packageDs3Runtime)
     }
 }
@@ -353,7 +369,9 @@ val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
             "lib/arm64-v8a/libds1pc.so",
             "lib/arm64-v8a/libdxvk_android.so",
             "lib/arm64-v8a/libdxvk2_android.so",
-            // DS3 (PS4 runtime completo + libc++ NDK r29 + camada Mali)
+            // DS3 (PS4 runtime completo + AOT embutido + extrator PKG + libc++ NDK r29 + camada Mali)
+            "lib/arm64-v8a/libbbaot.so",
+            "lib/arm64-v8a/libpkgtool.so",
             "lib/arm64-v8a/libbbprobe.so",
             "lib/arm64-v8a/libbbprepare.so",
             "lib/arm64-v8a/libbbgpu.so",
@@ -363,6 +381,7 @@ val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
             "lib/arm64-v8a/libVkLayer_bonfire_mali.so",
         )
         val requiredAssets = listOf(
+            "assets/ds3/libbbaot.json",
             "assets/ds3/run-bionic.sh",
             "assets/ds3/bbport.default.ini",
             "assets/ds3/drivers/Turnip_Gen8_V39_Patched.zip",
