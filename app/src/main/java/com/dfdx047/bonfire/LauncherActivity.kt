@@ -1,6 +1,8 @@
 package com.dfdx047.bonfire
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
@@ -21,6 +23,7 @@ import br.com.stationz.cloud.StationCloudGate
 import com.dfdx047.bonfire.data.LauncherAudio
 import com.dfdx047.bonfire.data.SoulsGame
 import com.dfdx047.bonfire.data.StationZCloudBridge
+import com.dfdx047.bonfire.data.UpdateNotifier
 import com.dfdx047.bonfire.ui.GamepadAction
 import com.dfdx047.bonfire.ui.LauncherApp
 import com.dfdx047.bonfire.ui.LauncherViewModel
@@ -69,9 +72,24 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
+    private val notifPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                vm.updateInfo?.takeIf { it.isNewer }?.let { info ->
+                    UpdateNotifier.notifyUpdateAvailable(applicationContext, info)
+                }
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LauncherAudio.init(this)
+        UpdateNotifier.ensureChannel(applicationContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && UpdateNotifier.shouldRequestPermission(this)) {
+            UpdateNotifier.markPermissionRequested(this)
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        handleUpdateIntent(intent)
         // Regra 1 de guia/04-conquistas.md: grava conquistas.json completo ao abrir o jogo.
         StationZCloudBridge.exportAchievementsAsync(applicationContext)
         enableEdgeToEdge()
@@ -138,6 +156,20 @@ class LauncherActivity : AppCompatActivity() {
         if (window.decorView.findFocus() != null) return
         val layout = findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? KeyFirstLayout ?: return
         layout.requestFocus()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateIntent(intent)
+    }
+
+    private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateNotifier.EXTRA_OPEN_UPDATE, false) == true) {
+            intent.removeExtra(UpdateNotifier.EXTRA_OPEN_UPDATE)
+            UpdateNotifier.cancelUpdateNotification(applicationContext)
+            vm.openUpdateFromNotification()
+        }
     }
 
     override fun onResume() {

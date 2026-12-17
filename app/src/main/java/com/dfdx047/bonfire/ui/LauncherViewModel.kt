@@ -823,14 +823,23 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun checkForUpdates(manual: Boolean = false) {
+    fun checkForUpdates(
+        manual: Boolean = false,
+        simulatedCurrentVersion: String? = null,
+        simulatedCurrentVersionCode: Int? = null,
+    ) {
         if (checkingUpdate || updateProgress != null) return
-        if (!manual && autoUpdateChecked) return
+        if (!manual && simulatedCurrentVersion == null && autoUpdateChecked) return
         autoUpdateChecked = true
         checkingUpdate = true
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) {
-                runCatching { com.dfdx047.bonfire.data.AppUpdater.checkLatest() }.getOrNull()
+                runCatching {
+                    com.dfdx047.bonfire.data.AppUpdater.checkLatest(
+                        currentVersion = simulatedCurrentVersion ?: com.dfdx047.bonfire.BuildConfig.VERSION_NAME,
+                        currentVersionCode = simulatedCurrentVersionCode ?: com.dfdx047.bonfire.BuildConfig.VERSION_CODE,
+                    )
+                }.getOrNull()
             }
             checkingUpdate = false
             if (info == null) {
@@ -838,15 +847,32 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             updateInfo = info
+            if (info.isNewer) {
+                com.dfdx047.bonfire.data.UpdateNotifier.notifyUpdateAvailable(
+                    getApplication(),
+                    info,
+                    force = simulatedCurrentVersion != null,
+                )
+            }
             if (info.isNewer || manual) {
                 updateDialogVisible = true
             }
         }
     }
 
+    fun openUpdateFromNotification() {
+        val info = updateInfo
+        if (info != null) {
+            updateDialogVisible = true
+        } else {
+            checkForUpdates(manual = true)
+        }
+    }
+
     fun dismissUpdateDialog() {
         if (updateProgress != null) return
         updateDialogVisible = false
+        com.dfdx047.bonfire.data.UpdateNotifier.cancelUpdateNotification(getApplication())
     }
 
     fun downloadAndInstallUpdate(ctx: Context) {

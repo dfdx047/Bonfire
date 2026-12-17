@@ -507,4 +507,11 @@
     <string name="kb_confirm">Confirm</string>
     <string name="settings_framegen_vk13_warn">System Vulkan driver is below 1.3: ZeroFG will fall back to basic interpolation and may lower real FPS. Enable a Vulkan 1.3 driver or leave it Off.</string>
     <string name="pc_zip_unsupported_method">Unsupported ZIP compression method (e.g. Deflate64/LZMA). Extract the archive first and use "Import folder", or re-pack as standard Deflate .ZIP.</string>
+    <string name="update_notif_channel_name">Bonfire Updates</string>
+    <string name="update_notif_channel_desc">Alerts when a new Bonfire version is available on GitHub Releases</string>
+    <string name="update_notif_title">Bonfire update available: %1$s</string>
+    <string name="update_notif_body">Tap to view what\'s new and install version %1$s.</string>
+    <string name="debug_updater_title">Auto-Updater Diagnostics</string>
+    <string name="debug_updater_sub">Queries the live GitHub Releases API simulating version 0.4.5 installed to verify the update dialog and Android notification.</string>
+    <string name="debug_updater_test_btn">Test detection and notification</string>
 </resources>

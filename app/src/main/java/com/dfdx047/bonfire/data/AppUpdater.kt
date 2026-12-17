@@ -42,8 +42,25 @@ object AppUpdater {
     private const val RELEASES_API = "https://api.github.com/repos/dfdx047/Bonfire/releases?per_page=5"
     private const val RAW_BASE = "https://raw.githubusercontent.com/dfdx047/Bonfire/main"
 
-    fun checkLatest(currentVersion: String = BuildConfig.VERSION_NAME): AppUpdateInfo? {
+    fun checkLatest(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+    ): AppUpdateInfo? {
         val json = httpGetText(RELEASES_API) ?: return null
+        return parseReleasesJson(
+            json = json,
+            currentVersion = currentVersion,
+            currentVersionCode = currentVersionCode,
+            fallbackChangelogFetcher = ::fetchTopChangelogSection,
+        )
+    }
+
+    internal fun parseReleasesJson(
+        json: String,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        fallbackChangelogFetcher: (String, String) -> String = { _, _ -> "" },
+    ): AppUpdateInfo? {
         val arr = JSONArray(json)
         for (i in 0 until arr.length()) {
             val rel = arr.optJSONObject(i) ?: continue
@@ -69,9 +86,10 @@ object AppUpdater {
             val versionName = tag.removePrefix("v").removePrefix("V")
             val body = rel.optString("body", "")
             val parsed = parseMultilingualNotes(body)
-            val pt = parsed["pt"].orEmpty().ifBlank { fetchTopChangelogSection("CHANGELOG.pt-BR.md", versionName) }
-            val en = parsed["en"].orEmpty().ifBlank { fetchTopChangelogSection("CHANGELOG.md", versionName) }
-            val es = parsed["es"].orEmpty().ifBlank { fetchTopChangelogSection("CHANGELOG.es.md", versionName) }
+            val pt = parsed["pt"].orEmpty().ifBlank { fallbackChangelogFetcher("CHANGELOG.pt-BR.md", versionName) }
+            val en = parsed["en"].orEmpty().ifBlank { fallbackChangelogFetcher("CHANGELOG.md", versionName) }
+            val es = parsed["es"].orEmpty().ifBlank { fallbackChangelogFetcher("CHANGELOG.es.md", versionName) }
+            val remoteVersionCode = extractVersionCode(body)
 
             return AppUpdateInfo(
                 tag = tag,
@@ -84,10 +102,31 @@ object AppUpdater {
                 changelogPt = pt.ifBlank { cleanMarkdown(body) },
                 changelogEn = en.ifBlank { cleanMarkdown(body) },
                 changelogEs = es.ifBlank { cleanMarkdown(body) },
-                isNewer = compareVersions(versionName, currentVersion) > 0,
+                isNewer = isUpdateNewer(versionName, currentVersion, remoteVersionCode, currentVersionCode),
             )
         }
         return null
+    }
+
+    internal fun extractVersionCode(body: String): Int? =
+        Regex("""versionCode\s*[:=]?\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(body)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+
+    internal fun isUpdateNewer(
+        remoteVersion: String,
+        currentVersion: String,
+        remoteVersionCode: Int? = null,
+        currentVersionCode: Int = 0,
+    ): Boolean {
+        val cmp = compareVersions(remoteVersion, currentVersion)
+        if (cmp != 0) return cmp > 0
+        if (remoteVersionCode != null && currentVersionCode > 0) {
+            return remoteVersionCode > currentVersionCode
+        }
+        return false
     }
 
     fun downloadApk(
@@ -172,21 +211,37 @@ object AppUpdater {
         return 0
     }
 
-    private fun parseMultilingualNotes(body: String): Map<String, String> {
+    internal fun parseMultilingualNotes(body: String): Map<String, String> {
         val out = mutableMapOf<String, StringBuilder>()
         var current: String? = null
         for (rawLine in body.lines()) {
             val line = rawLine.trim()
+            val isHeading2 = line.startsWith("## ") && !line.startsWith("###")
+            val isHeading3 = line.startsWith("###")
             when {
-                line.startsWith("###") && (line.contains("(EN)", ignoreCase = true) || line.contains("What's new", ignoreCase = true)) -> {
-                    current = "en"
-                    continue
-                }
-                line.startsWith("###") && (line.contains("(PT-BR)", ignoreCase = true) || line.contains("Novidades", ignoreCase = true)) -> {
+                (isHeading2 || isHeading3) && (
+                    line.contains("Português", ignoreCase = true) ||
+                        line.contains("Portugues", ignoreCase = true) ||
+                        line.contains("(PT-BR)", ignoreCase = true) ||
+                        line.contains("Novidades", ignoreCase = true)
+                    ) -> {
                     current = "pt"
                     continue
                 }
-                line.startsWith("###") && (line.contains("(ES)", ignoreCase = true) || line.contains("Novedades", ignoreCase = true)) -> {
+                (isHeading2 || isHeading3) && (
+                    line.contains("English", ignoreCase = true) ||
+                        line.contains("(EN)", ignoreCase = true) ||
+                        line.contains("What's new", ignoreCase = true)
+                    ) -> {
+                    current = "en"
+                    continue
+                }
+                (isHeading2 || isHeading3) && (
+                    line.contains("Español", ignoreCase = true) ||
+                        line.contains("Espanol", ignoreCase = true) ||
+                        line.contains("(ES)", ignoreCase = true) ||
+                        line.contains("Novedades", ignoreCase = true)
+                    ) -> {
                     current = "es"
                     continue
                 }

@@ -495,6 +495,22 @@ fun DebugScreen(vm: LauncherViewModel) {
                 ) { on -> vm.updateConfig { it.copy(directResolveFast = on) } }
             }
         }
+
+        SectionCard(stringResource(R.string.debug_updater_title), Icons.Filled.BugReport) {
+            Text(stringResource(R.string.debug_updater_sub), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick = {
+                    vm.checkForUpdates(
+                        manual = true,
+                        simulatedCurrentVersion = "0.4.5",
+                        simulatedCurrentVersionCode = 12,
+                    )
+                },
+                enabled = !vm.checkingUpdate && vm.updateProgress == null,
+            ) {
+                Text(stringResource(R.string.debug_updater_test_btn))
+            }
+        }
     }
 }
 
@@ -531,7 +547,7 @@ fun AboutScreen(vm: LauncherViewModel) {
         }
 
         Text("BONFIRE", style = BonfireTitleStyle.copy(fontSize = 28.sp), color = MaterialTheme.colorScheme.onBackground)
-        Text("Dark Souls · Dark Souls II (Xbox 360)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Dark Souls · Dark Souls II · Dark Souls III", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.about_developer, BonfireApp.DEVELOPER), style = MaterialTheme.typography.titleMedium)
 
