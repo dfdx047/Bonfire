@@ -148,6 +148,18 @@ fun PerformanceScreen(vm: LauncherViewModel) {
                     onChange = { v -> vm.updateConfig { it.copy(pcDebugLog = v) } },
                 )
             }
+            SectionCard(stringResource(R.string.settings_image), Icons.Filled.Wallpaper) {
+                SettingSegmented(
+                    title = stringResource(R.string.settings_orientation),
+                    options = listOf(
+                        GameOrientation.LANDSCAPE to stringResource(R.string.orientation_landscape),
+                        GameOrientation.PORTRAIT to stringResource(R.string.orientation_portrait),
+                        GameOrientation.AUTO to stringResource(R.string.orientation_auto),
+                    ),
+                    selected = vm.gameOrientation,
+                    onSelect = vm::setGameOrientation,
+                )
+            }
             return@Column
         }
 

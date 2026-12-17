@@ -964,6 +964,14 @@ void u32_GetMessageW(X86Context& ctx, uint8_t* base) {
     if (!has) usleep(1000);
     ret_stdcall(ctx, 4, (has && m.msg == 0x0012u) ? 0u : 1u);
 }
+void u32_PostQuitMessage(X86Context& ctx, uint8_t* base) {
+    uint32_t exit_code = arg(ctx, base, 0);
+    {
+        std::lock_guard<std::mutex> lk(g_msg_mtx);
+        g_msg_queue.push_back(QueuedWinMsg{0x0012u /* WM_QUIT */, exit_code, 0u});
+    }
+    ret_stdcall(ctx, 1, 0);
+}
 void u32_MessageBoxW(X86Context& ctx, uint8_t* base) {
     std::string text = read_wstr(base, arg(ctx, base, 1));
     std::string cap  = read_wstr(base, arg(ctx, base, 2));
@@ -1598,7 +1606,7 @@ void register_ds1_win32_apis() {
     rt.register_api("user32.dll", "ScreenToClient", stdcall_stub<2, 1>);
     rt.register_api("user32.dll", "ClientToScreen", stdcall_stub<2, 1>);
     rt.register_api("user32.dll", "GetCursorPos", stdcall_stub<1, 1>);
-    rt.register_api("user32.dll", "PostQuitMessage", stdcall_stub<1, 0>);
+    rt.register_api("user32.dll", "PostQuitMessage", u32_PostQuitMessage);
 
     // ADVAPI32 / SHELL32 / OLE32 / OLEAUT32 / WINMM / DINPUT8
     rt.register_api("advapi32.dll", "GetUserNameW", advapi_GetUserNameW);

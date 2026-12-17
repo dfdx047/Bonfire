@@ -241,7 +241,7 @@ class InGameOverlayState(
     fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? = callbacks.ds3Launched()
 
     private fun applyLiveCvars(c: GameConfig) {
-        if (game.isPs4) return
+        if (game.isPs4 || game.isPc) return
         if (game == SoulsGame.DS2) {
             NativeGameState.setCvar("souls_fps_limit", c.frameRate.coerceIn(0, 60).toString())
         }
@@ -643,7 +643,11 @@ private fun DrawerTabStrip(state: InGameOverlayState) {
 @Composable
 private fun DrawerTabBody(state: InGameOverlayState) {
     val rows = when (state.activeTab) {
-        InGameTab.GRAPHICS -> if (state.ds3 != null) buildDs3GraphicsRows(state) else buildGraphicsRows(state)
+        InGameTab.GRAPHICS -> when {
+            state.ds3 != null -> buildDs3GraphicsRows(state)
+            state.game.isPc -> buildPcGraphicsRows(state)
+            else -> buildGraphicsRows(state)
+        }
         InGameTab.CONTROLS -> buildControlsRows(state)
         InGameTab.SESSION -> buildSessionRows(state)
     }
@@ -738,6 +742,83 @@ private fun DrawerTabBody(state: InGameOverlayState) {
             }
         }
     }
+}
+
+@Composable
+private fun buildPcGraphicsRows(state: InGameOverlayState): List<MenuRowSpec> {
+    val c = state.config
+    val list = ArrayList<MenuRowSpec>(8)
+    val restartNote = stringResource(R.string.ingame_hint_restart)
+
+    val resOpts = listOf(
+        (800 to 450) to "450p (800×450)",
+        (1024 to 576) to "576p (1024×576)",
+        (1280 to 720) to "720p (1280×720)",
+        (1600 to 900) to "900p (1600×900)",
+        (1920 to 1080) to "1080p (1920×1080)",
+    )
+    val curRes = c.pcWidth to c.pcHeight
+    val curResIdx = resOpts.indexOfFirst { it.first == curRes }.let { if (it < 0) 2 else it }
+    list += MenuRowSpec.Cycle(
+        key = "pc_res",
+        title = stringResource(R.string.pc_res_title),
+        subtitle = restartNote,
+        valueLabel = resOpts[curResIdx].second,
+        onStep = { d ->
+            val next = resOpts[(curResIdx + d + resOpts.size) % resOpts.size].first
+            state.updateConfig { it.copy(pcWidth = next.first, pcHeight = next.second) }
+        },
+    )
+
+    val fpsOpts = listOf(30 to "30 FPS", 60 to "60 FPS", 120 to stringResource(R.string.pc_fps_free))
+    val curFpsIdx = fpsOpts.indexOfFirst { it.first == c.pcFpsCap }.let { if (it < 0) 1 else it }
+    list += MenuRowSpec.Cycle(
+        key = "pc_fps",
+        title = stringResource(R.string.pc_fps_title),
+        subtitle = restartNote,
+        valueLabel = fpsOpts[curFpsIdx].second,
+        onStep = { d ->
+            val cap = fpsOpts[(curFpsIdx + d + fpsOpts.size) % fpsOpts.size].first
+            state.updateConfig { it.copy(pcFpsCap = cap, pcUnlockFps = cap > 30) }
+        },
+    )
+
+    list += MenuRowSpec.Toggle(
+        key = "pc_aa",
+        title = stringResource(R.string.pc_aa_title),
+        subtitle = restartNote,
+        checked = c.pcAntialiasing,
+        onToggle = { v -> state.updateConfig { it.copy(pcAntialiasing = v) } },
+    )
+    list += MenuRowSpec.Toggle(
+        key = "pc_blur",
+        title = stringResource(R.string.pc_blur_title),
+        subtitle = restartNote,
+        checked = c.pcMotionBlur,
+        onToggle = { v -> state.updateConfig { it.copy(pcMotionBlur = v) } },
+    )
+    list += MenuRowSpec.Toggle(
+        key = "pc_vsync",
+        title = stringResource(R.string.pc_vsync_title),
+        subtitle = restartNote,
+        checked = c.pcVsync,
+        onToggle = { v -> state.updateConfig { it.copy(pcVsync = v) } },
+    )
+    list += MenuRowSpec.Toggle(
+        key = "pc_fi",
+        title = stringResource(R.string.pc_fi_title),
+        subtitle = restartNote,
+        checked = c.pcDxvkFrameGen,
+        onToggle = { v -> state.updateConfig { it.copy(pcDxvkFrameGen = v) } },
+    )
+    list += MenuRowSpec.Toggle(
+        key = "pc_fp16",
+        title = stringResource(R.string.pc_fp16_title),
+        subtitle = restartNote,
+        checked = c.pcDxvkFp16,
+        onToggle = { v -> state.updateConfig { it.copy(pcDxvkFp16 = v) } },
+    )
+    return list
 }
 
 @Composable
@@ -1218,21 +1299,31 @@ private fun buildSessionRows(state: InGameOverlayState): List<MenuRowSpec> {
         onClick = { state.exportLogs() },
     )
 
-    if (!state.game.isPs4) list += MenuRowSpec.Toggle(
-        key = "ses_verbose_log",
-        title = stringResource(R.string.settings_verbose_log),
-        subtitle = stringResource(R.string.ingame_hint_verbose_log),
-        checked = c.verboseLog,
-        onToggle = { v -> state.updateConfig { it.copy(verboseLog = v) } },
-    )
+    if (state.game.isPc) {
+        list += MenuRowSpec.Toggle(
+            key = "ses_pc_debug",
+            title = stringResource(R.string.pc_debug_title),
+            subtitle = stringResource(R.string.ingame_hint_restart),
+            checked = c.pcDebugLog,
+            onToggle = { v -> state.updateConfig { it.copy(pcDebugLog = v) } },
+        )
+    } else if (!state.game.isPs4) {
+        list += MenuRowSpec.Toggle(
+            key = "ses_verbose_log",
+            title = stringResource(R.string.settings_verbose_log),
+            subtitle = stringResource(R.string.ingame_hint_verbose_log),
+            checked = c.verboseLog,
+            onToggle = { v -> state.updateConfig { it.copy(verboseLog = v) } },
+        )
 
-    if (!state.game.isPs4) list += MenuRowSpec.Toggle(
-        key = "ses_perf_log",
-        title = stringResource(R.string.settings_perf_log),
-        subtitle = stringResource(R.string.ingame_hint_perf_log),
-        checked = c.perfLogging,
-        onToggle = { v -> state.updateConfig { it.copy(perfLogging = v) } },
-    )
+        list += MenuRowSpec.Toggle(
+            key = "ses_perf_log",
+            title = stringResource(R.string.settings_perf_log),
+            subtitle = stringResource(R.string.ingame_hint_perf_log),
+            checked = c.perfLogging,
+            onToggle = { v -> state.updateConfig { it.copy(perfLogging = v) } },
+        )
+    }
 
     if (!state.confirmExit) {
         list += MenuRowSpec.Action(

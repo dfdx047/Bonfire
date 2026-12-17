@@ -504,4 +504,5 @@
     <string name="games_dialog_version_warn_title">Versão diferente detectada</string>
     <string name="games_dialog_version_warn_body">O executável de %1$s tem assinatura diferente da versão testada (SHA-1 %2$s). O jogo pode fechar ou apresentar erros ao abrir. Deseja continuar mesmo assim?</string>
     <string name="games_dialog_start_anyway">Iniciar mesmo assim</string>
+    <string name="pc_quitting_clean">Salvando e saindo (Sair do jogo)…</string>
 </resources>

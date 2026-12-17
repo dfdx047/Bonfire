@@ -494,4 +494,5 @@
     <string name="games_dialog_version_warn_title">Different version detected</string>
     <string name="games_dialog_version_warn_body">The %1$s executable has a different checksum than tested (SHA-1 %2$s). The game may crash or misbehave on launch. Continue anyway?</string>
     <string name="games_dialog_start_anyway">Start anyway</string>
+    <string name="pc_quitting_clean">Saving and quitting (Quit Game)…</string>
 </resources>

@@ -494,4 +494,5 @@
     <string name="games_dialog_version_warn_title">Versión distinta detectada</string>
     <string name="games_dialog_version_warn_body">El ejecutable de %1$s tiene una firma distinta de la probada (SHA-1 %2$s). El juego podría cerrarse al abrir. ¿Iniciar de todos modos?</string>
     <string name="games_dialog_start_anyway">Iniciar de todos modos</string>
+    <string name="pc_quitting_clean">Guardando y saliendo (Salir del juego)…</string>
 </resources>

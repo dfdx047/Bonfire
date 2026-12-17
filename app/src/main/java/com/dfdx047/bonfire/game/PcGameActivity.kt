@@ -46,6 +46,15 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     private var lastSurface: Surface? = null
     private var lastW = 0
     private var lastH = 0
+    private var pcWidth = 1280
+    private var pcHeight = 720
+    @Volatile private var stickDeadzone = 0.08f
+    private var selectHeld = false
+    private var startHeld = false
+    private var comboConsumed = false
+    @Volatile private var quitting = false
+    private var quitStatus: android.widget.TextView? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     // Estado XInput combinado (toque + controle fisico)
     private var padButtons = 0
@@ -97,9 +106,25 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
+    private fun resetPadState() {
+        padButtons = 0
+        padLt = 0
+        padRt = 0
+        padLx = 0
+        padLy = 0
+        padRx = 0
+        padRy = 0
+        pushPadState()
+    }
+
+    fun setDeadzone(dz: Double) {
+        stickDeadzone = dz.toFloat().coerceIn(0.02f, 0.5f)
+    }
+
     private fun setPadAxis(axis: Int, value: Float) {
         val v = value.coerceIn(-1f, 1f)
-        val dead = if (abs(v) < 0.08f) 0f else v
+        val dz = stickDeadzone
+        val dead = if (abs(v) < dz) 0f else v
         when (axis) {
             0 -> padLx = (dead * 32767f).roundToInt()
             1 -> padLy = (-dead * 32767f).roundToInt()
@@ -120,6 +145,9 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
 
         val cfg = GameConfig.load(game)
         GameConfig.save(game, cfg)
+        pcWidth = cfg.pcWidth
+        pcHeight = cfg.pcHeight
+        setDeadzone(cfg.deadzone)
 
         val gameDir = AppPaths.pcGameRootDir(game).apply { mkdirs() }
         val exeFile = AppPaths.pcExeFile(game)
@@ -189,6 +217,23 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             ),
         )
         imeSink = ImeSinkView(this).also { rootLayout.addView(it, FrameLayout.LayoutParams(1, 1)) }
+        quitStatus = android.widget.TextView(this).apply {
+            setTextColor(android.graphics.Color.rgb(232, 214, 186))
+            textSize = 15f
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(android.graphics.Color.argb(180, 0, 0, 0))
+            setPadding(40, 24, 40, 24)
+            visibility = View.GONE
+        }.also {
+            rootLayout.addView(
+                it,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.CENTER,
+                ),
+            )
+        }
         setContentView(rootLayout)
         enterImmersive()
 
@@ -326,28 +371,153 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        overlay?.onResume()
+        enterImmersive()
+    }
+
+    override fun onPause() {
+        overlay?.onPause()
+        resetPadState()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterImmersive()
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         SoulsPad.setPcSink(null)
+        overlay?.onDestroy()
         super.onDestroy()
-        if (isFinishing) {
-            android.os.Process.killProcess(android.os.Process.myPid())
+        // Processo :game dedicado mantem estado global nativo (DFDRecomp + DXVK + adrenotools);
+        // encerrar sempre garante relancamento limpo sem tela preta.
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    /**
+     * Saida limpa "Voltar a Fogueira": quando o jogador esta no mundo 3D (playControlState == 1),
+     * aciona o proprio "Sair do jogo" do Dark Souls 1 (START -> ESQUERDA -> A -> CIMA -> A -> ESQUERDA -> A),
+     * aguarda voltar ao titulo e o DRAKS0005.sl2 estabilizar, eliminando o aviso de saida incorreta.
+     */
+    fun quitToBonfire() {
+        if (quitting) return
+        quitting = true
+        resetPadState()
+        overlay?.closeSideMenu()
+        quitStatus?.apply {
+            text = getString(com.dfdx047.bonfire.R.string.pc_quitting_clean)
+            visibility = View.VISIBLE
+            bringToFront()
+        }
+        Thread({
+            val clean = runCatching { runCleanQuitSequence() }
+                .onFailure { AppLog.w("pc-game", "saida limpa PC: $it") }
+                .getOrDefault(false)
+            waitSaveQuiet()
+            AppLog.i("pc-game", "saida pelo menu lateral: ${if (clean) "Quit Game concluido" else "fora do mundo / encerramento direto"}")
+            mainHandler.post { if (!isFinishing && !isDestroyed) finishAndRemoveTask() }
+        }, "ds1-pc-quit").apply { isDaemon = true }.start()
+    }
+
+    private fun runCleanQuitSequence(): Boolean {
+        if (!nativeReady || playControlState() != 1) return false
+        fun pulse(bit: Int, holdMs: Long = 90L, waitMs: Long = 220L) {
+            runCatching { nativeUpdateGamepad(bit, 0, 0, 0, 0, 0, 0) }
+            Thread.sleep(holdMs)
+            runCatching { nativeUpdateGamepad(0, 0, 0, 0, 0, 0, 0) }
+            Thread.sleep(waitMs)
+        }
+        fun waitUntil(ms: Long, cond: () -> Boolean): Boolean {
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end) {
+                if (cond()) return true
+                Thread.sleep(100L)
+            }
+            return cond()
+        }
+        // Abre menu principal (START = 0x0010)
+        pulse(0x0010, 100L, 450L)
+        if (!waitUntil(1500L) { playControlState() == 0 }) return false
+        // Barra superior do DS1: Equipamento -> esquerda envolve ate Sistema (ou 4x direita)
+        pulse(0x0004 /* DPAD_LEFT */, 90L, 260L)
+        pulse(0x1000 /* A: abrir Sistema */, 90L, 380L)
+        // Em Sistema: seta CIMA envolve da 1a opcao ate a ultima ("Sair do jogo")
+        pulse(0x0001 /* DPAD_UP */, 90L, 260L)
+        pulse(0x1000 /* A: Sair do jogo */, 90L, 380L)
+        // Dialogo de confirmacao abre em NAO -> ESQUERDA seleciona SIM -> A confirma
+        pulse(0x0004 /* DPAD_LEFT */, 90L, 240L)
+        pulse(0x1000 /* A: SIM */, 90L, 300L)
+        // Aguarda gravacao do save (DRAKS0005.sl2) concluir
+        Thread.sleep(2200L)
+        return true
+    }
+
+    private fun waitSaveQuiet() {
+        val dir = File(AppPaths.pcGameRootDir(game), "saves")
+        fun newest(): Long = dir.walkTopDown().filter { it.isFile }.maxOfOrNull { it.lastModified() } ?: 0L
+        val end = System.currentTimeMillis() + 5000L
+        var last = newest()
+        var stableSince = System.currentTimeMillis()
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(200L)
+            val n = newest()
+            if (n != last) {
+                last = n
+                stableSince = System.currentTimeMillis()
+            }
+            if (System.currentTimeMillis() - stableSince >= 1000L && System.currentTimeMillis() - last >= 1000L) return
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (quitting) return true
+        overlay?.onScreenTouch(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val src = event.source
-        val isPad = (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
-            (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
-            (src and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD ||
-            event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER
-        if (isPad && event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
-            val down = event.action == KeyEvent.ACTION_DOWN
-            if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
-                if (setPadButton(event.keyCode, down)) return true
+        if (quitting) return true
+        val o = overlay
+        val code = event.keyCode
+        val action = event.action
+        val down = action == KeyEvent.ACTION_DOWN
+        if (o != null) {
+            // SELECT + START abre/fecha o menu lateral (identico ao DS1/DS2 Xbox e DS3)
+            if (code == KeyEvent.KEYCODE_BUTTON_SELECT) {
+                selectHeld = down
+                if (!down) comboConsumed = false
+            } else if (code == KeyEvent.KEYCODE_BUTTON_START) {
+                startHeld = down
+                if (!down) comboConsumed = false
+            }
+            if (selectHeld && startHeld && !comboConsumed) {
+                comboConsumed = true
+                resetPadState()
+                o.toggleMenu(true)
+                return true
+            }
+            if (code == KeyEvent.KEYCODE_BACK) {
+                if (action == KeyEvent.ACTION_UP) o.onBackPressed()
+                return true
+            }
+            if (o.isMenuOpen()) {
+                if (o.handleGamepadKey(event)) return true
+                if (isPadEvent(event)) return true
+            }
+            o.onPhysicalInput(event.device)
+        }
+        val isPad = isPadEvent(event) || code == KeyEvent.KEYCODE_DPAD_CENTER
+        if (isPad && code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
+                if (setPadButton(code, down)) return true
             }
         }
-        if (nativeReady && event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
+        if (nativeReady && action == KeyEvent.ACTION_DOWN) {
+            when (code) {
                 KeyEvent.KEYCODE_DEL -> { runCatching { nativeSendChar(0x08) }; return true }
                 KeyEvent.KEYCODE_ENTER -> { runCatching { nativeSendChar(0x0D) }; return true }
                 else -> {
@@ -362,10 +532,25 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+    private fun isPadEvent(event: KeyEvent): Boolean {
+        val src = event.source
+        return (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
+            (src and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (quitting) return true
+        val o = overlay
+        if (o != null) {
+            if (o.isMenuOpen() && o.handleGamepadMotion(event)) return true
+            o.onPhysicalInput(event.device)
+        }
         if ((event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.action == MotionEvent.ACTION_MOVE
         ) {
+            if (o?.isMenuOpen() == true) return true
+            val dz = stickDeadzone
             val lx = event.getAxisValue(MotionEvent.AXIS_X)
             val ly = event.getAxisValue(MotionEvent.AXIS_Y)
             val rx = event.getAxisValue(MotionEvent.AXIS_Z)
@@ -374,10 +559,10 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             val rt = maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS))
             val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-            padLx = (if (abs(lx) < 0.08f) 0f else lx.coerceIn(-1f, 1f) * 32767f).roundToInt()
-            padLy = (if (abs(ly) < 0.08f) 0f else -ly.coerceIn(-1f, 1f) * 32767f).roundToInt()
-            padRx = (if (abs(rx) < 0.08f) 0f else rx.coerceIn(-1f, 1f) * 32767f).roundToInt()
-            padRy = (if (abs(ry) < 0.08f) 0f else -ry.coerceIn(-1f, 1f) * 32767f).roundToInt()
+            padLx = (if (abs(lx) < dz) 0f else lx.coerceIn(-1f, 1f) * 32767f).roundToInt()
+            padLy = (if (abs(ly) < dz) 0f else -ly.coerceIn(-1f, 1f) * 32767f).roundToInt()
+            padRx = (if (abs(rx) < dz) 0f else rx.coerceIn(-1f, 1f) * 32767f).roundToInt()
+            padRy = (if (abs(ry) < dz) 0f else -ry.coerceIn(-1f, 1f) * 32767f).roundToInt()
             padLt = (lt.coerceIn(0f, 1f) * 255f).roundToInt()
             padRt = (rt.coerceIn(0f, 1f) * 255f).roundToInt()
             padButtons = (padButtons and 0x000F.inv()) or
@@ -388,7 +573,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             pushPadState()
             return true
         }
-        return super.onGenericMotionEvent(event)
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -433,12 +618,12 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         val surface = holder.surface ?: return
-        if (started && (surface !== lastSurface || (width > 0 && height > 0 && (width != lastW || height != lastH)))) {
-            if (surface === lastSurface && width == lastW && height == lastH && lastW > 0 && lastH > 0) return
+        // Nao sobrescrever a resolucao de renderizacao escolhida (pcWidth x pcHeight) com o tamanho fisico da tela!
+        if (started && surface !== lastSurface) {
             lastSurface = surface
-            lastW = width
-            lastH = height
-            runCatching { nativeSetSurface(surface, width, height) }
+            lastW = pcWidth
+            lastH = pcHeight
+            runCatching { nativeSetSurface(surface, pcWidth, pcHeight) }
         }
     }
 

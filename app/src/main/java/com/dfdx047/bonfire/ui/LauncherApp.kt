@@ -537,6 +537,11 @@ fun LauncherApp(
 private fun launchSelectedGame(context: android.content.Context, game: SoulsGame) {
     com.dfdx047.bonfire.data.LauncherAudio.playEnterGame(context, fadeOutMusic = true)
     com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
+    if (!game.isPs4) {
+        // Garante que nenhum processo :game anterior ainda vivo (ex.: relancamento rapido ou troca
+        // DS1 Xbox <-> DS1 PC <-> DS2) cause tela preta por estado nativo sujo.
+        com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
+    }
     val targetCls = when {
         game.isPs4 -> com.dfdx047.bonfire.ds3.Ds3GameActivity::class.java
         game.isPc -> com.dfdx047.bonfire.game.PcGameActivity::class.java

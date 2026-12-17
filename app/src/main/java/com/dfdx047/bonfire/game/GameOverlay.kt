@@ -267,6 +267,7 @@ class GameOverlay(
                 override fun onConfigChanged(newConfig: GameConfig, appliedRefreshRate: Boolean) {
                     io.execute { runCatching { GameConfig.save(game, newConfig) } }
                     (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setVolume(newConfig.volume)
+                    (activity as? PcGameActivity)?.setDeadzone(newConfig.deadzone)
                     if (appliedRefreshRate) {
                         (activity as? GameActivity)?.onLiveConfigRefreshRateChanged(newConfig)
                     }
@@ -302,9 +303,14 @@ class GameOverlay(
 
                 override fun onExitToBonfire() {
                     closeSideMenu()
-                    // DS3: "Quit Game" do proprio jogo antes de encerrar (sem o aviso de sessao no proximo inicio)
+                    // DS3 e DS1 PC: executa o "Quit Game" do proprio jogo antes de encerrar
                     val ds3 = activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity
-                    if (ds3 != null) ds3.quitToBonfire() else activity.finishAndRemoveTask()
+                    val pc = activity as? PcGameActivity
+                    when {
+                        ds3 != null -> ds3.quitToBonfire()
+                        pc != null -> pc.quitToBonfire()
+                        else -> activity.finishAndRemoveTask()
+                    }
                 }
 
                 override fun onDs3ConfigChanged(next: com.dfdx047.bonfire.ds3.Ds3Config) {
@@ -600,7 +606,7 @@ class GameOverlay(
         overlayState?.menuOpen = false
         overlayState?.confirmExit = false
         if (game == SoulsGame.DS3) (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setUserPaused(false)
-        else NativeGameState.setPaused(false)
+        else if (!game.isPc) NativeGameState.setPaused(false)
     }
 
     fun openSideMenu(fromGamepad: Boolean = false) {
@@ -610,7 +616,7 @@ class GameOverlay(
         releaseAllInputs()
         if (prefs.pauseOnMenus) {
             if (game == SoulsGame.DS3) (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setUserPaused(true)
-            else NativeGameState.setPaused(true)
+            else if (!game.isPc) NativeGameState.setPaused(true)
         }
         overlayState?.let { st ->
             st.syncFromDisk(currentKind, manualOverride)
