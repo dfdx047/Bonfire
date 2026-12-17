@@ -2,6 +2,47 @@
 
 [English](CHANGELOG.md) · [Português](CHANGELOG.pt-BR.md) · **Español**
 
+## v0.6.1 (17/12/2026) — Dark Souls III (PS4), Dark Souls (PC / DXVK), DRS, ZeroFG, Station-Z Cloud y grandes correcciones
+
+**Descarga:** `Bonfire-v0.6.1.apk` (123 MB, `versionCode 15`, Android 11+, ARM64). **Se instala directamente encima de `Bonfire-v0.4.5.apk`** (mismo paquete `com.dfdx047.bonfire` y misma firma — no hace falta desinstalar, tus partidas y juegos se conservan).
+
+<p align="center">
+  <img src="docs/screenshots/v0.6.1/01-home-fogueira.jpg" width="49%" alt="Inicio de Bonfire con DS1, DS2 y DS3">
+  <img src="docs/screenshots/v0.6.1/02-graficos-pc-dxvk.jpg" width="49%" alt="Gráficos PC (DXVK + Vulkan)">
+</p>
+<p align="center">
+  <img src="docs/screenshots/v0.6.1/03-jogos-verificacao.jpg" width="49%" alt="Pestaña Juegos con DS1, DS1 PC, DS2, DS3 y Media ID">
+  <img src="docs/screenshots/v0.6.1/04-graficos-drs-zerofg.jpg" width="49%" alt="ZeroFG, resolución interna 1080p y DRS">
+</p>
+
+### Dark Souls III (PS4, integrado en Bonfire)
+- **Runtime DS3 integrado (`:ds3`):** ejecuta Dark Souls III (PS4 `CUSA07439` / `CUSA03388` / `CUSA03365`) directamente desde Bonfire con tu propio dump y `libbbaot.so`, controles táctiles PS4, menú lateral y cierre limpio (0 procesos huérfanos).
+- **Soporte Adreno y Mali:** drivers Turnip incluidos (Gen8 V39-patched y v27.0.0-R3) para Adreno + capa Vulkan Mali (`libVkLayer_bonfire_mali.so`) y perfil `MALI_LOW` (validado a **1080p60** en AYN Odin 3 y **20–21 FPS** en 3D en Poco X6 Pro / Mali-G615).
+- **Validación de dump, DLCs y AOT:** detecta `sce_module/`, DLC1 (*Ashes of Ariandel*) y DLC2 (*The Ringed City*), avisa discrepancias de hash AOT e incluye `Português (BR)` (`17`) en el selector de idioma de DS3 (para dumps `CUSA03388`).
+
+### Dark Souls: Prepare to Die Edition (PC / DFDRecomp + DXVK)
+- **Soporte nativo para DS1 PC:** recompilación estática + selección automática de DXVK (`DXVK 2.7.1` en Vulkan 1.3 + `maintenance5`, `dxvk-native 1.9.2b` en Vulkan 1.1 / Adreno 610 / Mali-G57). Validado en 3D a **45–52 FPS** (720p) en Retroid Pocket 5 y **30 FPS** (450p) en Xiaomi Mi A3.
+- **Traducción PT-BR integrada, menú Gráficos PC y salida limpia:** pestaña dedicada **Gráficos (PC)** en el launcher y menú lateral (450p–1080p, 30/60/Libre, AA, Motion Blur, VSync, FrameGen DXVK, FP16, log de depuración), `WM_QUIT` + `Volver a la Hoguera` con `Salir del juego` automático (sin aviso de salida incorrecta ni pantalla negra al relanzar), teclado Android y protección de la carpeta `saves/`.
+
+### Dark Souls 1 & Dark Souls II (Xbox 360)
+- **1080p real en DS1 Xbox (`960×540 @ 2x`), Resolución Dinámica (DRS `360p ↔ 720p`) y ZeroFG** (Rendimiento / Equilibrado / Calidad, `2×` / `4×`).
+- **Traducción PT-BR integrada en DS1 Xbox**, traducción asíncrona de shaders en DS2 y **0 underruns de audio**.
+- **Correcciones de iluminación/alpha/banding en Mali (#5, #11):** desactivados `swordman_ps_fp16`, `render_target_7e3_as_r11g11b10` y `souls_host_2x_as_1x` en Mali (validado en Poco X6 Pro en DS1 a **30 FPS** y DS2 Ver. 1.10 + DLC a **29–30 FPS**, **0 underruns**).
+
+### Station-Z Cloud Saves y Logros
+- **Integración auditada (`:stationz-cloud`):** sincroniza partidas de los 4 juegos (excluyendo cachés y el DLC de 1,1 GB de DS2) y exporta logros de DS1/DS2 (`conquistas.json` + iconos locales) con pie opcional en el aviso y fusión sin pérdida de logros al restaurar. Sin efecto si Station-Z no está instalado.
+
+### Launcher, Importación y Correcciones
+- **Nueva pantalla de inicio con 3 portadas** (DS1 / DS2 / DS3), subtítulo dinámico `Port de PC (DXVK)`, barra inferior adaptable en vertical y selector `DS3` en **Juegos**.
+- **Validación de revisión y Media ID (#16, #19, PR #20):** compara SHA-1 completo, muestra `Title ID`, `Media ID` (`23025213` DS1 / `458B3E06` DS2) y `XEX SHA-1` en **Juegos**, avisa en logs y muestra confirmación no bloqueante antes de iniciar. También valida cabeceras ZIP y STFS Title ID (`0x465307E4`) del DLC de DS2.
+- **Correcciones de issues:** overlay/ventana libre en Samsung DeX (#14), cierre por ripple en el menú lateral (#8), descarga completa del driver Vulkan alternativo al volver al driver del sistema (#8), deduplicación de claves en `TomlLite` (#8), rutas reales en `SaveManager` y reducción del flood de logs (#10).
+
+### Limitaciones conocidas
+- **Audio de DS1 PC:** aún en stub (sin sonido in-game por ahora).
+- **DS1/DS2 Xbox 360:** compatibles solo con la revisión base recompilada (`Media ID 23025213` / `458B3E06`).
+
+---
+
 ## v0.4.5 (04/12/2026) — corrección de cierres en 1440p/4K, overlay de traducción/doblaje y DS2 720p más rápido
 
 **Descarga:** `Bonfire-v0.4.5.apk` (Android 11+, ARM de 64 bits). **Se instala directamente encima de `Bonfire-v0.4.3.apk`** (mismo paquete `com.dfdx047.bonfire` y misma firma — no hace falta desinstalar, tus partidas y juegos se conservan).
