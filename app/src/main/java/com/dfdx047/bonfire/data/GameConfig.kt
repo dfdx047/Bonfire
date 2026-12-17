@@ -556,7 +556,11 @@ data class GameConfig(
         }
 
         fun save(game: SoulsGame, config: GameConfig) {
-            TomlLite.mergeWrite(AppPaths.userToml(game), config.toToml(game))
+            runCatching {
+                TomlLite.mergeWrite(AppPaths.userToml(game), config.toToml(game))
+            }.onFailure { e ->
+                AppLog.w("config", "Nao foi possivel gravar ${AppPaths.userToml(game).name} (somente leitura?): ${e.message}")
+            }
             if (game.isPc) {
                 writePcIni(game, config)
             }

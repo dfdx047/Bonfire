@@ -505,4 +505,6 @@
     <string name="port_subtitle_pc">PC Port (DXVK)</string>
     <string name="kb_name_hint">Name</string>
     <string name="kb_confirm">Confirm</string>
+    <string name="settings_framegen_vk13_warn">System Vulkan driver is below 1.3: ZeroFG will fall back to basic interpolation and may lower real FPS. Enable a Vulkan 1.3 driver or leave it Off.</string>
+    <string name="pc_zip_unsupported_method">Unsupported ZIP compression method (e.g. Deflate64/LZMA). Extract the archive first and use "Import folder", or re-pack as standard Deflate .ZIP.</string>
 </resources>

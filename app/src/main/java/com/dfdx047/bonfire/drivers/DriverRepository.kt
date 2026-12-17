@@ -283,6 +283,7 @@ object DriverRepository {
             tmp.deleteRecursively()
         }
         AppLog.i("drivers", "Driver ativado: ${driver.name} (${driver.library.name}, kind=${driver.kind})")
+        clearShareableShaderCaches()
     }
 
     fun useSystem(context: Context? = null) {
@@ -296,6 +297,29 @@ object DriverRepository {
             AppLog.w("drivers", "Limpeza extra de driver residual em ${AppPaths.activeDriverDir}")
         }
         AppLog.i("drivers", "Voltou para o driver Vulkan do sistema")
+        clearShareableShaderCaches()
+    }
+
+    /**
+     * Limpa caches de shaders compartilhados (.xsh / .vk.xpso) que nao sao chaveados por driver
+     * (issue #8: pipelines gravados em PanVK/Turnip derrubavam libGLES_mali.so ao voltar ao sistema).
+     * O cache binario vulkan_driver_pipelines_*.bin ja e chaveado por driver e permanece intacto.
+     */
+    fun clearShareableShaderCaches() {
+        var removed = 0
+        for (game in listOf(com.dfdx047.bonfire.data.SoulsGame.DS1, com.dfdx047.bonfire.data.SoulsGame.DS2)) {
+            val dir = File(AppPaths.runtimeUserDataDir(game), "cache/shaders/shareable")
+            if (!dir.isDirectory) continue
+            dir.listFiles()?.forEach { f ->
+                val n = f.name.lowercase(Locale.ROOT)
+                if (f.isFile && (n.endsWith(".xsh") || n.endsWith(".vk.xpso"))) {
+                    if (f.delete()) removed++
+                }
+            }
+        }
+        if (removed > 0) {
+            AppLog.i("drivers", "Limpeza pos-troca de driver: $removed arquivo(s) .xsh/.vk.xpso removidos")
+        }
     }
 
     fun delete(driver: InstalledDriver, context: Context? = null) {

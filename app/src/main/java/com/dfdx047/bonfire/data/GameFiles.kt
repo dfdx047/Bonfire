@@ -767,35 +767,43 @@ object GameFiles {
         onProgress(context.getString(R.string.pc_zip_opening), null)
         try {
             val extractedRels = ArrayList<String>()
-            context.contentResolver.openInputStream(uri)?.use { raw ->
-                ZipInputStream(raw.buffered(256 * 1024)).use { zis ->
-                    val buf = ByteArray(256 * 1024)
-                    var count = 0
-                    while (true) {
-                        val entry = zis.nextEntry ?: break
-                        val norm = entry.name.replace('\\', '/').trimStart('/')
-                        if (norm.contains("..") || entry.isDirectory || norm.isEmpty() || norm.startsWith("__MACOSX/")) {
+            try {
+                context.contentResolver.openInputStream(uri)?.use { raw ->
+                    ZipInputStream(raw.buffered(256 * 1024)).use { zis ->
+                        val buf = ByteArray(256 * 1024)
+                        var count = 0
+                        while (true) {
+                            val entry = zis.nextEntry ?: break
+                            val norm = entry.name.replace('\\', '/').trimStart('/')
+                            if (norm.contains("..") || entry.isDirectory || norm.isEmpty() || norm.startsWith("__MACOSX/")) {
+                                zis.closeEntry()
+                                continue
+                            }
+                            val dst = File(staging, norm)
+                            dst.parentFile?.mkdirs()
+                            FileOutputStream(dst).use { out ->
+                                while (true) {
+                                    val n = zis.read(buf)
+                                    if (n <= 0) break
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                            extractedRels += norm
                             zis.closeEntry()
-                            continue
-                        }
-                        val dst = File(staging, norm)
-                        dst.parentFile?.mkdirs()
-                        FileOutputStream(dst).use { out ->
-                            while (true) {
-                                val n = zis.read(buf)
-                                if (n <= 0) break
-                                out.write(buf, 0, n)
+                            count++
+                            if (count == 1 || count % 5 == 0) {
+                                onProgress(context.getString(R.string.pc_zip_extracting, norm, count), null)
                             }
                         }
-                        extractedRels += norm
-                        zis.closeEntry()
-                        count++
-                        if (count == 1 || count % 5 == 0) {
-                            onProgress(context.getString(R.string.pc_zip_extracting, norm, count), null)
-                        }
                     }
+                } ?: error(context.getString(R.string.pc_zip_open_fail))
+            } catch (e: java.util.zip.ZipException) {
+                val msg = e.message.orEmpty()
+                if (msg.contains("compression method", ignoreCase = true)) {
+                    error(context.getString(R.string.pc_zip_unsupported_method))
                 }
-            } ?: error(context.getString(R.string.pc_zip_open_fail))
+                throw e
+            }
 
             val prefix = runCatching { ImportValidator.resolvePcRootPrefix(extractedRels) }.getOrElse {
                 mapFolderPrefixError(context, it.message ?: "PC_NO_EXE")

@@ -515,4 +515,6 @@
     <string name="port_subtitle_pc">Port de PC (DXVK)</string>
     <string name="kb_name_hint">Nome</string>
     <string name="kb_confirm">Confirmar</string>
+    <string name="settings_framegen_vk13_warn">Driver Vulkan do sistema abaixo de 1.3: o ZeroFG cairá na interpolação simples e pode reduzir o FPS real. Ative um driver compatível ou deixe Desligado.</string>
+    <string name="pc_zip_unsupported_method">Método de compressão ZIP não suportado (ex.: Deflate64/LZMA). Extraia o arquivo no gerenciador de arquivos e use "Importar pasta", ou gere um .ZIP padrão (Deflate).</string>
 </resources>

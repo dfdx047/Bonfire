@@ -221,6 +221,16 @@ fun PerformanceScreen(vm: LauncherViewModel) {
                 }
             }
 
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val systemHasVulkan13 = remember(context) {
+                context.packageManager.hasSystemFeature(
+                    android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION,
+                    0x403000,
+                )
+            }
+            val customDriverActive = remember(vm.activeDriver) { vm.activeDriver != null }
+            val zeroFgLikelyUnsupported = !systemHasVulkan13 && !customDriverActive
+
             SettingSegmented(
                 title = stringResource(R.string.settings_framegen),
                 subtitle = stringResource(R.string.settings_framegen_sub),
@@ -233,6 +243,9 @@ fun PerformanceScreen(vm: LauncherViewModel) {
                 selected = c.frameGen,
                 onSelect = { fg -> vm.updateConfig { it.copy(frameGen = fg) } },
             )
+            if (zeroFgLikelyUnsupported) {
+                StatusLine(stringResource(R.string.settings_framegen_vk13_warn), Level.WARN)
+            }
             if (c.frameGen != FrameGenMode.OFF) {
                 SettingSegmented(
                     title = stringResource(R.string.settings_framegen_mult),
