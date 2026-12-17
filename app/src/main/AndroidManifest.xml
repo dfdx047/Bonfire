@@ -36,6 +36,25 @@
 
         <profileable android:shell="true" />
 
+        <!-- Station-Z Cloud Saves e Conquistas (guia/03 e guia/04 do Kit Station-Z).
+             Apenas pastas de progresso sao sincronizadas; caches, DLC de 1.1 GB do DS2 e arquivos
+             dos jogos ficam estritamente excluidos. -->
+        <meta-data
+            android:name="br.com.stationz.cloud.SAVE_DIR"
+            android:value="external:" />
+        <meta-data
+            android:name="br.com.stationz.cloud.SAVE_PATHS"
+            android:value="ds1;ds2;games/ds1_pc/saves;games/ds1_pc/DATA/saves;user_data/ds3/savedata" />
+        <meta-data
+            android:name="br.com.stationz.cloud.SAVE_EXCLUDE"
+            android:value="ds1/cache;ds1/dxvk_cache;ds1/dlc;ds1/0000000000000000/4E4D083A/00000002;ds1/B13EBABEBABEBABE/4E4D083A/00000002;ds2/cache;ds2/dxvk_cache;ds2/dlc;ds2/0000000000000000/465307E4/00000002;ds2/B13EBABEBABEBABE/465307E4/00000002" />
+        <meta-data
+            android:name="br.com.stationz.cloud.ACHIEVEMENTS_DIR"
+            android:value="files:stationz/conquistas.json" />
+        <meta-data
+            android:name="br.com.stationz.cloud.GAME_ACTIVITY"
+            android:value=".game.GameActivity" />
+
         <activity
             android:name=".LauncherActivity"
             android:exported="true"

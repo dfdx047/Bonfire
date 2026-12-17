@@ -1,5 +1,6 @@
 package com.dfdx047.bonfire
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
@@ -9,16 +10,21 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import br.com.stationz.cloud.StationCloudGate
 import com.dfdx047.bonfire.data.LauncherAudio
+import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.data.StationZCloudBridge
 import com.dfdx047.bonfire.ui.GamepadAction
 import com.dfdx047.bonfire.ui.LauncherApp
 import com.dfdx047.bonfire.ui.LauncherViewModel
+import com.dfdx047.bonfire.ui.launchSelectedGame
 import com.dfdx047.bonfire.ui.theme.DarkSoulsTheme
 import kotlin.math.abs
 
@@ -33,9 +39,41 @@ class LauncherActivity : AppCompatActivity() {
     @Volatile
     var interceptDirectionsForHome: Boolean = true
 
+    // Station-Z Cloud Gate (guia/03 Caso 2: launcher proprio confere a nuvem antes de abrir o jogo)
+    private var pendingCloudGame: SoulsGame? = null
+    private var returningFromGame: Boolean = false
+    private val stationCloudGateLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val game = pendingCloudGame ?: return@registerForActivityResult
+            pendingCloudGame = null
+            val restored = res.data?.getBooleanExtra(StationCloudGate.EXTRA_RESTORED, false) == true
+            if (restored) {
+                StationZCloudBridge.mergeAchievementsFromLastBackup(applicationContext)
+                vm.refreshSaves()
+                vm.refreshAchievements()
+            }
+            returningFromGame = true
+            launchSelectedGame(this, game)
+        }
+
+    private fun launchGameWithCloudCheck(game: SoulsGame) {
+        if (pendingCloudGame != null) return
+        pendingCloudGame = game
+        // Sem Station-Z instalado, StationCloudGate devolve RESULT_OK na hora sem atraso perceptivel.
+        runCatching {
+            stationCloudGateLauncher.launch(StationCloudGate.intent(this))
+        }.onFailure {
+            pendingCloudGame = null
+            returningFromGame = true
+            launchSelectedGame(this, game)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LauncherAudio.init(this)
+        // Regra 1 de guia/04-conquistas.md: grava conquistas.json completo ao abrir o jogo.
+        StationZCloudBridge.exportAchievementsAsync(applicationContext)
         enableEdgeToEdge()
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -47,6 +85,7 @@ class LauncherActivity : AppCompatActivity() {
                     LauncherApp(
                         vm = vm,
                         onHomeStateChanged = { onHome -> interceptDirectionsForHome = onHome },
+                        onLaunchGame = { game -> launchGameWithCloudCheck(game) },
                         onExitApp = { finishAffinity() },
                     )
                 }
@@ -109,6 +148,14 @@ class LauncherActivity : AppCompatActivity() {
         vm.refreshAchievements()
         vm.refreshCustomSounds()
         vm.reloadPcConfig()
+        if (returningFromGame) {
+            returningFromGame = false
+            // Os jogos rodam em processos separados (:game / :ds3); ao voltar a Fogueira,
+            // garante que conquistas.json e saves atualizados sejam entregues ao Station-Z.
+            StationZCloudBridge.exportAndSyncAsync(applicationContext)
+        } else {
+            StationZCloudBridge.exportAchievementsAsync(applicationContext)
+        }
     }
 
     override fun onPause() {

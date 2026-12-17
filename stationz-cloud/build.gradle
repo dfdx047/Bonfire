@@ -1,0 +1,25 @@
+// Biblioteca Android stationz-cloud: entrega o save e as conquistas do jogo ao app Station-Z
+// (nuvem para quem tem plano). Sem dependências além do Android. Veja o README.
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'br.com.stationz.cloud'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 21
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    // Testes no computador (sem Android): o org.json de verdade no lugar do stub do android.jar.
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

@@ -99,6 +99,7 @@ private enum class LauncherRoute { HOME, SETTINGS, ACHIEVEMENTS }
 fun LauncherApp(
     vm: LauncherViewModel,
     onHomeStateChanged: (Boolean) -> Unit = {},
+    onLaunchGame: ((SoulsGame) -> Unit)? = null,
     onExitApp: () -> Unit,
 ) {
     var route by rememberSaveable { mutableStateOf(LauncherRoute.HOME) }
@@ -202,7 +203,7 @@ fun LauncherApp(
                             info == null || !info.ready -> showNotImported = true
                             !gameBuilt -> showNativeWip = true
                             info.versionMismatch -> showVersionWarn = true
-                            else -> launchSelectedGame(context, vm.selectedGame)
+                            else -> onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
                         }
                     },
                     onProfile = { route = LauncherRoute.ACHIEVEMENTS },
@@ -406,7 +407,7 @@ fun LauncherApp(
             confirmButton = {
                 TextButton(onClick = {
                     showVersionWarn = false
-                    launchSelectedGame(context, vm.selectedGame)
+                    onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
                 }) { Text(stringResource(R.string.games_dialog_start_anyway)) }
             },
             dismissButton = {
@@ -534,9 +535,8 @@ fun LauncherApp(
     }
 }
 
-private fun launchSelectedGame(context: android.content.Context, game: SoulsGame) {
+internal fun launchSelectedGame(context: android.content.Context, game: SoulsGame) {
     com.dfdx047.bonfire.data.LauncherAudio.playEnterGame(context, fadeOutMusic = true)
-    com.dfdx047.bonfire.drivers.DriverRepository.killGameProcess(context)
     if (!game.isPs4) {
         // Garante que nenhum processo :game anterior ainda vivo (ex.: relancamento rapido ou troca
         // DS1 Xbox <-> DS1 PC <-> DS2) cause tela preta por estado nativo sujo.

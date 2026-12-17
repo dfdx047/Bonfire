@@ -19,3 +19,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Bonfire"
 include(":app")
+include(":stationz-cloud")

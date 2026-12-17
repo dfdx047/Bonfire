@@ -360,6 +360,11 @@ class GameOverlay(
         currentKind = if (prefs.touchAutoSwitch) LayoutKind.MENU else LayoutKind.GAMEPLAY
         reloadAppearance()
         refreshAchievementsAsync()
+        if (!game.isPs4) {
+            com.dfdx047.bonfire.data.StationZCloudBridge.queryFooterModeAsync(activity.applicationContext) { mode ->
+                main.post { overlayState?.stationZFooterMode = mode }
+            }
+        }
 
         main.postDelayed(attachRunnable, 300L)
         main.postDelayed(autoSwitchRunnable, 120L)
@@ -403,6 +408,8 @@ class GameOverlay(
                 toastQueue.addLast(enriched)
                 pumpToastQueue()
             }
+            // Guia 04 (regra 4): grava conquistas.json atualizado e sincroniza imediatamente com o Station-Z.
+            com.dfdx047.bonfire.data.StationZCloudBridge.exportAndSyncAsync(activity.applicationContext)
         }
     }
 

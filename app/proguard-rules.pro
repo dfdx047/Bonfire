@@ -3,5 +3,6 @@
 # showKeyboardDialog, onAchievementUnlocked e as classes org.libsdl.app que o libSDL3.so procura).
 -keep class com.dfdx047.bonfire.** { *; }
 -keep class org.libsdl.app.** { *; }
+-keep class br.com.stationz.cloud.** { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 -dontobfuscate

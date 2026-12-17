@@ -347,6 +347,8 @@
     <string name="ach_secret_badge">Secret</string>
     <string name="ach_unlocked_at">Unlocked %1$s</string>
     <string name="ach_toast_header">Achievement unlocked</string>
+    <string name="ach_toast_footer_cloud">Saved to the Station-Z cloud</string>
+    <string name="ach_toast_footer_phone">Only on this phone</string>
 
     <!-- In-game side menu -->
     <string name="ingame_menu_subtitle">Live real-time settings</string>

@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Smartphone
+import br.com.stationz.cloud.StationCloud
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -128,6 +131,7 @@ object AchievementChime {
 fun AchievementToastBanner(
     event: NativeGameState.UnlockedAchievement?,
     game: SoulsGame,
+    stationZFooterMode: Int = StationCloud.FOOTER_NONE,
     modifier: Modifier = Modifier,
 ) {
     val visible = event != null
@@ -229,6 +233,32 @@ fun AchievementToastBanner(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (stationZFooterMode == StationCloud.FOOTER_CLOUD ||
+                            stationZFooterMode == StationCloud.FOOTER_PHONE
+                        ) {
+                            val isCloud = stationZFooterMode == StationCloud.FOOTER_CLOUD
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(top = 2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isCloud) Icons.Rounded.CloudDone else Icons.Rounded.Smartphone,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (isCloud) R.string.ach_toast_footer_cloud else R.string.ach_toast_footer_phone,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 

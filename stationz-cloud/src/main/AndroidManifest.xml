@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Manifesto da biblioteca stationz-cloud (entra sozinho no do jogo). O jogo só acrescenta os
+     meta-data das pastas e troca a atividade LAUNCHER pela StationCloudGate (veja o README). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Android 11+: sem isto o jogo não enxerga o provider do app Station-Z. -->
+    <queries>
+        <provider android:authorities="com.stationz.cloudsaves" />
+        <provider android:authorities="com.stationz.testeoff.cloudsaves" />
+    </queries>
+    <application>
+        <provider
+            android:name="br.com.stationz.cloud.StationCloudInit"
+            android:authorities="${applicationId}.stationzcloudinit"
+            android:exported="false" />
+        <activity
+            android:name="br.com.stationz.cloud.StationCloudGate"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

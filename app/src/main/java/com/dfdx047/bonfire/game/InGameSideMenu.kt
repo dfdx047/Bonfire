@@ -175,6 +175,7 @@ class InGameOverlayState(
     var ds3 by mutableStateOf(if (game.isPs4) com.dfdx047.bonfire.ds3.Ds3Config.load() else null)
     var achievementsCatalog by mutableStateOf<AchievementsCatalog?>(null)
     var activeToast by mutableStateOf<NativeGameState.UnlockedAchievement?>(null)
+    var stationZFooterMode by mutableIntStateOf(br.com.stationz.cloud.StationCloud.FOOTER_NONE)
 
     // Controles de toque (reativos)
     var touchMode by mutableStateOf(prefs.touchMode)
@@ -412,6 +413,7 @@ fun InGameOverlayRoot(state: InGameOverlayState) {
                 AchievementToastBanner(
                     event = state.activeToast,
                     game = state.game,
+                    stationZFooterMode = state.stationZFooterMode,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp, start = 16.dp, end = 16.dp),
