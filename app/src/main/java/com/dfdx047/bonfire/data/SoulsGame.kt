@@ -72,6 +72,14 @@ enum class SoulsGame(
             DS3 -> null
         }
 
+    /** Media ID (8 hex) do default.xex da revisao Xbox 360 suportada (tools/versions.env). */
+    val supportedMediaIdHex: String?
+        get() = when (this) {
+            DS1 -> "23025213"
+            DS2 -> "458B3E06"
+            DS1_PC, DS3 -> null
+        }
+
     val libName: String get() = if (isPc) "libds1pc" else "libgame_$id"
 
     val displayName: String

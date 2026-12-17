@@ -22,6 +22,7 @@ data class GameInstallInfo(
     val fromIso: Boolean,
     val xexFound: Boolean,
     val xexTitleId: String? = null,
+    val xexMediaId: String? = null,
     val xexSha1Short: String? = null,
     val fileCount: Int = 0,
     val totalBytes: Long = 0L,
@@ -86,7 +87,9 @@ object GameFiles {
         runCatching { xex.inputStream().use { it.read(header) } }
         val ids = xexIds(header)
         val titleHex = ids?.first?.let { "%08X".format(it) }
-        val sha = runCatching { sha1File(xex).take(12) }.getOrNull()
+        val mediaHex = ids?.second?.let { "%08X".format(it) }
+        val shaFull = runCatching { sha1File(xex) }.getOrNull()
+        val sha = shaFull?.take(12)
 
         val isoFiles = if (iso != null) IsoSource.files(game) else null
         val diskFiles = dir.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.toList()
@@ -102,18 +105,30 @@ object GameFiles {
             else -> InstallStatus.PARTIAL
         }
         val known = game.knownXexSha1
-        val versionMismatch = !wrongTitle && validXex && known != null && sha != null && !known.startsWith(sha)
+        val versionMismatch = !wrongTitle && validXex && known != null && shaFull != null &&
+            !shaFull.equals(known, ignoreCase = true)
         return GameInstallInfo(
             game = game,
             status = status,
             fromIso = iso != null,
             xexFound = true,
             xexTitleId = titleHex,
+            xexMediaId = mediaHex,
             xexSha1Short = sha,
             fileCount = count,
             totalBytes = bytes,
             versionMismatch = versionMismatch,
         )
+    }
+
+    private fun logIfVersionMismatch(game: SoulsGame, info: GameInstallInfo) {
+        if (info.versionMismatch) {
+            AppLog.w(
+                "import",
+                "${game.id} executavel difere da revisao suportada (Media ID=${info.xexMediaId ?: "?"}, " +
+                    "esperado=${game.supportedMediaIdHex ?: "-"}, SHA-1=${info.xexSha1Short ?: "?"}...)",
+            )
+        }
     }
 
     /**
@@ -204,7 +219,9 @@ object GameFiles {
                 }
             }
         }
-        return inspect(game)
+        val info = inspect(game)
+        logIfVersionMismatch(game, info)
+        return info
     }
 
     private fun mapFolderPrefixError(context: Context, code: String): Nothing = when (code) {
@@ -284,7 +301,9 @@ object GameFiles {
                 }
             }
         }
-        return inspect(game)
+        val info = inspect(game)
+        logIfVersionMismatch(game, info)
+        return info
     }
 
     fun inspectDs2Dlc(): Ds2DlcInfo {
