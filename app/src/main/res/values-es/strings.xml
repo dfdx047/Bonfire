@@ -495,4 +495,6 @@
     <string name="games_dialog_version_warn_body">El ejecutable de %1$s tiene una firma distinta de la probada (SHA-1 %2$s). El juego podría cerrarse al abrir. ¿Iniciar de todos modos?</string>
     <string name="games_dialog_start_anyway">Iniciar de todos modos</string>
     <string name="pc_quitting_clean">Guardando y saliendo (Salir del juego)…</string>
+    <string name="games_err_zip_not_zip">El archivo seleccionado no es un .ZIP válido (detectado: %1$s). Extráelo o comprímelo en .ZIP antes de importar.</string>
+    <string name="games_err_stfs_wrong_title">Este paquete DLC/STFS pertenece a otro juego (Title ID %1$s; se esperaba %2$s para Dark Souls II).</string>
 </resources>

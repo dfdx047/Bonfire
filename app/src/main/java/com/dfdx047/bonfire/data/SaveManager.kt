@@ -16,19 +16,30 @@ object SaveManager {
     private fun autoDir(game: SoulsGame) = File(AppPaths.internalDir, "save_backups/${game.id}")
     private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
+    fun saveRoot(game: SoulsGame): File = when (game) {
+        // ReXGlue grava saves de DS1 e DS2 em <appDir>/ds1 e <appDir>/ds2 (runtimeUserDataDir).
+        SoulsGame.DS1, SoulsGame.DS2 -> AppPaths.runtimeUserDataDir(game)
+        // DS1 PC (SHGetFolderPathW) grava em <pcGameRoot>/saves/NBGI/DarkSouls/DRAKS0005.sl2.
+        SoulsGame.DS1_PC -> File(AppPaths.pcGameRootDir(SoulsGame.DS1_PC), "saves")
+        // DS3 grava em <appDir>/user_data/ds3/savedata.
+        SoulsGame.DS3 -> AppPaths.userDataDir(SoulsGame.DS3)
+    }
+
+    private val EXCLUDED_DIRS = setOf("cache", "dxvk_cache", "dlc", "00000002", "achievements")
+
     fun saveFiles(game: SoulsGame): List<File> {
-        val dir = AppPaths.userDataDir(game)
+        val dir = saveRoot(game)
         if (!dir.isDirectory) return emptyList()
         return dir.walkTopDown()
-            .onEnter { it == dir || (it.name != "cache" && it.name != "dlc") }
-            .filter { it.isFile }
+            .onEnter { it == dir || it.name !in EXCLUDED_DIRS }
+            .filter { it.isFile && !it.name.startsWith(".") }
             .toList()
     }
 
     fun suggestedName(game: SoulsGame): String = "Bonfire-${game.id.uppercase(Locale.US)}-saves-${stamp()}.zip"
 
     fun exportTo(ctx: Context, game: SoulsGame, dstUri: Uri): Int {
-        val root = AppPaths.userDataDir(game)
+        val root = saveRoot(game)
         val files = saveFiles(game)
         if (files.isEmpty()) error("Nenhum arquivo de save encontrado.")
         ctx.contentResolver.openOutputStream(dstUri)?.use { out ->
@@ -49,7 +60,7 @@ object SaveManager {
     }
 
     private fun autoBackup(game: SoulsGame) {
-        val root = AppPaths.userDataDir(game)
+        val root = saveRoot(game)
         val files = saveFiles(game)
         if (files.isEmpty()) return
         val dir = autoDir(game).apply { mkdirs() }
@@ -69,7 +80,7 @@ object SaveManager {
 
     fun restoreFrom(ctx: Context, game: SoulsGame, srcUri: Uri): Int {
         autoBackup(game)
-        val root = AppPaths.userDataDir(game).apply { mkdirs() }
+        val root = saveRoot(game).apply { mkdirs() }
         var count = 0
         val expectedMarker = marker(game)
         var hasMarker = false

@@ -105,6 +105,17 @@ class ImportValidationTest {
         assertEquals(PtbrValidationError.REMASTERED_UNSUPPORTED, remRes.error)
     }
 
+    @Test
+    fun inspectsStfsTitleIdAndZipHeader() {
+        val stfs = ByteArray(0x364)
+        "PIRS".toByteArray(Charsets.US_ASCII).copyInto(stfs, 0)
+        ByteBuffer.wrap(stfs, 0x360, 4).order(ByteOrder.BIG_ENDIAN).putInt(0x465307E4)
+        assertEquals(0x465307E4L, ImportValidator.inspectStfsTitleId(stfs))
+        assertFalse(ImportValidator.isZipHeader(stfs))
+        assertTrue(ImportValidator.isZipHeader(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4)))
+        assertNull(ImportValidator.inspectStfsTitleId(ByteArray(16)))
+    }
+
     private fun makeFakeDcxBnd3(bigEndian: Boolean): ByteArray {
         val raw = ByteArray(0x30)
         raw[0] = 'B'.code.toByte(); raw[1] = 'N'.code.toByte(); raw[2] = 'D'.code.toByte(); raw[3] = '3'.code.toByte()

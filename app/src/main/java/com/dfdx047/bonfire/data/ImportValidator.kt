@@ -72,6 +72,21 @@ object ImportValidator {
         return null
     }
 
+    fun isZipHeader(head: ByteArray): Boolean = detectNonIsoFormat(head) == NonIsoFormat.ZIP
+
+    /**
+     * Le o Title ID (big-endian em 0x360) de um cabecalho STFS Xbox 360 (CON/LIVE/PIRS).
+     * Retorna null se nao for STFS ou cabecalho curto demais.
+     */
+    fun inspectStfsTitleId(header: ByteArray): Long? {
+        if (header.size < 0x364) return null
+        val tag = String(header, 0, 4, Charsets.US_ASCII)
+        if (tag != "CON " && tag != "LIVE" && tag != "PIRS") return null
+        val bb = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
+        val tid = bb.getInt(0x360).toLong() and 0xFFFFFFFFL
+        return if (tid != 0L) tid else null
+    }
+
     /**
      * Encontra o prefixo da pasta que contem DARKSOULS.exe + dvdbnd0.bdt.
      * Lanca IllegalStateException com chave de erro descritiva em caso de dump errado/incompleto.

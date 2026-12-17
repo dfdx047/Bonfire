@@ -127,7 +127,7 @@ object GameFiles {
         if (game == SoulsGame.DS2 && title == DS2_DISC2_TITLE_ID) {
             error(context.getString(R.string.games_err_ds2_disc2))
         }
-        val other = SoulsGame.entries.firstOrNull { !it.isPc && it.titleId == title }
+        val other = SoulsGame.entries.firstOrNull { !it.isPc && !it.isPs4 && it.titleId == title }
         if (other != null) {
             error(context.getString(R.string.games_err_other_souls, other.displayName, game.displayName))
         }
@@ -335,41 +335,63 @@ object GameFiles {
         val dlcDir = AppPaths.ds2DlcDir().apply { mkdirs() }
         pfd.use {
             FileInputStream(it.fileDescriptor).channel.use { ch ->
-                val magicBuf = ByteBuffer.allocate(4)
-                val readN = ch.read(magicBuf, 0L)
-                if (readN == 4 && isStfsMagic(magicBuf.array(), 0)) {
-                    val rawName = DocumentFile.fromSingleUri(context, uri)?.name
-                        ?.substringAfterLast('/')
-                        ?.substringAfterLast('\\')
-                        ?.trim()
-                        .orEmpty()
-                    val safeName = if (rawName.isBlank() || rawName == "." || rawName == "..") {
-                        "ds2_dlc_${System.currentTimeMillis()}"
-                    } else {
-                        rawName
+                val headBuf = ByteBuffer.allocate(0x364)
+                val headN = ch.read(headBuf, 0L)
+                val headArr = if (headN > 0) headBuf.array().copyOf(headN) else ByteArray(0)
+                when (ImportValidator.detectNonIsoFormat(headArr)) {
+                    NonIsoFormat.ZIP -> error(context.getString(R.string.games_err_iso_zip))
+                    NonIsoFormat.SEVEN_Z -> error(context.getString(R.string.games_err_iso_archive, "7z"))
+                    NonIsoFormat.RAR -> error(context.getString(R.string.games_err_iso_archive, "RAR"))
+                    NonIsoFormat.PS4_PKG -> error(context.getString(R.string.games_err_iso_pkg))
+                    NonIsoFormat.WIN_EXE -> error(context.getString(R.string.games_err_iso_exe))
+                    NonIsoFormat.XBOX_STFS -> {
+                        val stfsTid = ImportValidator.inspectStfsTitleId(headArr)
+                        if (stfsTid != null && stfsTid != SoulsGame.DS2.titleId) {
+                            error(
+                                context.getString(
+                                    R.string.games_err_stfs_wrong_title,
+                                    "%08X".format(stfsTid),
+                                    SoulsGame.DS2.titleIdHex,
+                                ),
+                            )
+                        }
+                        val rawName = DocumentFile.fromSingleUri(context, uri)?.name
+                            ?.substringAfterLast('/')
+                            ?.substringAfterLast('\\')
+                            ?.trim()
+                            .orEmpty()
+                        val safeName = if (rawName.isBlank() || rawName == "." || rawName == "..") {
+                            "ds2_dlc_${System.currentTimeMillis()}"
+                        } else {
+                            rawName
+                        }
+                        val totalSize = ch.size().coerceAtLeast(1L)
+                        val dst = File(dlcDir, safeName)
+                        onProgress(safeName, 0f)
+                        copyRange(ch, 0L, ch.size(), dst) { copied ->
+                            onProgress(safeName, (copied.toFloat() / totalSize).coerceIn(0f, 1f))
+                        }
+                        AppLog.i("import", "DS2 DLC STFS copiado: $safeName (${dst.length()} B)")
+                        return inspectDs2Dlc()
                     }
-                    val totalSize = ch.size().coerceAtLeast(1L)
-                    val dst = File(dlcDir, safeName)
-                    onProgress(safeName, 0f)
-                    copyRange(ch, 0L, ch.size(), dst) { copied ->
-                        onProgress(safeName, (copied.toFloat() / totalSize).coerceIn(0f, 1f))
-                    }
-                    AppLog.i("import", "DS2 DLC STFS copiado: $safeName (${dst.length()} B)")
-                    return inspectDs2Dlc()
+                    null -> Unit
                 }
 
                 val disc = Xdvdfs.open(ch)
                     ?: error("Arquivo não reconhecido como pacote STFS (CON/LIVE/PIRS) nem disco Xbox 360 (ISO).")
-                val stfsHeader = ByteBuffer.allocate(4)
+                val stfsHeader = ByteBuffer.allocate(0x364)
                 val packages = disc.files.filter { entry ->
-                    if (entry.size < 4 ||
+                    if (entry.size < 0x364 ||
                         entry.path.startsWith("\$SystemUpdate", ignoreCase = true) ||
                         entry.path.equals("default.xex", ignoreCase = true)
                     ) {
                         return@filter false
                     }
                     stfsHeader.clear()
-                    ch.read(stfsHeader, entry.offset) == 4 && isStfsMagic(stfsHeader.array(), 0)
+                    val n = ch.read(stfsHeader, entry.offset)
+                    if (n < 4 || !isStfsMagic(stfsHeader.array(), 0)) return@filter false
+                    val tid = ImportValidator.inspectStfsTitleId(stfsHeader.array().copyOf(n))
+                    tid == null || tid == SoulsGame.DS2.titleId
                 }
                 if (packages.isEmpty()) {
                     error("Nenhum pacote STFS (Compatibility Pack / DLC) encontrado nesta ISO.")
@@ -397,10 +419,52 @@ object GameFiles {
         return inspectDs2Dlc()
     }
 
+    private fun backupPcSaves(game: SoulsGame): File? {
+        if (!game.isPc) return null
+        val saves = File(AppPaths.pcGameRootDir(game), "saves")
+        if (!saves.isDirectory) return null
+        val hold = File(AppPaths.appDir, "games/.pc_saves_hold_${System.currentTimeMillis()}")
+        hold.deleteRecursively()
+        return if (saves.renameTo(hold)) hold else {
+            runCatching { saves.copyRecursively(hold, overwrite = true); hold }.getOrNull()
+        }
+    }
+
+    private fun restorePcSaves(game: SoulsGame, hold: File?) {
+        if (hold == null || !hold.isDirectory) return
+        val dst = File(AppPaths.pcGameRootDir(game), "saves")
+        dst.parentFile?.mkdirs()
+        if (!dst.exists() && hold.renameTo(dst)) return
+        runCatching {
+            hold.copyRecursively(dst, overwrite = true)
+            hold.deleteRecursively()
+        }
+    }
+
+    private fun checkZipFileOrThrow(ctx: Context, uri: Uri) {
+        val head = ByteArray(16)
+        val n = ctx.contentResolver.openInputStream(uri)?.use { it.read(head) } ?: -1
+        val slice = if (n > 0) head.copyOf(n) else ByteArray(0)
+        if (ImportValidator.isZipHeader(slice)) return
+        when (ImportValidator.detectNonIsoFormat(slice)) {
+            NonIsoFormat.SEVEN_Z -> error(ctx.getString(R.string.games_err_zip_not_zip, "7z"))
+            NonIsoFormat.RAR -> error(ctx.getString(R.string.games_err_zip_not_zip, "RAR"))
+            NonIsoFormat.WIN_EXE -> error(ctx.getString(R.string.games_err_zip_not_zip, "EXE"))
+            NonIsoFormat.PS4_PKG -> error(ctx.getString(R.string.games_err_zip_not_zip, "PKG"))
+            NonIsoFormat.XBOX_STFS -> error(ctx.getString(R.string.games_err_zip_not_zip, "STFS"))
+            else -> error(ctx.getString(R.string.games_err_zip_not_zip, "?"))
+        }
+    }
+
     fun clearFiles(game: SoulsGame) {
         IsoSource.clear(game)
-        AppPaths.gameDir(game).deleteRecursively()
-        AppLog.i("import", "Arquivos removidos para ${game.id}")
+        val savesHold = backupPcSaves(game)
+        try {
+            AppPaths.gameDir(game).deleteRecursively()
+        } finally {
+            restorePcSaves(game, savesHold)
+        }
+        AppLog.i("import", "Arquivos removidos para ${game.id} (saves preservados)")
     }
 
     fun inspectPtbrPack(game: SoulsGame): PtbrPackInfo {
@@ -454,6 +518,7 @@ object GameFiles {
         onProgress: (detail: String, progress: Float?) -> Unit = { _, _ -> },
     ): PtbrPackInfo {
         val finalRoot = AppPaths.ptbrPackDir(game)
+        checkZipFileOrThrow(ctx, uri)
         val staging = File(finalRoot.parentFile, ".ptbr_staging_${System.currentTimeMillis()}").apply {
             deleteRecursively()
             mkdirs()
@@ -572,7 +637,8 @@ object GameFiles {
                 (f.isDirectory && n in knownPayloadDirs) ||
                     (f.isFile && (n.endsWith(".bdt") || n.endsWith(".bhd5") ||
                         n.endsWith(".bhd") || n.endsWith(".fsb") || n.endsWith(".fev") ||
-                        n.endsWith(".fmg") || n.endsWith(".bnd") || n.endsWith(".wmv")))
+                        n.endsWith(".fmg") || n.endsWith(".bnd") || n.endsWith(".dcx") ||
+                        n.endsWith(".msgbnd") || n.endsWith(".wmv")))
             }
         }
         if (hasDirectPayload(dstRoot)) return
@@ -674,6 +740,7 @@ object GameFiles {
         onProgress: (String, Float?) -> Unit = { _, _ -> },
     ): GameInstallInfo {
         val finalDir = AppPaths.gameDir(game)
+        checkZipFileOrThrow(context, uri)
         val staging = File(finalDir.parentFile, ".staging_${game.id}_${System.currentTimeMillis()}").apply {
             deleteRecursively()
             mkdirs()
@@ -715,7 +782,12 @@ object GameFiles {
                 mapFolderPrefixError(context, it.message ?: "PC_NO_EXE")
             }
             val sourceRoot = if (prefix.isEmpty()) staging else File(staging, prefix.trimEnd('/'))
-            promoteStagingToDir(sourceRoot, finalDir)
+            val savesHold = backupPcSaves(game)
+            try {
+                promoteStagingToDir(sourceRoot, finalDir)
+            } finally {
+                restorePcSaves(game, savesHold)
+            }
             return inspectPc(game)
         } finally {
             staging.deleteRecursively()

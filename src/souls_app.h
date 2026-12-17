@@ -111,6 +111,7 @@ class SoulsApp : public rex::ReXApp {
           check_dir(game_data_root() / "dlc");
           check_dir(user_data_root() / "dlc");
 #if defined(__ANDROID__)
+          check_dir(rex::GetAndroidAppDirectory() / app_id_ / "dlc");
           check_dir(rex::GetAndroidAppDirectory() / "user_data" / app_id_ / "dlc");
 #endif
         }

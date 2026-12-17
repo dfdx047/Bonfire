@@ -495,4 +495,6 @@
     <string name="games_dialog_version_warn_body">The %1$s executable has a different checksum than tested (SHA-1 %2$s). The game may crash or misbehave on launch. Continue anyway?</string>
     <string name="games_dialog_start_anyway">Start anyway</string>
     <string name="pc_quitting_clean">Saving and quitting (Quit Game)…</string>
+    <string name="games_err_zip_not_zip">The selected file is not a valid .ZIP archive (detected: %1$s). Extract or re-pack as .ZIP first.</string>
+    <string name="games_err_stfs_wrong_title">This STFS/DLC package belongs to another game (Title ID %1$s; expected %2$s for Dark Souls II).</string>
 </resources>
