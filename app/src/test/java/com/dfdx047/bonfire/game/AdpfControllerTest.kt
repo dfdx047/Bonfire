@@ -22,11 +22,22 @@ class AdpfControllerTest {
     fun identifiesPriorityEngineThreads() {
         assertTrue(AdpfController.isPriorityThreadName("SDLThread"))
         assertTrue(AdpfController.isPriorityThreadName("GPU Commands"))
-        assertTrue(AdpfController.isPriorityThreadName("Vulkan Pipeline"))
         assertTrue(AdpfController.isPriorityThreadName("ds1-pc-main"))
         assertTrue(AdpfController.isPriorityThreadName("bbpresent"))
         assertTrue(AdpfController.isPriorityThreadName("dxvk-submit"))
         assertFalse(AdpfController.isPriorityThreadName("Binder:1234_2"))
         assertFalse(AdpfController.isPriorityThreadName("HeapTaskDaemon"))
+    }
+
+    @Test
+    fun ranksFrameThreadsFirstAndExcludesPipelineCompilers() {
+        assertEquals(0, AdpfController.threadRank("GPU Commands"))
+        assertEquals(0, AdpfController.threadRank("HighGraphics"))
+        assertEquals(0, AdpfController.threadRank("Main XThread"))
+        assertEquals(1, AdpfController.threadRank("Audio Worker"))
+        assertEquals(-1, AdpfController.threadRank("Vulkan Pipeline"))
+        assertEquals(-1, AdpfController.threadRank("dxvk-shader-0"))
+        assertEquals(null, AdpfController.threadRank("HeapTaskDaemon"))
+        assertFalse(AdpfController.isPriorityThreadName("Vulkan Pipeline"))
     }
 }

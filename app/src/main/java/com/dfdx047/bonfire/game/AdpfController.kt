@@ -223,12 +223,8 @@ class AdpfController(
 
         runCatching { existing?.close() }
         hintSession = null
-        val created = runCatching { phm.createHintSession(combinedTids, targetNs) }.getOrNull()
-            ?: if (childPid > 0 && selfTids.isNotEmpty()) {
-                runCatching { phm.createHintSession(selfTids, targetNs) }.getOrNull()
-            } else {
-                null
-            }
+        val created = createSession(phm, combinedTids)
+            ?: if (childPid > 0 && selfTids.isNotEmpty()) createSession(phm, selfTids) else null
         if (created != null) {
             hintSession = created
             activeTids = if (childPid > 0 && combinedTids.size != selfTids.size) {
@@ -239,6 +235,28 @@ class AdpfController(
         }
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun createSession(phm: PerformanceHintManager, tids: IntArray): PerformanceHintManager.Session? {
+        val result = runCatching { phm.createHintSession(tids, targetNs) }
+        val session = result.getOrNull()
+        if (session != null) {
+            AppLog.i("adpf", "ADPF sessao (${game.id}): ${describeThreads(tids)}")
+        } else {
+            // null sem excecao = o aparelho nao tem PowerHAL com hint session.
+            val why = result.exceptionOrNull()?.toString() ?: "sem suporte no aparelho"
+            AppLog.w("adpf", "ADPF sem sessao (${game.id}): $why; ${describeThreads(tids)}")
+        }
+        return session
+    }
+
+    private fun describeThreads(tids: IntArray): String = tids.joinToString(", ") { tid ->
+        val name = sequenceOf(Process.myPid(), runCatching { childPidProvider() }.getOrDefault(0))
+            .filter { it > 0 }
+            .map { File("/proc/$it/task/$tid/comm") }
+            .firstNotNullOfOrNull { f -> runCatching { f.readText().trim() }.getOrNull() }
+        "${name ?: "?"}($tid)"
+    }
+
     companion object {
         private const val SAMPLE_INTERVAL_MS = 250L
         private const val MIN_WORK_NS = 1_000_000L // 1 ms
@@ -246,10 +264,17 @@ class AdpfController(
         private const val GAME_STATE_NONE = 0
         private const val GAME_STATE_PLAY = 1
 
-        private val PRIORITY_THREAD_PREFIXES = listOf(
-            "sdl", "gpu", "vulkan", "xthread", "ds1-pc", "dxvk", "audio",
-            "bbpresent", "bb-probe", "bbgpu", "bbcpu", "render", "worker",
+        // Na ordem: as vagas sao poucas (12), e as primeiras linhas sao as threads que seguram o quadro. O comm do
+        // Linux tem 15 letras ("HighGraphics..." e "Main XThread..." chegam cortados).
+        private val THREAD_RANKS = listOf(
+            listOf("gpu commands", "highgraphics", "main xthread", "ds1-pc", "bbgpu", "bb-probe"),
+            listOf("audio", "xma"),
+            listOf("sdl", "bbpresent", "bbcpu", "dxvk-submit", "dxvk-queue", "dxvk-cs"),
+            listOf("gpu", "xthread", "dxvk", "render", "worker"),
         )
+
+        // Compiladores de pipeline: rodam em prioridade baixa de proposito e so tomariam o lugar das de cima.
+        private val EXCLUDED_THREADS = listOf("vulkan pipeline", "vulkan storage", "dxvk-shader")
 
         internal fun normalizeTargetFps(fps: Int): Int = when {
             fps <= 0 -> 60
@@ -261,10 +286,14 @@ class AdpfController(
             return 1_000_000_000L / norm.toLong()
         }
 
-        internal fun isPriorityThreadName(name: String): Boolean {
+        /** Prioridade da thread (0 = a mais importante); null = fora da lista; -1 = nunca entra. */
+        internal fun threadRank(name: String): Int? {
             val lower = name.trim().lowercase(Locale.ROOT)
-            return PRIORITY_THREAD_PREFIXES.any { lower.contains(it) }
+            if (EXCLUDED_THREADS.any { lower.startsWith(it) }) return -1
+            return THREAD_RANKS.indexOfFirst { rank -> rank.any { lower.contains(it) } }.takeIf { it >= 0 }
         }
+
+        internal fun isPriorityThreadName(name: String): Boolean = (threadRank(name) ?: -1) >= 0
 
         internal fun thermalStatusName(status: Int): String = when (status) {
             PowerManager.THERMAL_STATUS_NONE -> "NONE"
@@ -280,21 +309,19 @@ class AdpfController(
         private fun discoverThreadIds(pid: Int): IntArray {
             val taskDir = File("/proc/$pid/task")
             val entries = taskDir.listFiles() ?: return intArrayOf(Process.myTid())
-            val prioritized = ArrayList<Int>(MAX_HINT_TIDS)
-            val fallback = ArrayList<Int>(MAX_HINT_TIDS)
             val mainTid = Process.myTid()
-            if (pid == Process.myPid()) prioritized += mainTid
+            val ranked = ArrayList<Pair<Int, Int>>(entries.size)
             for (d in entries) {
                 val tid = d.name.toIntOrNull() ?: continue
                 if (tid == mainTid) continue
-                val comm = runCatching { File(d, "comm").readText().trim() }.getOrDefault("")
-                if (isPriorityThreadName(comm)) {
-                    prioritized += tid
-                } else {
-                    fallback += tid
-                }
+                val rank = threadRank(runCatching { File(d, "comm").readText().trim() }.getOrDefault("")) ?: Int.MAX_VALUE
+                if (rank >= 0) ranked += rank to tid
             }
-            return (prioritized + fallback).distinct().take(MAX_HINT_TIDS).toIntArray()
+            val chosen = ranked.sortedBy { it.first }.map { it.second }
+            // A thread de UI do processo entra depois das que seguram o quadro.
+            val own = if (pid == Process.myPid()) listOf(mainTid) else emptyList()
+            val critical = ranked.count { it.first == 0 }.coerceAtMost(MAX_HINT_TIDS - 1)
+            return (chosen.take(critical) + own + chosen.drop(critical)).distinct().take(MAX_HINT_TIDS).toIntArray()
         }
     }
 }
