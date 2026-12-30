@@ -1,0 +1,1227 @@
+diff --git a/include/rex/graphics/vulkan/compile_guard.h b/include/rex/graphics/vulkan/compile_guard.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ac6520b59141b286dac10231ac2cf8b1d5dc40bb
+--- /dev/null
++++ b/include/rex/graphics/vulkan/compile_guard.h
+@@ -0,0 +1,74 @@
++/**
++ * @file        graphics/vulkan/compile_guard.h
++ * @brief       Bonfire (R2): protecao contra o driver que cai dentro de vkCreateGraphicsPipelines.
++ *
++ * Ideia de patches/renut/0034 e 0055 (Zandatsu, GPL-3.0), reescrita para o caminho Xenos.
++ *
++ * O processo morre dentro do driver (issue #8: cmpbe_v2_compile_multiple_shaders, libGLES_mali.so) e nenhum tratador
++ * de sinais pode continuar dali. Entao cada compilacao fica anotada num arquivo enquanto dura; o que estiver anotado no
++ * boot seguinte e uma compilacao que nao terminou:
++ *  - a partir dai os pipelines passam a ser criados um de cada vez;
++ *  - um pipeline achado assim em 2 sessoes fica bloqueado (quem chama usa a variante conservadora);
++ *  - um pipeline que depois compila bem sai da lista (fechar o app no meio de uma compilacao tambem deixa a anotacao).
++ */
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <filesystem>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++
++namespace rex::graphics::vulkan {
++
++class PipelineCompileGuard {
++ public:
++  ~PipelineCompileGuard() { Shutdown(); }
++
++  // `directory`: pasta dos dois arquivos. `driver_key`: as anotacoes valem para um driver so. `serial_by_default`: o
++  // driver e conhecido por cair com compilacoes em paralelo. `mode`: vulkan_serial_pipelines (auto, true, false).
++  void Initialize(const std::filesystem::path& directory, const std::string& driver_key,
++                  bool serial_by_default, const std::string& mode);
++  void Shutdown();
++
++  bool serial() const { return serial_.load(std::memory_order_relaxed); }
++  // O driver caiu compilando este pipeline em 2 sessoes ou mais.
++  bool IsBlocked(const std::string& id);
++
++  // Anota uma compilacao enquanto existir e, em modo serial (ou com `exclusive`), espera a vez dela.
++  class Scope {
++   public:
++    Scope(PipelineCompileGuard& guard, const std::string& id, bool exclusive);
++    ~Scope();
++    Scope(const Scope&) = delete;
++    Scope& operator=(const Scope&) = delete;
++
++   private:
++    PipelineCompileGuard& guard_;
++    const std::string& id_;
++    std::unique_lock<std::mutex> serial_lock_;
++    int slot_ = -1;
++  };
++
++ private:
++  static constexpr uint32_t kSlots = 32;
++  static constexpr uint32_t kSlotBytes = 96;
++
++  int AcquireSlot(const std::string& id);
++  void ReleaseSlot(int slot);
++  // O driver voltou da compilacao: `id` nao o derruba.
++  void Forgive(const std::string& id);
++  void WriteList();  // com mutex_
++
++  std::atomic<bool> serial_{false};
++  std::mutex serial_mutex_;
++  std::mutex mutex_;
++  std::unordered_map<std::string, uint32_t> unfinished_;  // id -> sessoes em que a compilacao nao terminou
++  std::atomic<bool> any_unfinished_{false};
++  std::filesystem::path list_path_;
++  std::atomic<uint32_t> used_slots_{0};
++  int fd_ = -1;
++};
++
++}  // namespace rex::graphics::vulkan
+diff --git a/include/rex/graphics/vulkan/pipeline_cache.h b/include/rex/graphics/vulkan/pipeline_cache.h
+index 2a0f288a18262e326de7968d0b95ffc48ccc2d11..60b1d9e62ad6bae9a626a098739c423bf956995a 100644
+--- a/include/rex/graphics/vulkan/pipeline_cache.h
++++ b/include/rex/graphics/vulkan/pipeline_cache.h
+@@ -18,6 +18,7 @@
+ #include <deque>
+ #include <filesystem>
+ #include <functional>
++#include <map>
+ #include <memory>
+ #include <mutex>
+ #include <queue>
+@@ -35,6 +36,7 @@
+ #include <rex/graphics/register_file.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/pipeline/texture/cache.h>
++#include <rex/graphics/vulkan/compile_guard.h>
+ #include <rex/graphics/vulkan/render_target_cache.h>
+ #include <rex/graphics/vulkan/shader.h>
+ #include <rex/graphics/xenos.h>
+@@ -100,6 +102,8 @@ class VulkanPipelineCache {
+       reg::RB_DEPTHCONTROL normalized_depth_control, uint32_t normalized_color_mask,
+       VulkanRenderTargetCache::RenderPassKey render_pass_key, VkPipeline& pipeline_out,
+       const PipelineLayoutProvider*& pipeline_layout_out, void** pipeline_handle_out = nullptr);
++  // Por que o ultimo ConfigurePipeline devolveu false (thread do command processor).
++  bool last_configure_failed_permanently() const { return last_configure_failed_permanently_; }
+   bool IsCreatingPipelines() const;
+   void GetPipelineAndLayoutByHandle(void* handle, VkPipeline& pipeline_out,
+                                     const PipelineLayoutProvider*& pipeline_layout_out,
+@@ -251,30 +255,24 @@ class VulkanPipelineCache {
+     PipelineDescription description;
+   });
+ 
++  // Bonfire (R1): antes, um pipeline que falhava ficava com is_placeholder = true e handle nulo, igual a um que ainda
++  // compila, e todos os draws dele sumiam para sempre em silencio.
++  enum class PipelineState : uint8_t {
++    kPending,  // na fila, compilando ou ainda nao pedido
++    kReady,
++    kFailed,  // nenhuma tentativa serviu; nao se tenta de novo nesta sessao
++  };
++
+   struct Pipeline {
+     std::atomic<VkPipeline> pipeline{VK_NULL_HANDLE};
+     // The layouts are owned by the VulkanCommandProcessor, and must not be
+     // destroyed by it while the pipeline cache is active.
+     std::atomic<const PipelineLayoutProvider*> pipeline_layout{nullptr};
+     std::atomic<bool> is_placeholder{false};
+-    Pipeline() = default;
+-    Pipeline(const PipelineLayoutProvider* pipeline_layout_provider)
+-        : pipeline_layout(pipeline_layout_provider) {}
+-    Pipeline(const Pipeline& other)
+-        : pipeline(other.pipeline.load(std::memory_order_acquire)),
+-          pipeline_layout(other.pipeline_layout.load(std::memory_order_acquire)),
+-          is_placeholder(other.is_placeholder.load(std::memory_order_acquire)) {}
+-    Pipeline& operator=(const Pipeline& other) {
+-      if (this == &other) {
+-        return *this;
+-      }
+-      pipeline.store(other.pipeline.load(std::memory_order_acquire), std::memory_order_release);
+-      pipeline_layout.store(other.pipeline_layout.load(std::memory_order_acquire),
+-                            std::memory_order_release);
+-      is_placeholder.store(other.is_placeholder.load(std::memory_order_acquire),
+-                           std::memory_order_release);
+-      return *this;
+-    }
++    // Publicado (release) depois do handle e do layout.
++    std::atomic<PipelineState> state{PipelineState::kPending};
++    // Bonfire (R2): a descricao so vai para o .vk.xpso quando o pipeline fica pronto.
++    std::atomic<bool> store_when_ready{false};
+   };
+ 
+   // Description that can be passed from the command processor thread to the
+@@ -294,6 +292,13 @@ class VulkanPipelineCache {
+     // VK_NULL_HANDLE when dynamic rendering is used.
+     VkRenderPass render_pass = VK_NULL_HANDLE;
+   };
++  // As tentativas de criar um pipeline, na ordem.
++  enum class CreationAttempt : uint32_t {
++    kNormal,
++    kNoDriverCache,  // sozinha e sem o cache do driver
++    kConservative,   // shaders sem specialization constants, sem relaxed math e sem fp16
++    kCount,
++  };
+   struct PipelineCreationArgumentsPriorityComparator {
+     bool operator()(const PipelineCreationArguments& a, const PipelineCreationArguments& b) const {
+       return a.priority < b.priority;
+@@ -391,8 +396,22 @@ class VulkanPipelineCache {
+   // at the point of the call: shaders must be translated, and the pipeline
+   // layout and render pass object (unless dynamic rendering is used) must be
+   // available.
++  // Bonfire (R1): tenta de novo e com shaders conservadores antes de
++  // desistir; o estado do pipeline termina em kReady ou kFailed.
+   bool EnsurePipelineCreated(const PipelineCreationArguments& creation_arguments,
+                              VkShaderModule fragment_shader_override = VK_NULL_HANDLE);
++  // Uma chamada a vkCreateGraphicsPipelines. result_out: VK_SUCCESS com
++  // retorno false = nem chegou ao driver.
++  bool TryCreatePipeline(const PipelineCreationArguments& creation_arguments,
++                         VkShaderModule fragment_shader_override, CreationAttempt attempt,
++                         const std::string& guard_id, VkResult& result_out);
++  void SetPipelineFailed(const PipelineCreationArguments& creation_arguments, const char* reason,
++                         VkResult result);
++  // Traduz (se preciso) e cria, para as threads de criacao.
++  void CreateQueuedPipeline(PipelineCreationArguments& creation_arguments);
++  std::unique_ptr<SpirvShaderTranslator> CreateShaderTranslator(bool conservative) const;
++  const VulkanShader::VulkanTranslation* GetConservativeTranslation(
++      const VulkanShader::VulkanTranslation& translation);
+   void CreationThread(size_t thread_index);
+   void CreateQueuedPipelinesOnProcessorThread();
+   void ProcessDeferredPipelineDestructions(bool force_all);
+@@ -410,6 +429,11 @@ class VulkanPipelineCache {
+   // traducao do command processor tambem o toma para nao traduzir o mesmo shader ao mesmo tempo).
+   std::unique_ptr<SpirvShaderTranslator> async_shader_translator_;
+   std::mutex async_translation_mutex_;
++  // Bonfire (R1): traducoes da ultima tentativa, por <shader, modification>; sob async_translation_mutex_.
++  std::unique_ptr<SpirvShaderTranslator> conservative_shader_translator_;
++  std::map<std::pair<const Shader*, uint64_t>, std::unique_ptr<VulkanShader::VulkanTranslation>>
++      conservative_translations_;
++  PipelineCompileGuard compile_guard_;
+   // Os mapas de layout de bindings de textura sao escritos pelas duas traducoes.
+   std::mutex texture_binding_layouts_mutex_;
+ 
+@@ -459,6 +483,7 @@ class VulkanPipelineCache {
+ 
+   // Previously used pipeline, to avoid lookups if the state wasn't changed.
+   const std::pair<const PipelineDescription, Pipeline>* last_pipeline_ = nullptr;
++  bool last_configure_failed_permanently_ = false;
+   const TextureCache* dbz3_texture_cache_ = nullptr;
+   // <Submission index, pipeline>.
+   std::deque<std::pair<uint64_t, VkPipeline>> deferred_destroy_pipelines_;
+@@ -477,7 +502,7 @@ class VulkanPipelineCache {
+ 
+   // Pipeline storage output stream, for preload in the next emulator runs.
+   FILE* pipeline_storage_file_ = nullptr;
+-  bool pipeline_storage_file_flush_needed_ = false;
++  std::atomic<bool> pipeline_storage_file_flush_needed_{false};
+ 
+   // Thread for asynchronous writing to the storage streams.
+   void StorageWriteThread();
+diff --git a/include/rex/graphics/vulkan/shader.h b/include/rex/graphics/vulkan/shader.h
+index 28e87e3fc46ebe80f6195168a55a5342a7855b8c..0228cb135afbe0abc2c754e6fa3553850f3f521d 100644
+--- a/include/rex/graphics/vulkan/shader.h
++++ b/include/rex/graphics/vulkan/shader.h
+@@ -28,8 +28,11 @@ class VulkanShader : public SpirvShader {
+ 
+     VkShaderModule GetOrCreateShaderModule();
+     VkShaderModule shader_module() const { return shader_module_; }
++    // Bonfire (R1): a variante conservadora ignora swordman_ps_fp16. Chamar antes de GetOrCreateShaderModule.
++    void set_full_precision() { full_precision_ = true; }
+ 
+    private:
++    bool full_precision_ = false;
+     VkShaderModule shader_module_ = VK_NULL_HANDLE;
+   };
+ 
+diff --git a/include/rex/perf/frame_rate.h b/include/rex/perf/frame_rate.h
+index 3f5bb5c14f64bdee372b4586d35fba8549b068c8..174cce86b9a827764d9aabd15ee1073c0b77da97 100644
+--- a/include/rex/perf/frame_rate.h
++++ b/include/rex/perf/frame_rate.h
+@@ -106,6 +106,16 @@ struct PresentStats {
+ };
+ PresentStats& GetPresentStats();
+ 
++// Bonfire (R1): pipelines do guest que nao puderam ser criados e os draws perdidos por causa deles. Totais desde o
++// inicio; escritos pelo cache de pipelines, lidos pelo overlay completo e pela linha de perf.
++struct PipelineStats {
++  std::atomic<uint32_t> failed{0};          // em `falhou`: nem a variante conservadora serviu
++  std::atomic<uint32_t> recovered{0};       // prontos so depois de uma nova tentativa
++  std::atomic<uint64_t> lost_draws{0};      // draws pulados por pipeline em `falhou`
++  std::atomic<uint64_t> pending_draws{0};   // draws pulados com o pipeline ainda compilando
++};
++PipelineStats& GetPipelineStats();
++
+ // DarkSoulsAndroid (0199): time spent around the Vulkan queue (one VkQueue shared, guarded by a
+ // mutex, by the command processor's submissions and the presenter's paint and present). Per
+ // kind: calls, total and maximum microseconds waiting for the queue mutex ("wait") and inside the
+diff --git a/src/core/perf/frame_rate.cpp b/src/core/perf/frame_rate.cpp
+index 6060ebfceaadc489aefdd1cbc939d1b21b5b9fe8..15e2d0c9bdb30e79ca4392a52d5d78947b3b0481 100644
+--- a/src/core/perf/frame_rate.cpp
++++ b/src/core/perf/frame_rate.cpp
+@@ -113,6 +113,11 @@ FrameCostTotals GetFrameCostTotals() {
+   return t;
+ }
+ 
++PipelineStats& GetPipelineStats() {
++  static PipelineStats stats;
++  return stats;
++}
++
+ PresentStats& GetPresentStats() {
+   static PresentStats stats;
+   return stats;
+diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
+index 33af331b61fca77e2d4ef059107199c9c86f8d0c..c4069b7ebc2232c96ad5f6b491957a608d99b705 100644
+--- a/src/graphics/CMakeLists.txt
++++ b/src/graphics/CMakeLists.txt
+@@ -47,6 +47,7 @@ set(REXGPU_XENOS_VULKAN_SOURCES
+     vulkan/graphics_system.cpp
+     vulkan/deferred_command_buffer.cpp
+     vulkan/command_processor.cpp
++    vulkan/compile_guard.cpp
+     vulkan/pipeline_cache.cpp
+     vulkan/primitive_processor.cpp
+     vulkan/render_target_cache.cpp
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 1820c56ff2271e9e237191412c28cd1085d60f99..9a2be7ba2a488cf3edaabace820b62ae9bb33d82 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -3805,13 +3805,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
+         double(qo_max[3][1]) / 1000.0);
+     REXGPU_INFO(
+         "dbz3: perf fps={:.1f} frames={} window={:.2f}s max_frame_ms={:.1f} backend=vulkan "
+-        "cfg=scale:{}x{} msaa:{} cp_wait={:.1f}ms/f game_fps={:.1f} presented_fps={:.1f}{}{} {}",
++        "cfg=scale:{}x{} msaa:{} cp_wait={:.1f}ms/f game_fps={:.1f} presented_fps={:.1f}{}{} "
++        "pipelines_falhos={} draws_perdidos={} {}",
+         double(frames_in_window) / elapsed_s, frames_in_window, elapsed_s, max_frame_ms,
+         rex::cvar::GetFlagByName("draw_resolution_scale_x"),
+         rex::cvar::GetFlagByName("draw_resolution_scale_y"),
+         rex::cvar::GetFlagByName("native_2x_msaa"),
+         double(cp_now - cp_last_window) / 1000.0 / double(frames_in_window ? frames_in_window : 1),
+         double(frames_in_window) / elapsed_s, double(ps_d[0]) / elapsed_s, interp, qop,
++        rex::perf::GetPipelineStats().failed.load(std::memory_order_relaxed),
++        rex::perf::GetPipelineStats().lost_draws.load(std::memory_order_relaxed),
+         dbz3_gputime::TakeWindowSummary());
+   }
+   cp_last_window = cp_now;
+@@ -5743,19 +5746,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+     // plano (souls_async_no_placeholder). Um ERROR por draw chegava a 9 mil linhas/s de I/O na
+     // thread da GPU; agora sai no maximo um resumo por segundo com a contagem.
+     if (std::strcmp(stage, "configure_pipeline") == 0) {
++      // Bonfire (R1): os dois casos sao contados a parte; o segundo e imagem faltando, nao espera.
+       static std::atomic<uint64_t> skipped{0};
++      static std::atomic<uint64_t> lost{0};
+       static std::atomic<int64_t> last_ns{0};
+-      const uint64_t n = skipped.fetch_add(1, std::memory_order_relaxed) + 1;
++      (pipeline_cache_->last_configure_failed_permanently() ? lost : skipped)
++          .fetch_add(1, std::memory_order_relaxed);
+       const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+       int64_t prev = last_ns.load(std::memory_order_relaxed);
+       if (now - prev >= 1000000000LL &&
+           last_ns.compare_exchange_strong(prev, now, std::memory_order_relaxed)) {
+-        skipped.fetch_sub(n, std::memory_order_relaxed);
+-        REXGPU_WARN("Vulkan IssueDraw: {} draw(s) pulados em configure_pipeline no ultimo "
+-                    "segundo (pipeline compilando; ultimo prim_type={}, edram_mode={})",
+-                    n, uint32_t(prim_type),
++        REXGPU_WARN("Vulkan IssueDraw: draws pulados desde o ultimo aviso: {} com o pipeline ainda "
++                    "compilando, {} com o pipeline em FALHA (ultimo prim_type={}, edram_mode={})",
++                    skipped.exchange(0, std::memory_order_relaxed),
++                    lost.exchange(0, std::memory_order_relaxed), uint32_t(prim_type),
+                     uint32_t(regs.Get<reg::RB_MODECONTROL>().edram_mode));
+       }
+       DBZ3_DRAW_RET(false);
+diff --git a/src/graphics/vulkan/compile_guard.cpp b/src/graphics/vulkan/compile_guard.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ac4c8fca78ab4914ffe555bffa647a6ac624e8a5
+--- /dev/null
++++ b/src/graphics/vulkan/compile_guard.cpp
+@@ -0,0 +1,199 @@
++/**
++ * @file        graphics/vulkan/compile_guard.cpp
++ * @brief       Bonfire (R2): ver compile_guard.h.
++ */
++#include <rex/graphics/vulkan/compile_guard.h>
++
++#include <algorithm>
++#include <bit>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <iterator>
++#include <vector>
++
++#include <fmt/format.h>
++#include <rex/logging.h>
++
++#if !defined(_WIN32)
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++
++namespace rex::graphics::vulkan {
++
++namespace {
++// Entrada da lista que conta as sessoes interrompidas durante uma compilacao, com qualquer pipeline.
++constexpr char kSessionsId[] = "sessoes";
++}  // namespace
++
++void PipelineCompileGuard::Initialize(const std::filesystem::path& directory,
++                                      const std::string& driver_key, bool serial_by_default,
++                                      const std::string& mode) {
++  Shutdown();
++  const std::filesystem::path live_path =
++      directory / fmt::format("compiling_{}.bin", driver_key);
++  uint32_t unfinished_count = 0;
++  {
++    std::lock_guard<std::mutex> lock(mutex_);
++    unfinished_.clear();
++    list_path_ = directory / fmt::format("bad_pipelines_{}.txt", driver_key);
++    // "<sessoes> <id>" por linha.
++    if (std::ifstream in(list_path_); in) {
++      std::string line;
++      while (std::getline(in, line)) {
++        const size_t space = line.find(' ');
++        const uint32_t times = uint32_t(std::strtoul(line.c_str(), nullptr, 10));
++        if (space != std::string::npos && times) {
++          unfinished_[line.substr(space + 1)] = times;
++        }
++      }
++    }
++    // O que a sessao anterior deixou no meio.
++    if (std::ifstream in(live_path, std::ios::binary); in) {
++      const std::vector<char> bytes((std::istreambuf_iterator<char>(in)),
++                                    std::istreambuf_iterator<char>());
++      for (size_t at = 0; at + kSlotBytes <= bytes.size(); at += kSlotBytes) {
++        const std::string id(bytes.data() + at, strnlen(bytes.data() + at, kSlotBytes));
++        if (id.empty()) {
++          continue;
++        }
++        const uint32_t times = ++unfinished_[id];
++        ++unfinished_count;
++        REXGPU_WARN("Pipelines: a sessao anterior terminou durante a compilacao de {} ({}a vez){}", id,
++                    times, times >= 2 ? "; bloqueado" : "");
++      }
++    }
++    if (unfinished_count) {
++      ++unfinished_[kSessionsId];
++      WriteList();
++    }
++    const auto sessions = unfinished_.find(kSessionsId);
++    // Um pipeline suspeito, ou 3 sessoes interrompidas mesmo que todos tenham compilado bem depois (corrida entre
++    // threads dentro do driver: o pipeline em si nao tem culpa).
++    const bool driver_died =
++        unfinished_.size() > size_t(sessions != unfinished_.end()) ||
++        (sessions != unfinished_.end() && sessions->second >= 3);
++    any_unfinished_.store(!unfinished_.empty(), std::memory_order_relaxed);
++    serial_.store(mode == "true" || (mode != "false" && (serial_by_default || driver_died)),
++                  std::memory_order_relaxed);
++  }
++  REXGPU_INFO("Pipelines: criacao {} (vulkan_serial_pipelines={}, driver com risco={}, inacabados={})",
++              serial() ? "um de cada vez" : "em paralelo", mode, serial_by_default,
++              unfinished_count);
++#if !defined(_WIN32)
++  fd_ = ::open(live_path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++  if (fd_ >= 0 && ::ftruncate(fd_, off_t(kSlots) * kSlotBytes) != 0) {
++    ::close(fd_);
++    fd_ = -1;
++  }
++  if (fd_ < 0) {
++    REXGPU_WARN("Pipelines: sem registro de compilacao em {}", live_path.string());
++  }
++#endif
++}
++
++void PipelineCompileGuard::Shutdown() {
++#if !defined(_WIN32)
++  if (fd_ >= 0) {
++    ::close(fd_);
++    fd_ = -1;
++  }
++#endif
++  used_slots_.store(0, std::memory_order_relaxed);
++}
++
++bool PipelineCompileGuard::IsBlocked(const std::string& id) {
++  if (!any_unfinished_.load(std::memory_order_relaxed)) {
++    return false;
++  }
++  std::lock_guard<std::mutex> lock(mutex_);
++  const auto it = unfinished_.find(id);
++  return it != unfinished_.end() && it->second >= 2;
++}
++
++void PipelineCompileGuard::Forgive(const std::string& id) {
++  if (!any_unfinished_.load(std::memory_order_relaxed)) {
++    return;
++  }
++  std::lock_guard<std::mutex> lock(mutex_);
++  if (unfinished_.erase(id)) {
++    WriteList();
++    any_unfinished_.store(!unfinished_.empty(), std::memory_order_relaxed);
++  }
++}
++
++void PipelineCompileGuard::WriteList() {
++  std::error_code ec;
++  if (unfinished_.empty()) {
++    std::filesystem::remove(list_path_, ec);
++    return;
++  }
++  std::filesystem::path temp_path = list_path_;
++  temp_path += ".tmp";
++  {
++    std::ofstream out(temp_path, std::ios::trunc);
++    for (const auto& [id, times] : unfinished_) {
++      out << times << ' ' << id << '\n';
++    }
++    if (!out) {
++      return;
++    }
++  }
++  std::filesystem::rename(temp_path, list_path_, ec);
++}
++
++int PipelineCompileGuard::AcquireSlot(const std::string& id) {
++#if !defined(_WIN32)
++  if (fd_ < 0) {
++    return -1;
++  }
++  uint32_t used = used_slots_.load(std::memory_order_relaxed);
++  int slot;
++  do {
++    if (used == UINT32_MAX) {
++      return -1;
++    }
++    slot = std::countr_one(used);
++  } while (!used_slots_.compare_exchange_weak(used, used | (UINT32_C(1) << slot),
++                                              std::memory_order_acq_rel));
++  char text[kSlotBytes] = {};
++  std::memcpy(text, id.data(), std::min<size_t>(id.size(), kSlotBytes - 1));
++  // A pagina suja sobrevive a morte do processo; nao precisa de fsync.
++  (void)!::pwrite(fd_, text, kSlotBytes, off_t(slot) * kSlotBytes);
++  return slot;
++#else
++  (void)id;
++  return -1;
++#endif
++}
++
++void PipelineCompileGuard::ReleaseSlot(int slot) {
++#if !defined(_WIN32)
++  if (slot < 0) {
++    return;
++  }
++  const char zeros[kSlotBytes] = {};
++  (void)!::pwrite(fd_, zeros, kSlotBytes, off_t(slot) * kSlotBytes);
++  used_slots_.fetch_and(~(UINT32_C(1) << slot), std::memory_order_acq_rel);
++#else
++  (void)slot;
++#endif
++}
++
++PipelineCompileGuard::Scope::Scope(PipelineCompileGuard& guard, const std::string& id,
++                                   bool exclusive)
++    : guard_(guard), id_(id) {
++  if (exclusive || guard.serial()) {
++    serial_lock_ = std::unique_lock<std::mutex>(guard.serial_mutex_);
++  }
++  // So depois de chegar a vez: quem espera nao esta dentro do driver.
++  slot_ = guard.AcquireSlot(id);
++}
++
++PipelineCompileGuard::Scope::~Scope() {
++  guard_.ReleaseSlot(slot_);
++  guard_.Forgive(id_);
++}
++
++}  // namespace rex::graphics::vulkan
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 9a65314b149f93e81f2917badf1f3a5fdf850a45..aa96263f5c55abe7210221a5c8fcb6f6bb7cd1d1 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -45,6 +45,7 @@
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/util/draw.h>
+ #include <rex/graphics/vulkan/command_processor.h>
++#include <rex/graphics/vulkan/compile_guard.h>
+ #include <rex/graphics/vulkan/dbz3_hitch.h>
+ #include <rex/graphics/vulkan/pipeline_cache.h>
+ #include <rex/graphics/vulkan/shader.h>
+@@ -52,6 +53,7 @@
+ #include <rex/hash.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
++#include <rex/perf/frame_rate.h>
+ #include <rex/types.h>
+ 
+ #include <shared_mutex>
+@@ -67,6 +69,16 @@ REXCVAR_DEFINE_INT32(
+     .range(-1, 32)
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ 
++REXCVAR_DEFINE_STRING(vulkan_serial_pipelines, "auto", "GPU/Vulkan",
++                      "Bonfire (R2): um vkCreateGraphicsPipelines de cada vez. auto = no driver proprietario da Arm e da "
++                      "PowerVR, que caem compilando em paralelo (issue #8), e em qualquer driver que tenha derrubado o "
++                      "app durante uma compilacao; true; false")
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
++REXCVAR_DEFINE_STRING(vulkan_debug_fail_pipeline, "", "GPU/Vulkan",
++                      "Bonfire (R1), teste: '<hash do VS ou PS em hexadecimal>[:N]' faz falhar as N primeiras tentativas "
++                      "(de 3; sem N, todas) de criar os pipelines com esse shader");
++
+ REXCVAR_DEFINE_INT32(vulkan_pipeline_creation_nice, 10, "GPU/Vulkan",
+                      "Android: nice value of the async pipeline creation threads (0 = same priority as the "
+                      "game). Higher lets the game's threads win the CPU while pipelines compile.")
+@@ -222,6 +234,18 @@ void Dbz3SaveDriverPipelineCache(const ui::vulkan::VulkanDevice::Functions& dfn,
+ // IR3_DEBUG, IR3_SHADER_DEBUG e FD_DEV_FEATURES mudam o que o Turnip compila mas nao o
+ // driverVersion; com o mesmo ficheiro o driver pode devolver binarios feitos com outras flags
+ // (resultados de A/B que nao se repetem). Sufixo = hash dessas variaveis ("" se nenhuma).
++// vulkan_debug_fail_pipeline: a tentativa `attempt` (0 = a primeira) deste pipeline deve falhar?
++bool DebugFailPipeline(uint64_t vs_hash, uint64_t ps_hash, uint32_t attempt) {
++  const std::string spec = REXCVAR_GET(vulkan_debug_fail_pipeline);
++  if (spec.empty()) {
++    return false;
++  }
++  char* end = nullptr;
++  const uint64_t hash = std::strtoull(spec.c_str(), &end, 16);
++  const uint32_t count = *end == ':' ? uint32_t(std::strtoul(end + 1, nullptr, 10)) : 3;
++  return hash && (hash == vs_hash || hash == ps_hash) && attempt < count;
++}
++
+ std::string SwordManDriverEnvSuffix() {
+   const char* names[] = {"TU_DEBUG", "IR3_DEBUG", "IR3_SHADER_DEBUG", "FD_DEV_FEATURES"};
+   std::string all;
+@@ -521,64 +545,58 @@ VulkanPipelineCache::~VulkanPipelineCache() {
+   Shutdown();
+ }
+ 
+-bool VulkanPipelineCache::Initialize() {
++std::unique_ptr<SpirvShaderTranslator> VulkanPipelineCache::CreateShaderTranslator(
++    bool conservative) const {
+   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+-
+-  bool edram_fragment_shader_interlock =
++  const bool edram_fragment_shader_interlock =
+       render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
+-
+   SpirvShaderTranslator::Features translator_features(vulkan_device);
+   if (render_target_cache_.msaa_2x_as_1x_host() && !edram_fragment_shader_interlock) {
+     // Host MSAA is 1x: suppress gl_SampleMask / CapabilitySampleRateShading so
+     // Adreno keeps Early-Z/LRZ and drops ~150 instrs of dead alpha-to-coverage.
+     translator_features.sample_rate_shading = false;
+-    REXGPU_INFO("souls: host 2x->1x active, suppressing gl_SampleMask in fragment shaders");
+   }
+-  shader_translator_ = std::make_unique<SpirvShaderTranslator>(
++  auto translator = std::make_unique<SpirvShaderTranslator>(
+       translator_features, render_target_cache_.msaa_2x_attachments_supported(),
+       render_target_cache_.msaa_2x_no_attachments_supported(), edram_fragment_shader_interlock,
+       render_target_cache_.draw_resolution_scale_x(),
+       render_target_cache_.draw_resolution_scale_y());
+   // Below 1x (draw_resolution_percent): set by the command processor on the render target
+   // cache before the pipeline cache is made.
+-  shader_translator_->SetDrawResolutionPercent(render_target_cache_.draw_resolution_percent());
+-  shader_translator_->SetDrawResolutionDownscaleMode(
+-      render_target_cache_.IsDrawResolutionDownscaleMode());
+-  shader_translator_->Dbz3SetSpecTextureSigns(REXCVAR_GET(dbz3_spec_texture_signs));
+-  shader_translator_->Dbz3SetImplicitLod(REXCVAR_GET(dbz3_tex_implicit_lod));
+-  shader_translator_->SetTextureExpAdjustSpecialization(
+-      REXCVAR_GET(spirv_texture_exp_adjust_specialization));
+-  shader_translator_->SetMathRelaxations(uint32_t(REXCVAR_GET(spirv_ps_relaxed_math)),
+-                                         uint32_t(REXCVAR_GET(spirv_vs_relaxed_math)));
++  translator->SetDrawResolutionPercent(render_target_cache_.draw_resolution_percent());
++  translator->SetDrawResolutionDownscaleMode(render_target_cache_.IsDrawResolutionDownscaleMode());
++  translator->Dbz3SetImplicitLod(REXCVAR_GET(dbz3_tex_implicit_lod));
++  translator->SwordManSetMulZeroOnBits(
++      REXCVAR_GET(swordman_mul_zero_on_bits) > 0 ||
++      (REXCVAR_GET(swordman_mul_zero_on_bits) < 0 &&
++       vulkan_device->properties().driverID == VK_DRIVER_ID_MESA_TURNIP));
++  translator->Dbz3SetIgnoreFetchLodBias(REXCVAR_GET(dbz3_ignore_fetch_lod_bias));
++  // Bonfire (R1): a variante conservadora le os sinais e o expoente das texturas nas constantes de sistema, que sao
++  // sempre preenchidas, e nao usa as contas relaxadas. As bindings sao as mesmas.
++  translator->Dbz3SetSpecTextureSigns(!conservative && REXCVAR_GET(dbz3_spec_texture_signs));
++  translator->SetTextureExpAdjustSpecialization(
++      !conservative && REXCVAR_GET(spirv_texture_exp_adjust_specialization));
++  translator->SetMathRelaxations(conservative ? 0 : uint32_t(REXCVAR_GET(spirv_ps_relaxed_math)),
++                                 conservative ? 0 : uint32_t(REXCVAR_GET(spirv_vs_relaxed_math)));
++  return translator;
++}
++
++bool VulkanPipelineCache::Initialize() {
++  const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++
++  bool edram_fragment_shader_interlock =
++      render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
++
++  shader_translator_ = CreateShaderTranslator(false);
++  // Bonfire 0217: o tradutor das threads de criacao, com exatamente a mesma configuracao.
++  async_shader_translator_ = CreateShaderTranslator(false);
++  if (render_target_cache_.msaa_2x_as_1x_host() && !edram_fragment_shader_interlock) {
++    REXGPU_INFO("souls: host 2x->1x active, suppressing gl_SampleMask in fragment shaders");
++  }
+   if (REXCVAR_GET(spirv_ps_relaxed_math) || REXCVAR_GET(spirv_vs_relaxed_math)) {
+     REXGPU_INFO("VulkanPipelineCache: relaxed math in pixel shaders {}, vertex shaders {}",
+                 REXCVAR_GET(spirv_ps_relaxed_math), REXCVAR_GET(spirv_vs_relaxed_math));
+   }
+-  const bool mul_zero_on_bits =
+-      REXCVAR_GET(swordman_mul_zero_on_bits) > 0 ||
+-      (REXCVAR_GET(swordman_mul_zero_on_bits) < 0 &&
+-       command_processor_.GetVulkanDevice()->properties().driverID == VK_DRIVER_ID_MESA_TURNIP);
+-  shader_translator_->SwordManSetMulZeroOnBits(mul_zero_on_bits);
+-  REXGPU_INFO("swordman: teste de zero da multiplicacao nos bits: {}", mul_zero_on_bits);
+-  shader_translator_->Dbz3SetIgnoreFetchLodBias(REXCVAR_GET(dbz3_ignore_fetch_lod_bias));
+-  // Bonfire 0217: o tradutor das threads de criacao, com exatamente a mesma configuracao.
+-  async_shader_translator_ = std::make_unique<SpirvShaderTranslator>(
+-      translator_features, render_target_cache_.msaa_2x_attachments_supported(),
+-      render_target_cache_.msaa_2x_no_attachments_supported(), edram_fragment_shader_interlock,
+-      render_target_cache_.draw_resolution_scale_x(),
+-      render_target_cache_.draw_resolution_scale_y());
+-  async_shader_translator_->SetDrawResolutionPercent(
+-      render_target_cache_.draw_resolution_percent());
+-  async_shader_translator_->SetDrawResolutionDownscaleMode(
+-      render_target_cache_.IsDrawResolutionDownscaleMode());
+-  async_shader_translator_->Dbz3SetSpecTextureSigns(REXCVAR_GET(dbz3_spec_texture_signs));
+-  async_shader_translator_->Dbz3SetImplicitLod(REXCVAR_GET(dbz3_tex_implicit_lod));
+-  async_shader_translator_->SetTextureExpAdjustSpecialization(
+-      REXCVAR_GET(spirv_texture_exp_adjust_specialization));
+-  async_shader_translator_->SetMathRelaxations(uint32_t(REXCVAR_GET(spirv_ps_relaxed_math)),
+-                                               uint32_t(REXCVAR_GET(spirv_vs_relaxed_math)));
+-  async_shader_translator_->SwordManSetMulZeroOnBits(mul_zero_on_bits);
+-  async_shader_translator_->Dbz3SetIgnoreFetchLodBias(REXCVAR_GET(dbz3_ignore_fetch_lod_bias));
+   if (REXCVAR_GET(dbz3_ignore_fetch_lod_bias)) {
+     REXGPU_INFO("dbz3: LOD bias dos fetch constants ignorado (diagnostico)");
+   }
+@@ -723,6 +741,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+ 
+   // DBZ3-Android: a cache do driver tem de existir antes da pre-compilacao dos
+   // pipelines guardados, que vem a seguir.
++  std::string driver_key;
+   {
+     const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+     // Dragon Burst (0076) + DarkSoulsAndroid: chaveia a cache de pipelines por driverID,
+@@ -740,13 +759,18 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+         uuid_hash = (uuid_hash ^ uint8_t(*p)) * 16777619u;
+       }
+     }
++    driver_key = fmt::format("{}_{:08X}_{:08X}{}", uint32_t(vulkan_device->properties().driverID),
++                             vulkan_device->properties().driverVersion, uuid_hash,
++                             SwordManDriverEnvSuffix());
+     Dbz3InitDriverPipelineCache(
+         vulkan_device->functions(), vulkan_device->device(),
+-        shader_storage_root /
+-            fmt::format("vulkan_driver_pipelines_{}_{:08X}_{:08X}{}.bin",
+-                        uint32_t(vulkan_device->properties().driverID),
+-                        vulkan_device->properties().driverVersion, uuid_hash,
+-                        SwordManDriverEnvSuffix()));
++        shader_storage_root / fmt::format("vulkan_driver_pipelines_{}.bin", driver_key));
++    // Bonfire (R2): antes da pre-compilacao, que e onde um pipeline ruim derrubaria todos os boots.
++    const VkDriverId driver_id = vulkan_device->properties().driverID;
++    compile_guard_.Initialize(shader_storage_root, driver_key,
++                              driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ||
++                                  driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY,
++                              REXCVAR_GET(vulkan_serial_pipelines));
+   }
+ 
+   // Initialize the pipeline storage stream - read pipeline descriptions and
+@@ -754,9 +778,24 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   std::vector<PipelineStoredDescription> pipeline_stored_descriptions;
+   // <Shader hash, modification bits>.
+   std::set<std::pair<uint64_t, uint64_t>> shader_translations_needed;
++  // Bonfire (R3): a lista de pipelines e por driver e versao. Um pipeline que um driver aceita pode derrubar outro, e
++  // antes a troca de driver tinha de apagar tudo. O .xsh (microcodigo do jogo) continua comum.
++  const char* const storage_kind = edram_fragment_shader_interlock ? "fsi" : "fbo";
+   auto pipeline_storage_file_path =
+       shader_storage_shareable_root /
+-      fmt::format("{:08X}.{}.vk.xpso", title_id, edram_fragment_shader_interlock ? "fsi" : "fbo");
++      fmt::format("{:08X}.{}.{}.vk.xpso", title_id, storage_kind, driver_key);
++  {
++    // Ate a 0.6.2 havia uma lista so, apagada a cada troca de driver: ela e do driver em uso.
++    std::error_code ec;
++    const auto old_path =
++        shader_storage_shareable_root / fmt::format("{:08X}.{}.vk.xpso", title_id, storage_kind);
++    if (std::filesystem::exists(old_path, ec) &&
++        !std::filesystem::exists(pipeline_storage_file_path, ec)) {
++      std::filesystem::rename(old_path, pipeline_storage_file_path, ec);
++      REXGPU_INFO("VulkanPipelineCache: lista de pipelines da versao anterior adotada{}",
++                  ec ? " (falhou: " + ec.message() + ")" : std::string());
++    }
++  }
+   pipeline_storage_file_ = rex::filesystem::OpenFile(pipeline_storage_file_path, "a+b");
+   if (!pipeline_storage_file_) {
+     REXGPU_ERROR(
+@@ -939,7 +978,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+     if (find_it != pipelines_.end()) {
+       continue;
+     }
+-    auto& pipeline = *pipelines_.emplace(pipeline_description, Pipeline()).first;
++    auto& pipeline = *pipelines_.try_emplace(pipeline_description).first;
+     PipelineCreationArguments creation_arguments;
+     if (!TryGetPipelineCreationArgumentsForDescription(pipeline_description, &pipeline,
+                                                        creation_arguments)) {
+@@ -1067,6 +1106,8 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+     rex::thread::Wait(storage_write_thread_.get(), false);
+     storage_write_thread_.reset();
+   }
++  // As threads de criacao tambem enfileiram descricoes (EnsurePipelineCreated).
++  std::lock_guard<std::mutex> storage_lock(storage_write_request_lock_);
+   storage_write_shader_queue_.clear();
+   storage_write_pipeline_queue_.clear();
+ 
+@@ -1249,6 +1290,7 @@ void VulkanPipelineCache::Shutdown() {
+   geometry_shaders_.clear();
+ 
+   // Destroy all translated shaders.
++  conservative_translations_.clear();
+   for (auto it : shaders_) {
+     delete it.second;
+   }
+@@ -1258,8 +1300,10 @@ void VulkanPipelineCache::Shutdown() {
+   texture_binding_layouts_.clear();
+ 
+   // Shut down shader translation.
++  conservative_shader_translator_.reset();
+   async_shader_translator_.reset();
+   shader_translator_.reset();
++  compile_guard_.Shutdown();
+ }
+ 
+ VulkanShader* VulkanPipelineCache::LoadShader(xenos::ShaderType shader_type,
+@@ -1446,6 +1490,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
+   SCOPE_profile_cpu_f("gpu");
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+ 
++  last_configure_failed_permanently_ = false;
++
+   // Bonfire 0217: com a criacao assincrona sem placeholder, a traducao vai para as threads de
+   // criacao (vulkan_async_shader_translation); a descricao do estado so precisa da analise do ucode.
+   const bool async_no_placeholder = REXCVAR_GET(async_shader_compilation) &&
+@@ -1539,13 +1585,21 @@ bool VulkanPipelineCache::ConfigurePipeline(
+ 
+   auto it = pipelines_.find(description);
+   if (it != pipelines_.end()) {
+-    // X360-0436: read is_placeholder BEFORE pipeline handle so a worker finishing
++    // X360-0436: read the state BEFORE the pipeline handle so a worker finishing
+     // between the two loads cannot look like a non-pending null pipeline.
+-    const bool pending = it->second.is_placeholder.load(std::memory_order_acquire);
++    const PipelineState state = it->second.state.load(std::memory_order_acquire);
++    const bool queued = it->second.is_placeholder.load(std::memory_order_acquire);
+     VkPipeline found_pipeline = it->second.pipeline.load(std::memory_order_acquire);
+     if (found_pipeline == VK_NULL_HANDLE) {
+-      if (use_async && REXCVAR_GET(souls_async_no_placeholder) && pending) {
++      if (state == PipelineState::kFailed ||
++          it->second.state.load(std::memory_order_acquire) == PipelineState::kFailed) {
++        last_configure_failed_permanently_ = true;
++        rex::perf::GetPipelineStats().lost_draws.fetch_add(1, std::memory_order_relaxed);
++        return false;
++      }
++      if (queued) {
+         // Still compiling on background worker thread: skip just this single draw without stalling.
++        rex::perf::GetPipelineStats().pending_draws.fetch_add(1, std::memory_order_relaxed);
+         return false;
+       }
+       dbz3_hitch::Scope dbz3_scope(dbz3_hitch::kPipelineSync);
+@@ -1568,7 +1622,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
+   }
+ 
+   // Create the pipeline if not already existing.
+-  auto& pipeline = *pipelines_.emplace(description, Pipeline()).first;
++  auto& pipeline = *pipelines_.try_emplace(description).first;
+   PipelineCreationArguments creation_arguments_real;
+   if (!TryGetPipelineCreationArgumentsForDescription(description, &pipeline,
+                                                      creation_arguments_real, false,
+@@ -1577,6 +1631,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
+     return false;
+   }
+ 
++  // Bonfire (R2): gravada por quem terminar de criar o pipeline, e so se der certo.
++  pipeline.second.store_when_ready.store(true, std::memory_order_release);
+   bool queued_async_creation = false;
+   if (use_async) {
+     creation_arguments_real.priority = async_priority;
+@@ -1620,32 +1676,22 @@ bool VulkanPipelineCache::ConfigurePipeline(
+       dbz3_created = EnsurePipelineCreated(creation_arguments_real);
+     }
+     if (!dbz3_created) {
+-      pipelines_.erase(description);
++      // Fica em kFailed: apagar a entrada faria cada draw compilar de novo.
++      last_configure_failed_permanently_ = true;
++      rex::perf::GetPipelineStats().lost_draws.fetch_add(1, std::memory_order_relaxed);
+       return false;
+     }
+   }
+-  if (!queued_async_creation) {
+-    pipeline.second.is_placeholder.store(false, std::memory_order_release);
+-  }
+ 
+-  if (pipeline_storage_file_) {
+-    assert_not_null(storage_write_thread_);
+-    pipeline_storage_file_flush_needed_ = true;
+-    {
+-      std::lock_guard<std::mutex> lock(storage_write_request_lock_);
+-      storage_write_pipeline_queue_.emplace_back();
+-      PipelineStoredDescription& stored_description = storage_write_pipeline_queue_.back();
+-      stored_description.description_hash = description.GetHash();
+-      std::memcpy(&stored_description.description, &description, sizeof(description));
+-    }
+-    storage_write_request_cond_.notify_all();
+-  }
+   last_pipeline_ = &pipeline;
+   pipeline_out = pipeline.second.pipeline.load(std::memory_order_acquire);
+   pipeline_layout_out = pipeline.second.pipeline_layout.load(std::memory_order_acquire);
+   if (pipeline_handle_out) {
+     *pipeline_handle_out = &pipeline.second;
+   }
++  if (pipeline_out == VK_NULL_HANDLE && queued_async_creation) {
++    rex::perf::GetPipelineStats().pending_draws.fetch_add(1, std::memory_order_relaxed);
++  }
+   return pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr;
+ }
+ 
+@@ -3569,17 +3615,123 @@ bool VulkanPipelineCache::TranslateShadersForCreation(
+   return true;
+ }
+ 
++const VulkanShader::VulkanTranslation* VulkanPipelineCache::GetConservativeTranslation(
++    const VulkanShader::VulkanTranslation& translation) {
++  std::lock_guard<std::mutex> lock(async_translation_mutex_);
++  auto& slot = conservative_translations_[{&translation.shader(), translation.modification()}];
++  if (!slot) {
++    if (!conservative_shader_translator_) {
++      conservative_shader_translator_ = CreateShaderTranslator(true);
++    }
++    VulkanShader& shader =
++        const_cast<VulkanShader&>(static_cast<const VulkanShader&>(translation.shader()));
++    slot = std::make_unique<VulkanShader::VulkanTranslation>(shader, translation.modification());
++    slot->set_full_precision();
++    TranslateAnalyzedShader(*conservative_shader_translator_, *slot);
++  }
++  return slot->is_valid() && slot->shader_module() != VK_NULL_HANDLE ? slot.get() : nullptr;
++}
++
++void VulkanPipelineCache::SetPipelineFailed(const PipelineCreationArguments& creation_arguments,
++                                            const char* reason, VkResult result) {
++  Pipeline& pipeline = creation_arguments.pipeline->second;
++  const bool has_placeholder = pipeline.pipeline.load(std::memory_order_acquire) != VK_NULL_HANDLE;
++  const uint32_t failed =
++      rex::perf::GetPipelineStats().failed.fetch_add(1, std::memory_order_relaxed) + 1;
++  REXGPU_ERROR(
++      "Pipeline FALHOU: vs={:016X} ps={:016X} descricao={:016X} motivo={} VkResult={}; {} ({} em falha nesta sessao)",
++      creation_arguments.vertex_shader->shader().ucode_data_hash(),
++      creation_arguments.pixel_shader ? creation_arguments.pixel_shader->shader().ucode_data_hash()
++                                      : 0,
++      creation_arguments.pipeline->first.GetHash(), reason, int32_t(result),
++      has_placeholder ? "fica o placeholder" : "os draws dele nao aparecem", failed);
++  pipeline.state.store(PipelineState::kFailed, std::memory_order_release);
++  pipeline.is_placeholder.store(false, std::memory_order_release);
++}
++
+ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments& creation_arguments,
+                                                 VkShaderModule fragment_shader_override) {
+-  VkPipeline existing_pipeline =
+-      creation_arguments.pipeline->second.pipeline.load(std::memory_order_acquire);
+-  bool is_placeholder =
+-      creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
+-  bool creating_placeholder = fragment_shader_override != VK_NULL_HANDLE;
+-  if (existing_pipeline != VK_NULL_HANDLE) {
+-    if (!is_placeholder || creating_placeholder) {
++  Pipeline& pipeline = creation_arguments.pipeline->second;
++  const bool creating_placeholder = fragment_shader_override != VK_NULL_HANDLE;
++  if (pipeline.pipeline.load(std::memory_order_acquire) != VK_NULL_HANDLE &&
++      (creating_placeholder || !pipeline.is_placeholder.load(std::memory_order_acquire))) {
++    return true;
++  }
++
++  const std::string guard_id = fmt::format(
++      "vs{:016X} ps{:016X} d{:016X}", creation_arguments.vertex_shader->shader().ucode_data_hash(),
++      creation_arguments.pixel_shader ? creation_arguments.pixel_shader->shader().ucode_data_hash()
++                                      : 0,
++      creation_arguments.pipeline->first.GetHash());
++  VkResult result = VK_SUCCESS;
++  if (creating_placeholder) {
++    return TryCreatePipeline(creation_arguments, fragment_shader_override, CreationAttempt::kNormal,
++                             guard_id + " p", result);
++  }
++
++  const char* reason = "driver";
++  for (uint32_t i = 0; i < uint32_t(CreationAttempt::kCount); ++i) {
++    const CreationAttempt attempt = CreationAttempt(i);
++    const std::string attempt_id =
++        attempt == CreationAttempt::kConservative ? guard_id + " c" : guard_id;
++    if (compile_guard_.IsBlocked(attempt_id)) {
++      REXGPU_WARN("Pipeline {} bloqueado: o driver caiu compilando-o em 2 sessoes", attempt_id);
++      reason = "bloqueado";
++      continue;
++    }
++    if (TryCreatePipeline(creation_arguments, VK_NULL_HANDLE, attempt, attempt_id, result)) {
++      if (attempt != CreationAttempt::kNormal) {
++        rex::perf::GetPipelineStats().recovered.fetch_add(1, std::memory_order_relaxed);
++        REXGPU_WARN("Pipeline {} pronto na tentativa {} ({})", guard_id, i + 1,
++                    attempt == CreationAttempt::kConservative ? "shaders conservadores"
++                                                              : "sem o cache do driver");
++      }
++      pipeline.state.store(PipelineState::kReady, std::memory_order_release);
++      if (pipeline.store_when_ready.exchange(false, std::memory_order_acq_rel)) {
++        std::lock_guard<std::mutex> lock(storage_write_request_lock_);
++        if (pipeline_storage_file_) {
++          PipelineStoredDescription& stored = storage_write_pipeline_queue_.emplace_back();
++          stored.description_hash = creation_arguments.pipeline->first.GetHash();
++          std::memcpy(&stored.description, &creation_arguments.pipeline->first,
++                      sizeof(stored.description));
++          pipeline_storage_file_flush_needed_ = true;
++          storage_write_request_cond_.notify_all();
++        }
++      }
+       return true;
+     }
++    if (result == VK_ERROR_DEVICE_LOST) {
++      reason = "device perdido";
++      break;
++    }
++    if (result == VK_SUCCESS) {
++      // Nem chegou ao driver (descricao sem suporte, shader invalido): so os
++      // shaders conservadores poderiam mudar algo.
++      reason = "descricao ou shader invalido";
++      i = std::max(i, uint32_t(CreationAttempt::kNoDriverCache));
++    }
++  }
++  SetPipelineFailed(creation_arguments, reason, result);
++  return false;
++}
++
++bool VulkanPipelineCache::TryCreatePipeline(const PipelineCreationArguments& creation_arguments,
++                                            VkShaderModule fragment_shader_override,
++                                            CreationAttempt attempt, const std::string& guard_id,
++                                            VkResult& result_out) {
++  result_out = VK_SUCCESS;
++  const bool creating_placeholder = fragment_shader_override != VK_NULL_HANDLE;
++  const bool conservative = attempt == CreationAttempt::kConservative;
++  const VulkanShader::VulkanTranslation* vertex_translation = creation_arguments.vertex_shader;
++  const VulkanShader::VulkanTranslation* pixel_translation = creation_arguments.pixel_shader;
++  if (conservative) {
++    vertex_translation = GetConservativeTranslation(*vertex_translation);
++    if (pixel_translation) {
++      pixel_translation = GetConservativeTranslation(*pixel_translation);
++    }
++    if (!vertex_translation || (creation_arguments.pixel_shader && !pixel_translation)) {
++      return false;
++    }
+   }
+ 
+   // This function preferably should validate the description to prevent
+@@ -3620,7 +3772,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   std::array<uint32_t, 32> dbz3_spec_data;
+   VkSpecializationInfo dbz3_spec_info = {};
+   const VkSpecializationInfo* dbz3_spec = nullptr;
+-  if (shader_translator_->dbz3_spec_texture_signs()) {
++  if (!conservative && shader_translator_->dbz3_spec_texture_signs()) {
+     for (uint32_t i = 0; i < 32; ++i) {
+       dbz3_spec_entries[i].constantID = SpirvShaderTranslator::kDbz3TextureSignsSpecIdBase + i;
+       dbz3_spec_entries[i].offset = uint32_t(sizeof(uint32_t) * i);
+@@ -3640,7 +3792,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   std::array<uint32_t, 33> fragment_spec_data;
+   VkSpecializationInfo fragment_spec_info = {};
+   const VkSpecializationInfo* fragment_spec = dbz3_spec;
+-  if (description.texture_exp_adjust_zero) {
++  if (!conservative && description.texture_exp_adjust_zero) {
+     uint32_t fragment_spec_count = 0;
+     if (dbz3_spec) {
+       std::copy(dbz3_spec_entries.begin(), dbz3_spec_entries.end(),
+@@ -3661,8 +3813,8 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   }
+ 
+   // Vertex or tessellation evaluation shader (plus helper stages for tessellation).
+-  assert_true(creation_arguments.vertex_shader->is_translated());
+-  if (!creation_arguments.vertex_shader->is_valid()) {
++  assert_true(vertex_translation->is_translated());
++  if (!vertex_translation->is_valid()) {
+     return false;
+   }
+   if (tessellated) {
+@@ -3696,7 +3848,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+     shader_stage_tess_eval.pNext = nullptr;
+     shader_stage_tess_eval.flags = 0;
+     shader_stage_tess_eval.stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+-    shader_stage_tess_eval.module = creation_arguments.vertex_shader->shader_module();
++    shader_stage_tess_eval.module = vertex_translation->shader_module();
+     assert_true(shader_stage_tess_eval.module != VK_NULL_HANDLE);
+     shader_stage_tess_eval.pName = "main";
+     shader_stage_tess_eval.pSpecializationInfo = dbz3_spec;
+@@ -3706,7 +3858,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+     shader_stage_vertex.pNext = nullptr;
+     shader_stage_vertex.flags = 0;
+     shader_stage_vertex.stage = VK_SHADER_STAGE_VERTEX_BIT;
+-    shader_stage_vertex.module = creation_arguments.vertex_shader->shader_module();
++    shader_stage_vertex.module = vertex_translation->shader_module();
+     assert_true(shader_stage_vertex.module != VK_NULL_HANDLE);
+     shader_stage_vertex.pName = "main";
+     shader_stage_vertex.pSpecializationInfo = dbz3_spec;
+@@ -3736,12 +3888,12 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   shader_stage_fragment.pSpecializationInfo = nullptr;
+   if (fragment_shader_override != VK_NULL_HANDLE) {
+     shader_stage_fragment.module = fragment_shader_override;
+-  } else if (creation_arguments.pixel_shader) {
+-    assert_true(creation_arguments.pixel_shader->is_translated());
+-    if (!creation_arguments.pixel_shader->is_valid()) {
++  } else if (pixel_translation) {
++    assert_true(pixel_translation->is_translated());
++    if (!pixel_translation->is_valid()) {
+       return false;
+     }
+-    shader_stage_fragment.module = creation_arguments.pixel_shader->shader_module();
++    shader_stage_fragment.module = pixel_translation->shader_module();
+     assert_true(shader_stage_fragment.module != VK_NULL_HANDLE);
+     shader_stage_fragment.pSpecializationInfo = fragment_spec;
+   } else {
+@@ -4102,10 +4254,26 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+ 
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+-  VkPipeline pipeline;
+-  std::shared_lock<std::shared_mutex> dbz3_cache_lock(g_dbz3_driver_cache_rw);
+-  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, g_dbz3_driver_cache.cache, 1,
+-                                                         &pipeline_create_info, nullptr, &pipeline);
++  VkPipeline pipeline = VK_NULL_HANDLE;
++  VkResult create_result;
++  if (DebugFailPipeline(creation_arguments.vertex_shader->shader().ucode_data_hash(),
++                        creation_arguments.pixel_shader
++                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()
++                            : 0,
++                        uint32_t(attempt))) {
++    create_result = VK_ERROR_UNKNOWN;
++  } else {
++    const bool use_driver_cache = attempt == CreationAttempt::kNormal;
++    std::shared_lock<std::shared_mutex> dbz3_cache_lock(g_dbz3_driver_cache_rw, std::defer_lock);
++    PipelineCompileGuard::Scope guard_scope(compile_guard_, guard_id, !use_driver_cache);
++    if (use_driver_cache) {
++      dbz3_cache_lock.lock();
++    }
++    create_result = dfn.vkCreateGraphicsPipelines(
++        device, use_driver_cache ? g_dbz3_driver_cache.cache : VK_NULL_HANDLE, 1,
++        &pipeline_create_info, nullptr, &pipeline);
++  }
++  result_out = create_result;
+   if (create_result == VK_SUCCESS) {
+     g_dbz3_driver_cache.dirty.fetch_add(1, std::memory_order_relaxed);
+   }
+@@ -4114,10 +4282,11 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()
+                            : 0;
+     REXGPU_ERROR(
+-        "VulkanPipelineCache: vkCreateGraphicsPipelines failed (result={}, vs={:016X}, "
++        "VulkanPipelineCache: vkCreateGraphicsPipelines failed (tentativa {}, result={}, vs={:016X}, "
+         "ps={:016X}, topo={}, geom={}, tess_mode={}, patch_cp={}, render_pass_key=0x{:08X}, "
+         "dynamic_rendering={})",
+-        int32_t(create_result), creation_arguments.vertex_shader->shader().ucode_data_hash(),
++        uint32_t(attempt) + 1, int32_t(create_result),
++        creation_arguments.vertex_shader->shader().ucode_data_hash(),
+         ps_hash, uint32_t(description.primitive_topology), uint32_t(description.geometry_shader),
+         uint32_t(description.tessellation_mode),
+         creation_arguments.tessellation_patch_control_points, description.render_pass_key.key,
+@@ -4144,6 +4313,14 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   return true;
+ }
+ 
++void VulkanPipelineCache::CreateQueuedPipeline(PipelineCreationArguments& creation_arguments) {
++  if (TranslateShadersForCreation(creation_arguments)) {
++    EnsurePipelineCreated(creation_arguments);
++  } else {
++    SetPipelineFailed(creation_arguments, "traducao do shader", VK_SUCCESS);
++  }
++}
++
+ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+ #if defined(__ANDROID__)
+   // Bonfire 0212 (como o gow3, que deixa os compiladores em prioridade baixa): a compilacao assincrona de
+@@ -4172,21 +4349,7 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+       ++creation_threads_busy_;
+     }
+ 
+-    bool created = TranslateShadersForCreation(creation_arguments) &&
+-                   EnsurePipelineCreated(creation_arguments);
+-    if (!created) {
+-      bool has_placeholder =
+-          creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
+-      VkPipeline pipeline =
+-          creation_arguments.pipeline->second.pipeline.load(std::memory_order_acquire);
+-      if (has_placeholder && pipeline != VK_NULL_HANDLE) {
+-        // Keep the placeholder resident and stop waiting for a real pipeline.
+-        creation_arguments.pipeline->second.is_placeholder.store(false, std::memory_order_release);
+-      } else {
+-        creation_arguments.pipeline->second.pipeline.store(VK_NULL_HANDLE,
+-                                                           std::memory_order_release);
+-      }
+-    }
++    CreateQueuedPipeline(creation_arguments);
+ 
+     {
+       std::lock_guard<std::mutex> lock(creation_request_lock_);
+@@ -4207,20 +4370,7 @@ void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
+       creation_arguments = creation_queue_.top();
+       creation_queue_.pop();
+     }
+-    bool created = TranslateShadersForCreation(creation_arguments) &&
+-                   EnsurePipelineCreated(creation_arguments);
+-    if (!created) {
+-      bool has_placeholder =
+-          creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
+-      VkPipeline pipeline =
+-          creation_arguments.pipeline->second.pipeline.load(std::memory_order_acquire);
+-      if (has_placeholder && pipeline != VK_NULL_HANDLE) {
+-        creation_arguments.pipeline->second.is_placeholder.store(false, std::memory_order_release);
+-      } else {
+-        creation_arguments.pipeline->second.pipeline.store(VK_NULL_HANDLE,
+-                                                           std::memory_order_release);
+-      }
+-    }
++    CreateQueuedPipeline(creation_arguments);
+   }
+ }
+ 
+diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
+index c25341da5a1f7d38aac9745f3c06889bd1f5accc..f98d4168d94590840eb6af2b08ccd31660fd460b 100644
+--- a/src/graphics/vulkan/shader.cpp
++++ b/src/graphics/vulkan/shader.cpp
+@@ -197,7 +197,7 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+   shader_module_create_info.pCode = reinterpret_cast<const uint32_t*>(translated_binary().data());
+   // 0114: pixel shaders com a aritmetica em fp16 (swordman_ps_fp16).
+   std::vector<uint32_t> relaxed;
+-  if (REXCVAR_GET(swordman_ps_fp16) && shader().type() == xenos::ShaderType::kPixel &&
++  if (!full_precision_ && REXCVAR_GET(swordman_ps_fp16) && shader().type() == xenos::ShaderType::kPixel &&
+       translated_binary().size() % 4 == 0) {
+     relaxed.resize(translated_binary().size() / 4);
+     std::memcpy(relaxed.data(), translated_binary().data(), translated_binary().size());
+diff --git a/src/ui/overlay/debug_overlay.cpp b/src/ui/overlay/debug_overlay.cpp
+index 309702d10c214843b15da1c2212f8eef1cb0e5fa..0f708c0176cc0639532b2ec3def9cadc80c8a78d 100644
+--- a/src/ui/overlay/debug_overlay.cpp
++++ b/src/ui/overlay/debug_overlay.cpp
+@@ -230,11 +230,11 @@ void DebugOverlayDialog::OnDraw(ImGuiIO& io) {
+ 
+   // Labels in the app's language (debug_overlay_language).
+   struct Labels {
+-    const char *game, *display, *frame_time, *gpu, *cpu, *low;
++    const char *game, *display, *frame_time, *gpu, *cpu, *low, *failed;
+   };
+-  static const Labels kPt{"Jogo", "Tela", "TEMPO DE FRAME", "GPU", "CPU (principal)", "1% low"};
+-  static const Labels kEs{"Juego", "Pantalla", "TIEMPO DE FRAME", "GPU", "CPU (principal)", "1% low"};
+-  static const Labels kEn{"Game", "Display", "FRAME TIME", "GPU", "CPU (main thread)", "1% low"};
++  static const Labels kPt{"Jogo", "Tela", "TEMPO DE FRAME", "GPU", "CPU (principal)", "1% low", "Pipelines falhos"};
++  static const Labels kEs{"Juego", "Pantalla", "TIEMPO DE FRAME", "GPU", "CPU (principal)", "1% low", "Pipelines fallidos"};
++  static const Labels kEn{"Game", "Display", "FRAME TIME", "GPU", "CPU (main thread)", "1% low", "Failed pipelines"};
+   const std::string language = REXCVAR_GET(debug_overlay_language);
+   const Labels& l = language == "pt" ? kPt : language == "es" ? kEs : kEn;
+   const bool simple = REXCVAR_GET(debug_overlay_detail) == "simple";
+@@ -276,6 +276,14 @@ void DebugOverlayDialog::OnDraw(ImGuiIO& io) {
+   if (std::string upscaler = UpscalerText(); !upscaler.empty()) {
+     rows.emplace_back("Upscaler", std::move(upscaler));
+   }
++  // Bonfire (R1): so aparece quando ha pipeline em `falhou` (a imagem esta incompleta).
++  const rex::perf::PipelineStats& pipelines = rex::perf::GetPipelineStats();
++  if (const uint32_t failed = pipelines.failed.load(std::memory_order_relaxed)) {
++    std::snprintf(text, sizeof(text), "%u (%llu draws)", failed,
++                  static_cast<unsigned long long>(
++                      pipelines.lost_draws.load(std::memory_order_relaxed)));
++    rows.emplace_back(l.failed, text);
++  }
+ 
+   // Layout, in 1080p units scaled to the display. Drawn behind all windows and
+   // without one, so it never takes the mouse from the game or the menus.
