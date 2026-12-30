@@ -96,6 +96,8 @@ if(ANDROID)
         runtime/ds1_overrides.cpp
         runtime/ds1_ptbr_overlay.cpp
         runtime/ds1_game_state.cpp
+        runtime/ds1_save_guard.cpp
+        runtime/ds1_exe_check.cpp
     )
     target_include_directories(ds1pc PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime"
@@ -122,6 +124,8 @@ else()
         runtime/ds1_overrides.cpp
         runtime/ds1_ptbr_overlay.cpp
         runtime/ds1_game_state.cpp
+        runtime/ds1_save_guard.cpp
+        runtime/ds1_exe_check.cpp
     )
     target_include_directories(ds1_pc_host PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime"

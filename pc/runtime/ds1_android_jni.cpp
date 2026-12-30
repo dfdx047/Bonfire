@@ -1,6 +1,8 @@
 #ifdef __ANDROID__
 
+#include "ds1_exe_check.hpp"
 #include "ds1_runtime.hpp"
+#include "ds1_save_guard.hpp"
 #include "dfd/rt/env.hpp"
 #include "dfd/rt/win32_hle.hpp"
 
@@ -11,9 +13,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 
-#include <mutex>
 #define ALOGI(...) __android_log_print(ANDROID_LOG_INFO,  "DS1PC", __VA_ARGS__)
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DS1PC", __VA_ARGS__)
 
@@ -22,9 +24,9 @@ extern "C" int ds1pc_play_control_state();
 
 namespace {
 
+std::mutex g_anw_mtx; // UI (surfaceDestroyed) e ds1-pc-main (primeira janela)
 ANativeWindow* g_anw = nullptr;
 std::atomic<uint32_t> g_trap_logs{0};
-std::mutex g_anw_mtx; // UI (surfaceDestroyed) e ds1-pc-main (primeira janela)
 
 void android_trap_handler(dfd::rt::X86Context& ctx, uint32_t eip, const char* text) {
     uint32_t n = g_trap_logs.fetch_add(1, std::memory_order_relaxed);
@@ -53,9 +55,10 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeSetSurface(
 
 JNIEXPORT void JNICALL
 Java_com_dfdx047_bonfire_game_PcGameActivity_nativeClearSurface(JNIEnv*, jclass) {
-    if (g_anw) {
-        ds1::set_native_window(nullptr, 0, 0);
     std::lock_guard<std::mutex> lk(g_anw_mtx);
+    if (g_anw) {
+        // So volta com a apresentacao parada: o Android destroi a janela logo depois.
+        ds1::set_native_window(nullptr, 0, 0);
         ANativeWindow_release(g_anw);
         g_anw = nullptr;
     }
@@ -96,7 +99,8 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeDebugPlayState(JNIEnv* env, j
     return env->NewStringUTF(ds1::debug_play_state().c_str());
 }
 
-JNIEXPORT void JNICALL
+// Devolve null quando o jogo rodou e saiu, ou o codigo da causa (ds1_exe_check.hpp, "memory" ou "runtime").
+JNIEXPORT jstring JNICALL
 Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     JNIEnv* env, jclass, jstring jExePath, jstring jGameDir, jint width, jint height, jint fpsCap) {
     const char* exe_c = env->GetStringUTFChars(jExePath, nullptr);
@@ -152,6 +156,16 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
                  ds1::graphics_config().width, ds1::graphics_config().height,
                  ds1::graphics_config().unlock_fps ? 1 : 0, ds1::graphics_config().fps_cap);
 
+    auto fail = [env](const char* code) { return env->NewStringUTF(code); };
+    std::string exe_detail;
+    const std::string exe_error = ds1::check_exe(exe_path, exe_detail);
+    std::fprintf(stderr, "[DS1-EXE] %s: %s\n", exe_error.empty() ? "ok" : exe_error.c_str(), exe_detail.c_str());
+    if (!exe_error.empty()) {
+        ALOGE("DARKSOULS.exe recusado (%s): %s", exe_error.c_str(), exe_detail.c_str());
+        return fail(exe_error.c_str());
+    }
+    ds1::save_guard::restore_if_broken(game_dir + "/saves/NBGI/DarkSouls/DRAKS0005.sl2", ds1::save_copies_dir());
+
     auto& rt = dfd::rt::Runtime::instance();
     rt.set_trap_handler(android_trap_handler);
 
@@ -160,11 +174,13 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     uint32_t image_base = 0;
     if (!rt.memory().reserve_4gb(err)) {
         ALOGE("ERRO reserve_4gb: %s", err.c_str());
-        return;
+        std::fprintf(stderr, "[DS1] ERRO reserve_4gb: %s\n", err.c_str());
+        return fail("memory");
     }
     if (!rt.memory().load_pe32_image(exe_path, entry_va, image_base, err)) {
         ALOGE("ERRO load_pe32_image: %s", err.c_str());
-        return;
+        std::fprintf(stderr, "[DS1] ERRO load_pe32_image: %s\n", err.c_str());
+        return fail("exe_not_pe");
     }
     ALOGI("PE32 carregado em 0x%08X (host base=%p), EntryPoint=0x%08X",
           image_base, static_cast<void*>(rt.memory().base()), entry_va);
@@ -173,7 +189,7 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     auto& ks = dfd::rt::KernelState::instance();
     if (!ks.init(rt.memory(), image_base)) {
         ALOGE("ERRO KernelState::init");
-        return;
+        return fail("runtime");
     }
     ks.set_current_dir(game_dir);
 
@@ -201,7 +217,7 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     auto fn = rt.lookup_function(entry_va);
     if (!fn) {
         ALOGE("ERRO: EntryPoint 0x%08X nao encontrado!", entry_va);
-        return;
+        return fail("exe_version");
     }
 
     ALOGI("Executando DARKSOULS.exe @ 0x%08X...", entry_va);
@@ -211,6 +227,8 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
           ctx.eax,
           static_cast<unsigned long long>(rt.trap_count()),
           static_cast<unsigned long long>(rt.missing_api_count()));
+    ds1::save_guard::flush();
+    return nullptr;
 }
 
 } // extern "C"

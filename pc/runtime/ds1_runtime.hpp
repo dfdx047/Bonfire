@@ -74,6 +74,8 @@ uint32_t write_wstr(uint8_t* base, uint32_t va, uint32_t cap_wchars, const std::
 std::string resolve_game_path(const std::string& win_path);
 void set_game_root_dir(const std::string& dir);
 const std::string& get_game_root_dir();
+// Copias do save feitas pelo save_guard; fora de saves/ para nao entrar no exportar/importar do launcher.
+std::string save_copies_dir();
 
 // Alocador de thunks COM sinteticos (0x7E000000..0x7EFFFFFF)
 // Permite criar vtables C++ na memoria guest que despacham direto para funcoes C++ host!

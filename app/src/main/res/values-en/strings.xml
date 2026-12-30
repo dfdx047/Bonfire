@@ -463,6 +463,13 @@
     <string name="pc_debug_title">Debug log (DS1 PC)</string>
     <string name="pc_debug_sub">Turns on the detailed [DS1-…] logs in logs/ds1_pc_last.log</string>
     <string name="pc_native_failed">Could not start Dark Souls (PC): %1$s</string>
+    <string name="pc_start_failed_title">The game did not start</string>
+    <string name="pc_exe_missing">DARKSOULS.exe was not found or could not be read. Import the game folder again.</string>
+    <string name="pc_exe_not_pe">DARKSOULS.exe is incomplete or is not the game executable. Copy the file from your computer again.</string>
+    <string name="pc_exe_drm">This DARKSOULS.exe still has the Steam protection, and Bonfire cannot read it that way. It needs the executable without that wrapper, from the same version.</string>
+    <string name="pc_exe_version">This DARKSOULS.exe is from another version of the game. Bonfire works with the Steam Prepare to Die Edition on its last update; the Remastered and the old GFWL version do not work.</string>
+    <string name="pc_start_memory">The device did not provide enough memory for the game. Close other apps and try again.</string>
+    <string name="pc_start_runtime">The game engine did not start. Use “Export logs” and send the file to the developer.</string>
     <string name="pc_err_vulkan13">Dark Souls (PC) needs Vulkan %1$s: enable a Turnip driver in the Drivers tab.</string>
     <string name="pc_warn_qcom_driver">Adreno: if you see blocks or broken shadows, enable Turnip in Drivers.</string>
     <string name="pc_keyboard">Keyboard</string>

@@ -1,4 +1,6 @@
 #include "ds1_runtime.hpp"
+#include "ds1_save_guard.hpp"
+#include "ds1_time_util.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -479,34 +482,56 @@ void k32_GetLocalTime(X86Context& ctx, uint8_t* base) {
     ret_stdcall(ctx, 1, 0);
 }
 
+// Deslocamento do fuso do aparelho agora, em unidades de 100 ns (a leste de UTC = positivo).
+static int64_t local_offset_ticks() {
+    std::time_t t = std::time(nullptr);
+    std::tm lt{};
+    localtime_r(&t, &lt);
+    return static_cast<int64_t>(lt.tm_gmtoff) * 10000000ll;
+}
+static uint64_t rd64(uint8_t* base, uint32_t va) {
+    uint64_t v = 0;
+    std::memcpy(&v, base + va, 8);
+    return v;
+}
+
 void k32_FileTimeToSystemTime(X86Context& ctx, uint8_t* base) {
-    uint32_t st = arg(ctx, base, 1);
-    if (st) {
-        std::memset(base + st, 0, 16);
-        wr16(base, st, 2026);
-        wr16(base, st + 2, 1);
-        wr16(base, st + 6, 1);
-    }
-    ret_stdcall(ctx, 2, 1);
+    const uint32_t ft = arg(ctx, base, 0), out = arg(ctx, base, 1);
+    wintime::SystemTime st;
+    static_assert(sizeof(st) == 16);
+    const bool ok = ft && out && wintime::to_system(rd64(base, ft), st);
+    if (ok) std::memcpy(base + out, &st, sizeof(st));
+    else dfd::rt::KernelState::set_last_error(87u); // ERROR_INVALID_PARAMETER
+    ret_stdcall(ctx, 2, ok ? 1 : 0);
 }
 void k32_SystemTimeToFileTime(X86Context& ctx, uint8_t* base) {
-    uint32_t ft = arg(ctx, base, 1);
-    if (ft) wr64(base, ft, 133000000000000000ULL);
-    ret_stdcall(ctx, 2, 1);
+    const uint32_t in = arg(ctx, base, 0), out = arg(ctx, base, 1);
+    wintime::SystemTime st;
+    uint64_t ft = 0;
+    if (in) std::memcpy(&st, base + in, sizeof(st));
+    const bool ok = in && out && wintime::to_file(st, ft);
+    if (ok) wr64(base, out, ft);
+    else dfd::rt::KernelState::set_last_error(87u);
+    ret_stdcall(ctx, 2, ok ? 1 : 0);
 }
 void k32_FileTimeToLocalFileTime(X86Context& ctx, uint8_t* base) {
-    uint32_t src = arg(ctx, base, 0);
-    uint32_t dst = arg(ctx, base, 1);
-    if (src && dst) std::memcpy(base + dst, base + src, 8);
+    const uint32_t src = arg(ctx, base, 0), dst = arg(ctx, base, 1);
+    if (src && dst) wr64(base, dst, rd64(base, src) + static_cast<uint64_t>(local_offset_ticks()));
     ret_stdcall(ctx, 2, 1);
 }
 void k32_LocalFileTimeToFileTime(X86Context& ctx, uint8_t* base) {
-    k32_FileTimeToLocalFileTime(ctx, base);
+    const uint32_t src = arg(ctx, base, 0), dst = arg(ctx, base, 1);
+    if (src && dst) wr64(base, dst, rd64(base, src) - static_cast<uint64_t>(local_offset_ticks()));
+    ret_stdcall(ctx, 2, 1);
 }
 void k32_GetTimeZoneInformation(X86Context& ctx, uint8_t* base) {
-    uint32_t p = arg(ctx, base, 0);
-    if (p) std::memset(base + p, 0, 172);
-    ret_stdcall(ctx, 1, 0);
+    const uint32_t p = arg(ctx, base, 0);
+    if (p) {
+        // Bias em minutos (UTC = local + Bias), ja com o horario de verao de hoje; sem datas de troca.
+        std::memset(base + p, 0, 172);
+        wr32(base, p, static_cast<uint32_t>(static_cast<int32_t>(-local_offset_ticks() / 600000000ll)));
+    }
+    ret_stdcall(ctx, 1, 0); // TIME_ZONE_ID_UNKNOWN
 }
 
 // Files / Paths / INI (sincronizacao bidirecional com DarkSouls.ini!)
@@ -527,8 +552,35 @@ void k32_GetFileAttributesW(X86Context& ctx, uint8_t* base) {
     ret_stdcall(ctx, 1, S_ISDIR(st.st_mode) ? 0x10u : 0x80u);
 }
 void k32_GetFileType(X86Context& ctx, uint8_t*) { ret_stdcall(ctx, 1, 1); } // FILE_TYPE_DISK
-void k32_FlushFileBuffers(X86Context& ctx, uint8_t*) { ret_stdcall(ctx, 1, 1); }
-void k32_SetEndOfFile(X86Context& ctx, uint8_t*) { ret_stdcall(ctx, 1, 1); }
+static std::shared_ptr<dfd::rt::KernelObject> file_object(uint32_t h) {
+    auto obj = dfd::rt::KernelState::instance().get_object(h);
+    return (obj && obj->kind == dfd::rt::HandleKind::File && obj->fd >= 0) ? obj : nullptr;
+}
+void k32_FlushFileBuffers(X86Context& ctx, uint8_t* base) {
+    auto f = file_object(arg(ctx, base, 0));
+    // Console e pipes nao tem o que descarregar (EINVAL).
+    const bool ok = !f || ::fsync(f->fd) == 0 || errno == EINVAL;
+    if (!ok) dfd::rt::KernelState::set_last_error(29u); // ERROR_WRITE_FAULT
+    ret_stdcall(ctx, 1, ok ? 1 : 0);
+}
+void k32_SetEndOfFile(X86Context& ctx, uint8_t* base) {
+    auto f = file_object(arg(ctx, base, 0));
+    const off_t pos = f ? ::lseek(f->fd, 0, SEEK_CUR) : -1;
+    const bool ok = pos >= 0 && ::ftruncate(f->fd, pos) == 0;
+    if (!ok) dfd::rt::KernelState::set_last_error(f ? 5u : 6u); // ERROR_ACCESS_DENIED / ERROR_INVALID_HANDLE
+    ret_stdcall(ctx, 1, ok ? 1 : 0);
+}
+void k32_CloseHandle(X86Context& ctx, uint8_t* base) {
+    const uint32_t h = arg(ctx, base, 0);
+    std::string save;
+    if (auto f = file_object(h); f && f->file_path.extension() == ".sl2" && (::fcntl(f->fd, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+        ::fsync(f->fd);
+        save = f->file_path.string();
+    }
+    const bool ok = dfd::rt::KernelState::instance().close_handle(h);
+    if (ok && !save.empty()) save_guard::on_save_written(save, save_copies_dir());
+    ret_stdcall(ctx, 1, ok ? 1 : 0);
+}
 void k32_GetOverlappedResult(X86Context& ctx, uint8_t* base) {
     uint32_t ov = arg(ctx, base, 1);
     uint32_t xfer = ov ? rd32(base, ov + 4u) : 0u;
@@ -546,6 +598,11 @@ void k32_GetFileInformationByHandle(X86Context& ctx, uint8_t* base) {
             struct stat st{};
             if (::fstat(obj->fd, &st) == 0) {
                 wr32(base, p + 0, S_ISDIR(st.st_mode) ? 0x10u : 0x80u);
+                // Criacao (o Linux nao guarda; vale a modificacao), ultimo acesso, ultima gravacao.
+                const uint64_t mt = wintime::from_unix(st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
+                wr64(base, p + 4, mt);
+                wr64(base, p + 12, wintime::from_unix(st.st_atim.tv_sec, st.st_atim.tv_nsec));
+                wr64(base, p + 20, mt);
                 uint64_t sz = static_cast<uint64_t>(st.st_size);
                 wr32(base, p + 32, static_cast<uint32_t>(sz >> 32));
                 wr32(base, p + 36, static_cast<uint32_t>(sz & 0xFFFFFFFFu));
@@ -1271,6 +1328,7 @@ uint32_t write_wstr(uint8_t* base, uint32_t va, uint32_t cap_wchars, const std::
 
 void set_game_root_dir(const std::string& dir) { g_game_root_dir = dir; }
 const std::string& get_game_root_dir() { return g_game_root_dir; }
+std::string save_copies_dir() { return g_game_root_dir + "/saves_copias"; }
 
 std::string resolve_game_path(const std::string& win_path) {
     std::string p = win_path;
@@ -1530,6 +1588,7 @@ void register_ds1_win32_apis() {
     rt.register_api("kernel32.dll", "GetFileAttributesW", k32_GetFileAttributesW);
     rt.register_api("kernel32.dll", "GetFileType", k32_GetFileType);
     rt.register_api("kernel32.dll", "FlushFileBuffers", k32_FlushFileBuffers);
+    rt.register_api("kernel32.dll", "CloseHandle", k32_CloseHandle);
     rt.register_api("kernel32.dll", "SetEndOfFile", k32_SetEndOfFile);
     rt.register_api("kernel32.dll", "GetOverlappedResult", k32_GetOverlappedResult);
     rt.register_api("kernel32.dll", "GetFileInformationByHandle", k32_GetFileInformationByHandle);

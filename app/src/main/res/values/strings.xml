@@ -473,6 +473,13 @@
     <string name="pc_debug_title">Log de depuração (DS1 PC)</string>
     <string name="pc_debug_sub">Liga os logs detalhados [DS1-…] em logs/ds1_pc_last.log</string>
     <string name="pc_native_failed">Não foi possível iniciar o Dark Souls (PC): %1$s</string>
+    <string name="pc_start_failed_title">O jogo não abriu</string>
+    <string name="pc_exe_missing">O DARKSOULS.exe não foi encontrado ou não pôde ser lido. Importe a pasta do jogo de novo.</string>
+    <string name="pc_exe_not_pe">O DARKSOULS.exe está incompleto ou não é o executável do jogo. Copie o arquivo de novo do computador.</string>
+    <string name="pc_exe_drm">Este DARKSOULS.exe ainda tem a proteção da Steam, e o Bonfire não consegue lê-lo assim. É preciso o executável sem esse invólucro, da mesma versão.</string>
+    <string name="pc_exe_version">Este DARKSOULS.exe é de outra versão do jogo. O Bonfire funciona com a Prepare to Die Edition da Steam na última atualização; a Remastered e a versão antiga (GFWL) não servem.</string>
+    <string name="pc_start_memory">O aparelho não liberou memória para o jogo. Feche outros apps e tente de novo.</string>
+    <string name="pc_start_runtime">O motor do jogo não iniciou. Use “Exportar logs” e envie o arquivo ao desenvolvedor.</string>
     <string name="pc_err_vulkan13">Dark Souls (PC) precisa de Vulkan %1$s: ative um driver Turnip na aba Drivers.</string>
     <string name="pc_warn_qcom_driver">Adreno: se houver blocos ou sombras quebradas, ative Turnip na aba Drivers.</string>
     <string name="pc_keyboard">Teclado</string>

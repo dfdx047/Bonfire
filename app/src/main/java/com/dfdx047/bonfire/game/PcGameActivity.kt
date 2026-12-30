@@ -45,6 +45,9 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     private var started = false
     private var nativeReady = false
     private var lastSurface: Surface? = null
+    private val surfaceLock = Any()
+    /** A janela que existe agora; null entre surfaceDestroyed e o surfaceCreated seguinte. */
+    private var liveSurface: Surface? = null
     private var lastW = 0
     private var lastH = 0
     private var pcWidth = 1280
@@ -661,6 +664,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         val surface = holder.surface ?: return
+        synchronized(surfaceLock) { liveSurface = surface }
         val cfg = GameConfig.load(game)
         if (!started) {
             started = true
@@ -675,8 +679,16 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
                     System.loadLibrary("ds1pc")
                     libLoaded = true
                     nativeReady = true
-                    nativeSetSurface(surface, cfg.pcWidth, cfg.pcHeight)
-                    nativeStartDs1Pc(exePath, gameDir, cfg.pcWidth, cfg.pcHeight, cfg.pcFpsCap)
+                    // A tela pode ter apagado enquanto a biblioteca carregava: sem janela, o jogo espera a proxima.
+                    synchronized(surfaceLock) {
+                        liveSurface?.let { nativeSetSurface(it, cfg.pcWidth, cfg.pcHeight) }
+                    }
+                    val failure = nativeStartDs1Pc(exePath, gameDir, cfg.pcWidth, cfg.pcHeight, cfg.pcFpsCap)
+                    if (failure != null) {
+                        AppLog.e("pc-game", "O jogo nao iniciou: $failure")
+                        runOnUiThread { showStartFailure(failure) }
+                        return@Thread
+                    }
                     // O jogo encerrou (Quit Game) ou o boot falhou antes do loop: volta ao launcher.
                     AppLog.i("pc-game", "libds1pc retornou; encerrando a Activity")
                     runOnUiThread { if (!isFinishing) finish() }
@@ -711,7 +723,29 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        runCatching { nativeClearSurface() }
+        synchronized(surfaceLock) {
+            liveSurface = null
+            if (libLoaded) runCatching { nativeClearSurface() }
+        }
+    }
+
+    /** Diz por que o jogo nao abriu, em vez de voltar ao launcher calado (P9). */
+    private fun showStartFailure(code: String) {
+        if (isFinishing || isDestroyed) return
+        val text = when (code) {
+            "exe_missing" -> com.dfdx047.bonfire.R.string.pc_exe_missing
+            "exe_not_pe" -> com.dfdx047.bonfire.R.string.pc_exe_not_pe
+            "exe_drm" -> com.dfdx047.bonfire.R.string.pc_exe_drm
+            "exe_version" -> com.dfdx047.bonfire.R.string.pc_exe_version
+            "memory" -> com.dfdx047.bonfire.R.string.pc_start_memory
+            else -> com.dfdx047.bonfire.R.string.pc_start_runtime
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(com.dfdx047.bonfire.R.string.pc_start_failed_title)
+            .setMessage(text)
+            .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
     }
 
     private fun applyOrientation(mode: GameOrientation) {
@@ -752,7 +786,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             width: Int,
             height: Int,
             fpsCap: Int,
-        )
+        ): String?
         @JvmStatic external fun nativeUpdateGamepad(
             buttons: Int,
             lt: Int,
