@@ -1,5 +1,5 @@
 #include "ds1_runtime.hpp"
-#include "dfd/rt/dxt_etc2.hpp"
+#include "ds1_texture_util.hpp"
 
 #include <d3d9.h>
 
@@ -61,16 +61,14 @@ struct GuestComObj {
     uint32_t height = 0;
     uint32_t format = 0;
     bool dxt_emulated = false; // true quando GPU Mali sem BCn: host texture e A8R8G8B8, guest escreve DXT1/3/5
-    uint32_t lock_level = 0;
     uint32_t size_bytes = 0;
     uint32_t shadow_va = 0;
     uint32_t shadow_cap = 0;
     void* host_locked_ptr = nullptr;
-    uint32_t host_locked_pitch = 0;
     uint32_t lock_offset = 0;
     uint32_t lock_size = 0;
     uint32_t lock_flags = 0;
-    uint32_t lock_rows = 0;
+    tex::LockRegion lock_region;
     int32_t ref_count = 1;
 };
 
@@ -91,38 +89,12 @@ auto g_fps_t0 = std::chrono::steady_clock::now();
 uint64_t g_fps_frames = 0;
 bool g_gpu_has_bcn = true;
 
-inline bool is_dxt_format(uint32_t fmt) {
-    return fmt == 0x31545844u || fmt == 0x33545844u || fmt == 0x35545844u;
-}
-inline dfd::rt::DxtFormat to_dxt_enum(uint32_t fmt) {
-    if (fmt == 0x31545844u) return dfd::rt::DxtFormat::DXT1;
-    if (fmt == 0x33545844u) return dfd::rt::DxtFormat::DXT3;
-    return dfd::rt::DxtFormat::DXT5;
-}
+using tex::is_dxt;
 
 inline float as_float(uint32_t u) {
     float f = 0.0f;
     std::memcpy(&f, &u, 4);
     return f;
-}
-
-inline uint32_t format_bpp_or_block(uint32_t fmt, uint32_t w, uint32_t h, uint32_t& out_rows) {
-    // DXT1 = 0x31545844, DXT3 = 0x33545844, DXT5 = 0x35545844
-    if (fmt == 0x31545844u) { // DXT1: 8 bytes per 4x4 block
-        out_rows = std::max(1u, (h + 3u) / 4u);
-        return std::max(1u, (w + 3u) / 4u) * 8u;
-    }
-    if (fmt == 0x33545844u || fmt == 0x35545844u) { // DXT3/5: 16 bytes per 4x4 block
-        out_rows = std::max(1u, (h + 3u) / 4u);
-        return std::max(1u, (w + 3u) / 4u) * 16u;
-    }
-    out_rows = std::max(1u, h);
-    uint32_t bpp = 4;
-    if (fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_A1R5G5B5 || fmt == D3DFMT_A4R4G4B4 || fmt == D3DFMT_L16 || fmt == D3DFMT_R16F) bpp = 2;
-    else if (fmt == D3DFMT_L8 || fmt == D3DFMT_A8) bpp = 1;
-    else if (fmt == D3DFMT_A16B16G16R16F || fmt == D3DFMT_A16B16G16R16) bpp = 8;
-    else if (fmt == D3DFMT_A32B32G32R32F) bpp = 16;
-    return std::max(1u, w) * bpp;
 }
 
 #ifdef __ANDROID__
@@ -383,6 +355,49 @@ uint32_t ensure_shadow(GuestComObj* obj, uint32_t needed) {
     return obj->shadow_va;
 }
 
+// LockRect/UnlockRect de textura, face de cubemap e superficie. O guest escreve num shadow que guarda so a regiao
+// travada; no Unlock ela volta linha a linha para o ponteiro do host, que ja aponta para o canto do retangulo (P4).
+static bool read_guest_rect(uint8_t* base, uint32_t rc_va, RECT& rc) {
+    if (!rc_va) return false;
+    rc.left = static_cast<LONG>(rd32(base, rc_va + 0));
+    rc.top = static_cast<LONG>(rd32(base, rc_va + 4));
+    rc.right = static_cast<LONG>(rd32(base, rc_va + 8));
+    rc.bottom = static_cast<LONG>(rd32(base, rc_va + 12));
+    static std::atomic<bool> s_seen{false};
+    if (!s_seen.exchange(true)) {
+        std::fprintf(stderr, "[DS1-D3D9] o jogo usa LockRect com retangulo: (%ld,%ld)-(%ld,%ld)\n",
+                     static_cast<long>(rc.left), static_cast<long>(rc.top),
+                     static_cast<long>(rc.right), static_cast<long>(rc.bottom));
+    }
+    return true;
+}
+
+static void finish_lock_rect(uint8_t* base, GuestComObj* obj, uint32_t lr_va, uint32_t level_w, uint32_t level_h,
+                             const RECT* rc, const D3DLOCKED_RECT& hlr, HRESULT hr, uint32_t flags) {
+    const int32_t rect[4] = {rc ? static_cast<int32_t>(rc->left) : 0, rc ? static_cast<int32_t>(rc->top) : 0,
+                             rc ? static_cast<int32_t>(rc->right) : 0, rc ? static_cast<int32_t>(rc->bottom) : 0};
+    obj->lock_region = tex::make_region(obj->format, level_w, level_h, rc ? rect : nullptr,
+                                        (obj->host && hlr.Pitch > 0) ? static_cast<uint32_t>(hlr.Pitch) : 0u,
+                                        obj->dxt_emulated);
+    const uint32_t sha = ensure_shadow(obj, obj->lock_region.shadow_size());
+    obj->host_locked_ptr = SUCCEEDED(hr) ? hlr.pBits : nullptr;
+    obj->lock_flags = flags;
+    if (obj->host_locked_ptr && (flags & D3DLOCK_READONLY)) {
+        obj->lock_region.to_shadow(base + sha, static_cast<const uint8_t*>(hlr.pBits));
+    }
+    if (lr_va) {
+        wr32(base, lr_va + 0, obj->lock_region.pitch);
+        wr32(base, lr_va + 4, SUCCEEDED(hr) ? sha : 0);
+    }
+}
+
+static void flush_lock_rect(uint8_t* base, GuestComObj* obj) {
+    if (obj->host_locked_ptr && !(obj->lock_flags & D3DLOCK_READONLY)) {
+        obj->lock_region.to_host(static_cast<uint8_t*>(obj->host_locked_ptr), base + obj->shadow_va);
+    }
+    obj->host_locked_ptr = nullptr;
+}
+
 // ============================================================================
 // Guest D3DPRESENT_PARAMETERS (32-bit x86 layout, 56 bytes) -> Host 64-bit
 // ============================================================================
@@ -524,7 +539,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             HRESULT hr = tex ? tex->GetLevelDesc(lvl, &desc) : D3D_OK;
             if (p) {
                 std::memset(base + p, 0, 32);
-                wr32(base, p + 0, tex ? desc.Format : (obj->format ? obj->format : 21));
+                wr32(base, p + 0, (tex && !obj->dxt_emulated) ? desc.Format : (obj->format ? obj->format : 21));
                 wr32(base, p + 4, D3DRTYPE_SURFACE);
                 wr32(base, p + 8, desc.Usage);
                 wr32(base, p + 12, desc.Pool);
@@ -547,6 +562,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             s.width = std::max(1u, obj->width >> lvl);
             s.height = std::max(1u, obj->height >> lvl);
             s.format = obj->format;
+            s.dxt_emulated = obj->dxt_emulated;
             if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 3, static_cast<uint32_t>(hr));
             return;
@@ -557,36 +573,10 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             uint32_t rc_va = arg(ctx, base, 3);
             uint32_t flags = arg(ctx, base, 4);
             RECT rc{};
-            RECT* prc = nullptr;
-            if (rc_va) {
-                rc.left = static_cast<LONG>(rd32(base, rc_va + 0));
-                rc.top = static_cast<LONG>(rd32(base, rc_va + 4));
-                rc.right = static_cast<LONG>(rd32(base, rc_va + 8));
-                rc.bottom = static_cast<LONG>(rd32(base, rc_va + 12));
-                prc = &rc;
-            }
-            uint32_t w = std::max(1u, obj->width >> lvl);
-            uint32_t h = std::max(1u, obj->height >> lvl);
-            uint32_t rows = 0;
-            uint32_t row_bytes = format_bpp_or_block(obj->format, w, h, rows);
+            const RECT* prc = read_guest_rect(base, rc_va, rc) ? &rc : nullptr;
             D3DLOCKED_RECT hlr{};
             HRESULT hr = tex ? tex->LockRect(lvl, &hlr, prc, flags) : D3D_OK;
-            uint32_t pitch = obj->dxt_emulated ? row_bytes : ((tex && hlr.Pitch > 0) ? static_cast<uint32_t>(hlr.Pitch) : row_bytes);
-            uint32_t total = pitch * rows;
-            uint32_t sha = ensure_shadow(obj, total);
-            obj->host_locked_ptr = hlr.pBits;
-            obj->host_locked_pitch = (tex && hlr.Pitch > 0) ? static_cast<uint32_t>(hlr.Pitch) : (w * 4u);
-            obj->lock_level = lvl;
-            obj->lock_rows = rows;
-            obj->lock_size = total;
-            obj->lock_flags = flags;
-            if (SUCCEEDED(hr) && hlr.pBits && !obj->dxt_emulated && (flags & D3DLOCK_READONLY)) {
-                std::memcpy(base + sha, hlr.pBits, total);
-            }
-            if (lr_va) {
-                wr32(base, lr_va + 0, pitch);
-                wr32(base, lr_va + 4, SUCCEEDED(hr) ? sha : 0);
-            }
+            finish_lock_rect(base, obj, lr_va, obj->width >> lvl, obj->height >> lvl, prc, hlr, hr, flags);
             ret_stdcall(ctx, 5, static_cast<uint32_t>(hr));
             return;
         }
@@ -594,29 +584,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             uint32_t lvl = arg(ctx, base, 1);
             HRESULT hr = D3D_OK;
             if (tex) {
-                if (obj->host_locked_ptr && !(obj->lock_flags & D3DLOCK_READONLY) && obj->lock_size > 0) {
-                    if (obj->dxt_emulated) {
-                        uint32_t w = std::max(1u, obj->width >> lvl);
-                        uint32_t h = std::max(1u, obj->height >> lvl);
-                        std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4u);
-                        dfd::rt::decode_dxt_to_rgba8_mt(base + obj->shadow_va, rgba.data(), w, h, to_dxt_enum(obj->format), 2);
-                        // Converte RGBA -> BGRA (D3DFMT_A8R8G8B8) copiando linha a linha respeitando host_locked_pitch
-                        uint8_t* dst = static_cast<uint8_t*>(obj->host_locked_ptr);
-                        for (uint32_t y = 0; y < h; ++y) {
-                            const uint8_t* sr = rgba.data() + static_cast<size_t>(y) * w * 4u;
-                            uint8_t* dr = dst + static_cast<size_t>(y) * obj->host_locked_pitch;
-                            for (uint32_t x = 0; x < w; ++x) {
-                                dr[x * 4 + 0] = sr[x * 4 + 2];
-                                dr[x * 4 + 1] = sr[x * 4 + 1];
-                                dr[x * 4 + 2] = sr[x * 4 + 0];
-                                dr[x * 4 + 3] = sr[x * 4 + 3];
-                            }
-                        }
-                    } else {
-                        std::memcpy(obj->host_locked_ptr, base + obj->shadow_va, obj->lock_size);
-                    }
-                }
-                obj->host_locked_ptr = nullptr;
+                flush_lock_rect(base, obj);
                 hr = tex->UnlockRect(lvl);
             }
             ret_stdcall(ctx, 2, static_cast<uint32_t>(hr));
@@ -638,7 +606,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             HRESULT hr = ctex ? ctex->GetLevelDesc(lvl, &desc) : D3D_OK;
             if (p) {
                 std::memset(base + p, 0, 32);
-                wr32(base, p + 0, ctex ? desc.Format : (obj->format ? obj->format : 21));
+                wr32(base, p + 0, (ctex && !obj->dxt_emulated) ? desc.Format : (obj->format ? obj->format : 21));
                 wr32(base, p + 4, D3DRTYPE_SURFACE);
                 wr32(base, p + 8, desc.Usage);
                 wr32(base, p + 12, desc.Pool);
@@ -659,6 +627,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             s.width = std::max(1u, obj->width >> lvl);
             s.height = std::max(1u, obj->height >> lvl);
             s.format = obj->format;
+            s.dxt_emulated = obj->dxt_emulated;
             if (out) wr32(base, out, SUCCEEDED(hr) ? getter_guest_obj(base, s) : 0);
             ret_stdcall(ctx, 4, static_cast<uint32_t>(hr));
             return;
@@ -668,21 +637,11 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             uint32_t lvl   = arg(ctx, base, 2);
             uint32_t lr_va = arg(ctx, base, 3);
             uint32_t flags = arg(ctx, base, 5);
-            uint32_t w = std::max(1u, obj->width >> lvl);
-            uint32_t rows = 0;
-            uint32_t row_bytes = format_bpp_or_block(obj->format, w, w, rows);
+            RECT rc{};
+            const RECT* prc = read_guest_rect(base, arg(ctx, base, 4), rc) ? &rc : nullptr;
             D3DLOCKED_RECT hlr{};
-            HRESULT hr = ctex ? ctex->LockRect(static_cast<D3DCUBEMAP_FACES>(face), lvl, &hlr, nullptr, flags) : D3D_OK;
-            uint32_t pitch = (ctex && hlr.Pitch > 0) ? static_cast<uint32_t>(hlr.Pitch) : row_bytes;
-            uint32_t total = pitch * rows;
-            uint32_t sha = ensure_shadow(obj, total);
-            obj->host_locked_ptr = hlr.pBits;
-            obj->lock_size = total;
-            obj->lock_flags = flags;
-            if (lr_va) {
-                wr32(base, lr_va + 0, pitch);
-                wr32(base, lr_va + 4, SUCCEEDED(hr) ? sha : 0);
-            }
+            HRESULT hr = ctex ? ctex->LockRect(static_cast<D3DCUBEMAP_FACES>(face), lvl, &hlr, prc, flags) : D3D_OK;
+            finish_lock_rect(base, obj, lr_va, obj->width >> lvl, obj->height >> lvl, prc, hlr, hr, flags);
             ret_stdcall(ctx, 6, static_cast<uint32_t>(hr));
             return;
         }
@@ -691,10 +650,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             uint32_t lvl  = arg(ctx, base, 2);
             HRESULT hr = D3D_OK;
             if (ctex) {
-                if (obj->host_locked_ptr && !(obj->lock_flags & D3DLOCK_READONLY) && obj->lock_size > 0) {
-                    std::memcpy(obj->host_locked_ptr, base + obj->shadow_va, obj->lock_size);
-                }
-                obj->host_locked_ptr = nullptr;
+                flush_lock_rect(base, obj);
                 hr = ctex->UnlockRect(static_cast<D3DCUBEMAP_FACES>(face), lvl);
             }
             ret_stdcall(ctx, 3, static_cast<uint32_t>(hr));
@@ -711,7 +667,7 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             HRESULT hr = surf ? surf->GetDesc(&desc) : D3D_OK;
             if (p) {
                 std::memset(base + p, 0, 32);
-                wr32(base, p + 0, surf ? desc.Format : (obj->format ? obj->format : 21));
+                wr32(base, p + 0, (surf && !obj->dxt_emulated) ? desc.Format : (obj->format ? obj->format : 21));
                 wr32(base, p + 24, surf ? desc.Width : (obj->width ? obj->width : graphics_config().width));
                 wr32(base, p + 28, surf ? desc.Height : (obj->height ? obj->height : graphics_config().height));
             }
@@ -721,33 +677,19 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
         if (slot == 13) {
             uint32_t lr_va = arg(ctx, base, 1);
             uint32_t flags = arg(ctx, base, 3);
-            uint32_t rows = 0;
-            uint32_t row_bytes = format_bpp_or_block(obj->format, obj->width ? obj->width : 256, obj->height ? obj->height : 256, rows);
+            RECT rc{};
+            const RECT* prc = read_guest_rect(base, arg(ctx, base, 2), rc) ? &rc : nullptr;
             D3DLOCKED_RECT hlr{};
-            HRESULT hr = surf ? surf->LockRect(&hlr, nullptr, flags) : D3D_OK;
-            uint32_t pitch = (surf && hlr.Pitch > 0) ? static_cast<uint32_t>(hlr.Pitch) : row_bytes;
-            uint32_t total = pitch * rows;
-            uint32_t sha = ensure_shadow(obj, total);
-            obj->host_locked_ptr = hlr.pBits;
-            obj->lock_size = total;
-            obj->lock_flags = flags;
-            if (SUCCEEDED(hr) && hlr.pBits && (flags & D3DLOCK_READONLY)) {
-                std::memcpy(base + sha, hlr.pBits, total);
-            }
-            if (lr_va) {
-                wr32(base, lr_va + 0, pitch);
-                wr32(base, lr_va + 4, SUCCEEDED(hr) ? sha : 0);
-            }
+            HRESULT hr = surf ? surf->LockRect(&hlr, prc, flags) : D3D_OK;
+            finish_lock_rect(base, obj, lr_va, obj->width ? obj->width : 256, obj->height ? obj->height : 256, prc, hlr,
+                             hr, flags);
             ret_stdcall(ctx, 4, static_cast<uint32_t>(hr));
             return;
         }
         if (slot == 14) {
             HRESULT hr = D3D_OK;
             if (surf) {
-                if (obj->host_locked_ptr && !(obj->lock_flags & D3DLOCK_READONLY) && obj->lock_size > 0) {
-                    std::memcpy(obj->host_locked_ptr, base + obj->shadow_va, obj->lock_size);
-                }
-                obj->host_locked_ptr = nullptr;
+                flush_lock_rect(base, obj);
                 hr = surf->UnlockRect();
             }
             ret_stdcall(ctx, 1, static_cast<uint32_t>(hr));
@@ -901,7 +843,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             uint32_t w = arg(ctx, base, 1), h = arg(ctx, base, 2), lv = arg(ctx, base, 3);
             uint32_t usage = arg(ctx, base, 4), fmt = arg(ctx, base, 5), pool = arg(ctx, base, 6);
             uint32_t out = arg(ctx, base, 7);
-            bool emu_dxt = (!g_gpu_has_bcn && is_dxt_format(fmt));
+            bool emu_dxt = (!g_gpu_has_bcn && is_dxt(fmt));
             D3DFORMAT host_fmt = emu_dxt ? D3DFMT_A8R8G8B8 : static_cast<D3DFORMAT>(fmt);
             IDirect3DTexture9* htex = nullptr;
             if (dev) hr = dev->CreateTexture(w, h, lv, usage, host_fmt, static_cast<D3DPOOL>(pool), &htex, nullptr);
@@ -911,6 +853,7 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             }
             if (FAILED(hr) && dev) {
                 D3DLOGE("CreateTexture(%ux%u lv=%u fmt=0x%X usage=0x%X pool=%u) FAILED hr=0x%08X -> fallback A8R8G8B8", w, h, lv, fmt, usage, pool, static_cast<uint32_t>(hr));
+                emu_dxt = is_dxt(fmt);
                 D3DPOOL fb_pool = (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DYNAMIC | D3DUSAGE_DEPTHSTENCIL)) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
                 hr = dev->CreateTexture(w, h, lv, usage, D3DFMT_A8R8G8B8, fb_pool, &htex, nullptr);
                 if (FAILED(hr)) {
@@ -927,12 +870,15 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             uint32_t edge = arg(ctx, base, 1), lv = arg(ctx, base, 2), usage = arg(ctx, base, 3);
             uint32_t fmt = arg(ctx, base, 4), pool = arg(ctx, base, 5), out = arg(ctx, base, 6);
             IDirect3DCubeTexture9* htex = nullptr;
-            if (dev) hr = dev->CreateCubeTexture(edge, lv, usage, static_cast<D3DFORMAT>(fmt), static_cast<D3DPOOL>(pool), &htex, nullptr);
+            bool emu_dxt = (!g_gpu_has_bcn && is_dxt(fmt));
+            D3DFORMAT host_fmt = emu_dxt ? D3DFMT_A8R8G8B8 : static_cast<D3DFORMAT>(fmt);
+            if (dev) hr = dev->CreateCubeTexture(edge, lv, usage, host_fmt, static_cast<D3DPOOL>(pool), &htex, nullptr);
             if (FAILED(hr) && dev) {
                 D3DLOGE("CreateCubeTexture(%u fmt=0x%X usage=0x%X pool=%u) FAILED hr=0x%08X -> fallback A8R8G8B8", edge, fmt, usage, pool, static_cast<uint32_t>(hr));
+                emu_dxt = is_dxt(fmt);
                 hr = dev->CreateCubeTexture(edge, lv, usage, D3DFMT_A8R8G8B8, static_cast<D3DPOOL>(pool), &htex, nullptr);
             }
-            GuestComObj t{}; t.kind = ObjKind::CubeTex; t.host = htex; t.width = edge; t.height = edge; t.format = fmt;
+            GuestComObj t{}; t.kind = ObjKind::CubeTex; t.host = htex; t.width = edge; t.height = edge; t.format = fmt; t.dxt_emulated = emu_dxt;
             if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, t) : 0);
             ret_stdcall(ctx, 8, static_cast<uint32_t>(hr));
             return;
@@ -1385,7 +1331,7 @@ void d3d9_iface_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             return;
         case 10: { // CheckDeviceFormat (emula DXT1/3/5 em GPUs Mali sem BCn)
             uint32_t fmt = arg(ctx, base, 6);
-            if (!g_gpu_has_bcn && is_dxt_format(fmt)) {
+            if (!g_gpu_has_bcn && is_dxt(fmt)) {
                 ret_stdcall(ctx, 7, D3D_OK);
                 return;
             }
@@ -1485,71 +1431,40 @@ void api_Direct3DCreate9(X86Context& ctx, uint8_t* base) {
 
 // D3DX9_43 (6 imports com parser DDS para texturas em memoria!)
 HRESULT create_dds_texture_from_mem(IDirect3DDevice9* dev, const uint8_t* src, uint32_t src_sz,
-                                    uint32_t pool, IDirect3DTexture9** out_tex,
-                                    uint32_t& out_w, uint32_t& out_h, uint32_t& out_fmt) {
-    out_w = 256; out_h = 256; out_fmt = D3DFMT_A8R8G8B8;
-    if (!dev || !src || src_sz < 128 || std::memcmp(src, "DDS ", 4) != 0) {
-        if (!dev) return D3D_OK;
+                                    IDirect3DTexture9** out_tex, GuestComObj& out) {
+    out.kind = ObjKind::Texture;
+    out.width = 256; out.height = 256; out.format = D3DFMT_A8R8G8B8;
+    if (!dev) return D3D_OK;
+    tex::DdsInfo dds;
+    if (!tex::parse_dds(src, src_sz, dds)) {
+        out.width = out.height = 64;
         return dev->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, out_tex, nullptr);
     }
-    uint32_t h = 0, w = 0, mips = 0, pf_flags = 0, fourcc = 0, rgb_bits = 0;
-    std::memcpy(&h, src + 12, 4);
-    std::memcpy(&w, src + 16, 4);
-    std::memcpy(&mips, src + 28, 4);
-    std::memcpy(&pf_flags, src + 80, 4);
-    std::memcpy(&fourcc, src + 84, 4);
-    std::memcpy(&rgb_bits, src + 88, 4);
-    if (mips == 0) mips = 1;
-    D3DFORMAT fmt = D3DFMT_A8R8G8B8;
-    if (pf_flags & 0x4u) { // DDPF_FOURCC
-        fmt = static_cast<D3DFORMAT>(fourcc);
-    } else if (rgb_bits == 16) {
-        fmt = D3DFMT_R5G6B5;
-    } else if (rgb_bits == 8) {
-        fmt = D3DFMT_L8;
-    }
-    out_w = w; out_h = h; out_fmt = static_cast<uint32_t>(fmt);
-    bool emu_dxt = (!g_gpu_has_bcn && is_dxt_format(out_fmt));
-    D3DFORMAT host_fmt = emu_dxt ? D3DFMT_A8R8G8B8 : fmt;
-    // Sempre usar D3DPOOL_MANAGED para permitir LockRect no upload (DXVK aceita em qualquer sampler)
-    (void)pool;
-    HRESULT hr = dev->CreateTexture(w, h, mips, 0, host_fmt, D3DPOOL_MANAGED, out_tex, nullptr);
+    out.width = dds.w; out.height = dds.h; out.format = dds.fmt;
+    out.dxt_emulated = !g_gpu_has_bcn && is_dxt(dds.fmt);
+    // Sempre D3DPOOL_MANAGED, para permitir LockRect no upload (DXVK aceita em qualquer sampler).
+    HRESULT hr = dev->CreateTexture(dds.w, dds.h, dds.mips, 0,
+                                    out.dxt_emulated ? D3DFMT_A8R8G8B8 : static_cast<D3DFORMAT>(dds.fmt),
+                                    D3DPOOL_MANAGED, out_tex, nullptr);
     if (FAILED(hr) || !*out_tex) {
-        host_fmt = D3DFMT_A8R8G8B8;
-        hr = dev->CreateTexture(w, h, 1, 0, host_fmt, D3DPOOL_MANAGED, out_tex, nullptr);
+        D3DLOGE("DDS %ux%u mips=%u fmt=0x%X: CreateTexture FAILED hr=0x%08X -> A8R8G8B8", dds.w, dds.h, dds.mips,
+                dds.fmt, static_cast<uint32_t>(hr));
+        hr = dev->CreateTexture(dds.w, dds.h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, out_tex, nullptr);
         if (FAILED(hr) || !*out_tex) return hr;
-        return D3D_OK;
+        out.dxt_emulated = is_dxt(dds.fmt);
+        dds.mips = 1;
+        if (!out.dxt_emulated && dds.fmt != D3DFMT_A8R8G8B8) return D3D_OK; // sem conversao para este formato
     }
-
     size_t off = 128;
-    uint32_t mw = w, mh = h;
-    for (uint32_t lv = 0; lv < mips && off < src_sz; ++lv) {
+    uint32_t mw = dds.w, mh = dds.h;
+    for (uint32_t lv = 0; lv < dds.mips; ++lv) {
         uint32_t rows = 0;
-        uint32_t row_bytes = format_bpp_or_block(out_fmt, mw, mh, rows);
-        size_t need = static_cast<size_t>(row_bytes) * rows;
+        const size_t need = static_cast<size_t>(dds.src_row(mw, mh, rows)) * rows;
         if (off + need > src_sz) break;
         D3DLOCKED_RECT lr{};
         if (SUCCEEDED((*out_tex)->LockRect(lv, &lr, nullptr, 0)) && lr.pBits) {
-            if (emu_dxt) {
-                std::vector<uint8_t> rgba(static_cast<size_t>(mw) * mh * 4u);
-                dfd::rt::decode_dxt_to_rgba8_mt(src + off, rgba.data(), mw, mh, to_dxt_enum(out_fmt), 2);
-                uint8_t* dst = static_cast<uint8_t*>(lr.pBits);
-                for (uint32_t y = 0; y < mh; ++y) {
-                    const uint8_t* sr = rgba.data() + static_cast<size_t>(y) * mw * 4u;
-                    uint8_t* dr = dst + static_cast<size_t>(y) * lr.Pitch;
-                    for (uint32_t x = 0; x < mw; ++x) {
-                        dr[x * 4 + 0] = sr[x * 4 + 2];
-                        dr[x * 4 + 1] = sr[x * 4 + 1];
-                        dr[x * 4 + 2] = sr[x * 4 + 0];
-                        dr[x * 4 + 3] = sr[x * 4 + 3];
-                    }
-                }
-            } else {
-                for (uint32_t r = 0; r < rows; ++r) {
-                    std::memcpy(static_cast<uint8_t*>(lr.pBits) + static_cast<size_t>(r) * lr.Pitch,
-                                src + off + static_cast<size_t>(r) * row_bytes, row_bytes);
-                }
-            }
+            tex::upload_level(dds, src + off, static_cast<uint8_t*>(lr.pBits), static_cast<size_t>(lr.Pitch), mw, mh,
+                              out.dxt_emulated);
             (*out_tex)->UnlockRect(lv);
         }
         off += need;
@@ -1566,13 +1481,14 @@ void d3dx_CreateTexture(X86Context& ctx, uint8_t* base) {
     uint32_t usage = arg(ctx, base, 4), fmt = arg(ctx, base, 5), pool = arg(ctx, base, 6), out = arg(ctx, base, 7);
     if (w == 0) w = 1;
     if (h == 0) h = 1;
-    bool emu_dxt = (!g_gpu_has_bcn && is_dxt_format(fmt));
+    bool emu_dxt = (!g_gpu_has_bcn && is_dxt(fmt));
     D3DFORMAT host_fmt = emu_dxt ? D3DFMT_A8R8G8B8 : static_cast<D3DFORMAT>(fmt);
     IDirect3DTexture9* htex = nullptr;
     HRESULT hr = dev ? dev->CreateTexture(w, h, lv, usage, host_fmt, static_cast<D3DPOOL>(pool), &htex, nullptr) : D3D_OK;
     if (FAILED(hr) && dev) {
         D3DLOGE("D3DXCreateTexture(%ux%u lv=%u fmt=0x%X usage=0x%X pool=%u) FAILED hr=0x%08X -> fallback A8R8G8B8",
                 w, h, lv, fmt, usage, pool, static_cast<uint32_t>(hr));
+        emu_dxt = is_dxt(fmt);
         D3DPOOL fb_pool = (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DYNAMIC | D3DUSAGE_DEPTHSTENCIL)) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
         hr = dev->CreateTexture(w, h, lv, usage, D3DFMT_A8R8G8B8, fb_pool, &htex, nullptr);
         if (FAILED(hr)) {
@@ -1590,13 +1506,14 @@ void d3dx_CreateCubeTexture(X86Context& ctx, uint8_t* base) {
     uint32_t edge = arg(ctx, base, 1), lv = arg(ctx, base, 2), usage = arg(ctx, base, 3);
     uint32_t fmt = arg(ctx, base, 4), pool = arg(ctx, base, 5), out = arg(ctx, base, 6);
     if (edge == 0) edge = 1;
-    bool emu_dxt = (!g_gpu_has_bcn && is_dxt_format(fmt));
+    bool emu_dxt = (!g_gpu_has_bcn && is_dxt(fmt));
     D3DFORMAT host_fmt = emu_dxt ? D3DFMT_A8R8G8B8 : static_cast<D3DFORMAT>(fmt);
     IDirect3DCubeTexture9* htex = nullptr;
     HRESULT hr = dev ? dev->CreateCubeTexture(edge, lv, usage, host_fmt, static_cast<D3DPOOL>(pool), &htex, nullptr) : D3D_OK;
     if (FAILED(hr) && dev) {
         D3DLOGE("D3DXCreateCubeTexture(%u lv=%u fmt=0x%X usage=0x%X pool=%u) FAILED hr=0x%08X -> fallback A8R8G8B8",
                 edge, lv, fmt, usage, pool, static_cast<uint32_t>(hr));
+        emu_dxt = is_dxt(fmt);
         hr = dev->CreateCubeTexture(edge, lv, usage, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &htex, nullptr);
     }
     GuestComObj t{}; t.kind = ObjKind::CubeTex; t.host = htex; t.width = edge; t.height = edge; t.format = fmt; t.dxt_emulated = emu_dxt;
@@ -1608,10 +1525,10 @@ void d3dx_CreateTextureFromFileInMemory(X86Context& ctx, uint8_t* base) {
     auto* dev = host_ptr<IDirect3DDevice9>(base, arg(ctx, base, 0));
     uint32_t src_va = arg(ctx, base, 1), src_sz = arg(ctx, base, 2), out = arg(ctx, base, 3);
     IDirect3DTexture9* htex = nullptr;
-    uint32_t w = 256, h = 256, fmt = D3DFMT_A8R8G8B8;
-    HRESULT hr = create_dds_texture_from_mem(dev, src_va ? (base + src_va) : nullptr, src_sz, D3DPOOL_MANAGED, &htex, w, h, fmt);
+    GuestComObj t{};
+    HRESULT hr = create_dds_texture_from_mem(dev, src_va ? (base + src_va) : nullptr, src_sz, &htex, t);
+    t.host = htex;
     if (SUCCEEDED(hr)) g_tex_created.fetch_add(1);
-    GuestComObj t{}; t.kind = ObjKind::Texture; t.host = htex; t.width = w; t.height = h; t.format = fmt;
     if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, t) : 0);
     ret_stdcall(ctx, 4, static_cast<uint32_t>(hr));
 }
@@ -1619,21 +1536,21 @@ void d3dx_CreateTextureFromFileInMemoryEx(X86Context& ctx, uint8_t* base) {
     ensure_d3d9_vtables(base);
     auto* dev = host_ptr<IDirect3DDevice9>(base, arg(ctx, base, 0));
     uint32_t src_va = arg(ctx, base, 1), src_sz = arg(ctx, base, 2);
-    uint32_t pool = arg(ctx, base, 8), src_info_va = arg(ctx, base, 12), out = arg(ctx, base, 14);
+    uint32_t src_info_va = arg(ctx, base, 12), out = arg(ctx, base, 14);
     IDirect3DTexture9* htex = nullptr;
-    uint32_t w = 256, h = 256, fmt = D3DFMT_A8R8G8B8;
-    HRESULT hr = create_dds_texture_from_mem(dev, src_va ? (base + src_va) : nullptr, src_sz, pool, &htex, w, h, fmt);
+    GuestComObj t{};
+    HRESULT hr = create_dds_texture_from_mem(dev, src_va ? (base + src_va) : nullptr, src_sz, &htex, t);
+    t.host = htex;
     if (SUCCEEDED(hr)) g_tex_created.fetch_add(1);
     if (src_info_va && SUCCEEDED(hr)) {
-        wr32(base, src_info_va + 0, w);
-        wr32(base, src_info_va + 4, h);
+        wr32(base, src_info_va + 0, t.width);
+        wr32(base, src_info_va + 4, t.height);
         wr32(base, src_info_va + 8, 1);
         wr32(base, src_info_va + 12, 1);
-        wr32(base, src_info_va + 16, fmt);
+        wr32(base, src_info_va + 16, t.format);
         wr32(base, src_info_va + 20, 3); // D3DRTYPE_TEXTURE
         wr32(base, src_info_va + 24, 4); // D3DXIFF_DDS
     }
-    GuestComObj t{}; t.kind = ObjKind::Texture; t.host = htex; t.width = w; t.height = h; t.format = fmt;
     if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, t) : 0);
     ret_stdcall(ctx, 15, static_cast<uint32_t>(hr));
 }
@@ -1644,63 +1561,40 @@ void d3dx_CreateCubeTextureFromFileInMemoryEx(X86Context& ctx, uint8_t* base) {
     uint32_t src_info_va = arg(ctx, base, 11), out = arg(ctx, base, 13);
     const uint8_t* src = src_va ? (base + src_va) : nullptr;
     uint32_t edge = 64, mips = 1, out_fmt = D3DFMT_A8R8G8B8;
+    bool emu_dxt = false;
     IDirect3DCubeTexture9* htex = nullptr;
     HRESULT hr = D3D_OK;
+    tex::DdsInfo dds;
 
-    if (dev && src && src_sz >= 128 && std::memcmp(src, "DDS ", 4) == 0) {
-        uint32_t h = 0, w = 0, pf_flags = 0, fourcc = 0, rgb_bits = 0;
-        std::memcpy(&h, src + 12, 4);
-        std::memcpy(&w, src + 16, 4);
-        std::memcpy(&mips, src + 28, 4);
-        std::memcpy(&pf_flags, src + 80, 4);
-        std::memcpy(&fourcc, src + 84, 4);
-        std::memcpy(&rgb_bits, src + 88, 4);
-        edge = std::max(1u, w ? w : h);
-        if (mips == 0) mips = 1;
-        D3DFORMAT fmt = D3DFMT_A8R8G8B8;
-        if (pf_flags & 0x4u) fmt = static_cast<D3DFORMAT>(fourcc);
-        else if (rgb_bits == 16) fmt = D3DFMT_R5G6B5;
-        else if (rgb_bits == 8) fmt = D3DFMT_L8;
-        out_fmt = static_cast<uint32_t>(fmt);
-        bool emu_dxt = (!g_gpu_has_bcn && is_dxt_format(out_fmt));
-        D3DFORMAT host_fmt = emu_dxt ? D3DFMT_A8R8G8B8 : fmt;
-        hr = dev->CreateCubeTexture(edge, mips, 0, host_fmt, D3DPOOL_MANAGED, &htex, nullptr);
+    if (dev && tex::parse_dds(src, src_sz, dds)) {
+        edge = dds.w;
+        mips = dds.mips;
+        out_fmt = dds.fmt;
+        emu_dxt = !g_gpu_has_bcn && is_dxt(out_fmt);
+        hr = dev->CreateCubeTexture(edge, mips, 0, emu_dxt ? D3DFMT_A8R8G8B8 : static_cast<D3DFORMAT>(out_fmt),
+                                    D3DPOOL_MANAGED, &htex, nullptr);
+        bool can_upload = true;
         if (FAILED(hr) || !htex) {
-            host_fmt = D3DFMT_A8R8G8B8;
-            emu_dxt = is_dxt_format(out_fmt);
-            hr = dev->CreateCubeTexture(edge, mips, 0, host_fmt, D3DPOOL_MANAGED, &htex, nullptr);
+            emu_dxt = is_dxt(out_fmt);
+            can_upload = emu_dxt || out_fmt == D3DFMT_A8R8G8B8;
+            hr = dev->CreateCubeTexture(edge, mips, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &htex, nullptr);
         }
-        if (SUCCEEDED(hr) && htex) {
+        if (SUCCEEDED(hr) && htex && can_upload) {
             size_t off = 128;
             for (uint32_t face = 0; face < 6 && off < src_sz; ++face) {
                 uint32_t mw = edge;
-                for (uint32_t lv = 0; lv < mips && off < src_sz; ++lv) {
+                for (uint32_t lv = 0; lv < mips; ++lv) {
                     uint32_t rows = 0;
-                    uint32_t row_bytes = format_bpp_or_block(out_fmt, mw, mw, rows);
-                    size_t need = static_cast<size_t>(row_bytes) * rows;
-                    if (off + need > src_sz) break;
+                    const size_t need = static_cast<size_t>(dds.src_row(mw, mw, rows)) * rows;
+                    if (off + need > src_sz) {
+                        D3DLOGE("Cubemap DDS %u fmt=0x%X acaba na face %u, nivel %u", edge, out_fmt, face, lv);
+                        off = src_sz;
+                        break;
+                    }
                     D3DLOCKED_RECT lr{};
                     if (SUCCEEDED(htex->LockRect(static_cast<D3DCUBEMAP_FACES>(face), lv, &lr, nullptr, 0)) && lr.pBits) {
-                        if (emu_dxt) {
-                            std::vector<uint8_t> rgba(static_cast<size_t>(mw) * mw * 4u);
-                            dfd::rt::decode_dxt_to_rgba8_mt(src + off, rgba.data(), mw, mw, to_dxt_enum(out_fmt), 2);
-                            uint8_t* dst = static_cast<uint8_t*>(lr.pBits);
-                            for (uint32_t y = 0; y < mw; ++y) {
-                                const uint8_t* sr = rgba.data() + static_cast<size_t>(y) * mw * 4u;
-                                uint8_t* dr = dst + static_cast<size_t>(y) * lr.Pitch;
-                                for (uint32_t x = 0; x < mw; ++x) {
-                                    dr[x * 4 + 0] = sr[x * 4 + 2];
-                                    dr[x * 4 + 1] = sr[x * 4 + 1];
-                                    dr[x * 4 + 2] = sr[x * 4 + 0];
-                                    dr[x * 4 + 3] = sr[x * 4 + 3];
-                                }
-                            }
-                        } else {
-                            for (uint32_t r = 0; r < rows; ++r) {
-                                std::memcpy(static_cast<uint8_t*>(lr.pBits) + static_cast<size_t>(r) * lr.Pitch,
-                                            src + off + static_cast<size_t>(r) * row_bytes, row_bytes);
-                            }
-                        }
+                        tex::upload_level(dds, src + off, static_cast<uint8_t*>(lr.pBits),
+                                          static_cast<size_t>(lr.Pitch), mw, mw, emu_dxt);
                         htex->UnlockRect(static_cast<D3DCUBEMAP_FACES>(face), lv);
                     }
                     off += need;
@@ -1724,7 +1618,7 @@ void d3dx_CreateCubeTextureFromFileInMemoryEx(X86Context& ctx, uint8_t* base) {
         wr32(base, src_info_va + 20, 5); // D3DRTYPE_CUBETEXTURE
         wr32(base, src_info_va + 24, 4); // D3DXIFF_DDS
     }
-    GuestComObj t{}; t.kind = ObjKind::CubeTex; t.host = htex; t.width = edge; t.height = edge; t.format = out_fmt;
+    GuestComObj t{}; t.kind = ObjKind::CubeTex; t.host = htex; t.width = edge; t.height = edge; t.format = out_fmt; t.dxt_emulated = emu_dxt;
     if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, t) : 0);
     ret_stdcall(ctx, 14, static_cast<uint32_t>(hr));
 }
