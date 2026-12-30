@@ -1,6 +1,9 @@
 package com.dfdx047.bonfire.data
 
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Leitor/escritor simples de TOML plano (chave = valor), compativel com rex::cvar::LoadConfig.
@@ -72,7 +75,34 @@ object TomlLite {
                 lines.addAll(extraTop)
             }
         }
-        file.writeText(lines.joinToString("\n") + "\n")
+        writeAtomically(file, lines.joinToString("\n") + "\n")
+    }
+
+    /**
+     * Troca o arquivo inteiro de uma vez (temporario na mesma pasta, fsync e rename): quem le nunca ve um arquivo pela
+     * metade, e uma queda no meio da gravacao deixa a versao anterior. O jogo e o launcher sao processos diferentes, por
+     * isso o pid no nome.
+     */
+    fun writeAtomically(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, ".${file.name}.${ProcessHandleCompat.pid}.tmp")
+        val replaced = runCatching {
+            FileOutputStream(tmp).use { out ->
+                out.write(text.toByteArray())
+                out.fd.sync()
+            }
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }.isSuccess
+        if (!replaced) {
+            tmp.delete()
+            // Pasta que nao aceita arquivo novo: grava por cima, como antes (e deixa o erro subir se tambem falhar).
+            file.writeText(text)
+        }
+    }
+
+    private object ProcessHandleCompat {
+        // android.os.Process nao existe nos testes de JVM.
+        val pid: Int = runCatching { android.os.Process.myPid() }.getOrDefault(0)
     }
 
     private fun formatValue(v: Any): String = when (v) {

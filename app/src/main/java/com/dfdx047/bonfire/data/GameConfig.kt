@@ -551,7 +551,7 @@ data class GameConfig(
             ini.parentFile?.mkdirs()
             runCatching {
                 val original = if (ini.isFile) ini.readText() else ""
-                ini.writeText(mergePcIniText(original, config))
+                TomlLite.writeAtomically(ini, mergePcIniText(original, config))
             }
         }
 

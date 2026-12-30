@@ -23,6 +23,7 @@ import com.dfdx047.bonfire.data.ControlStyle
 import com.dfdx047.bonfire.data.DarkMode
 import com.dfdx047.bonfire.data.Directional
 import com.dfdx047.bonfire.data.Ds2DlcInfo
+import com.dfdx047.bonfire.data.ConfigWriter
 import com.dfdx047.bonfire.data.GameConfig
 import com.dfdx047.bonfire.data.GameFiles
 import com.dfdx047.bonfire.data.GameInstallInfo
@@ -72,7 +73,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val next = transform(ds3Config)
         if (next == ds3Config) return
         ds3Config = next
-        viewModelScope.launch(Dispatchers.IO) { next.save() }
+        configEdits++
+        ConfigWriter.submit { next.save() }
     }
 
     fun reloadDs3() {
@@ -268,19 +270,34 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             SoulsGame.DS2 -> ds2Config = next
             SoulsGame.DS3 -> ds3GameConfig = next
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            GameConfig.save(g, next)
-        }
+        configEdits++
+        ConfigWriter.submit { GameConfig.save(g, next) }
     }
+
+    /** Mudancas feitas aqui: uma releitura pedida antes de uma delas nao pode desfaze-la. */
+    private var configEdits = 0
 
     fun showMessage(@androidx.annotation.StringRes res: Int, vararg args: Any) {
         message = UiMessage(res, args.toList())
     }
 
-    fun reloadPcConfig() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val fresh = GameConfig.load(SoulsGame.DS1_PC)
-            withContext(Dispatchers.Main) { ds1PcConfig = fresh }
+    /**
+     * Rele a configuracao dos quatro jogos: o menu dentro do jogo grava do processo dele, e o launcher, com a copia
+     * antiga na memoria, apagava essas mudancas na primeira opcao que o usuario mexesse aqui (X1).
+     */
+    fun reloadConfigs() {
+        val edits = configEdits
+        ConfigWriter.submit {
+            val fresh = SoulsGame.entries.associateWith { GameConfig.load(it) }
+            val freshDs3 = com.dfdx047.bonfire.ds3.Ds3Config.load()
+            viewModelScope.launch(Dispatchers.Main) {
+                if (edits != configEdits) return@launch
+                ds1Config = fresh.getValue(SoulsGame.DS1)
+                ds1PcConfig = fresh.getValue(SoulsGame.DS1_PC)
+                ds2Config = fresh.getValue(SoulsGame.DS2)
+                ds3GameConfig = fresh.getValue(SoulsGame.DS3)
+                ds3Config = freshDs3
+            }
         }
     }
 

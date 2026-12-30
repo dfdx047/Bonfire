@@ -38,4 +38,18 @@ class TomlLiteTest {
             f.delete()
         }
     }
+
+    @Test
+    fun writeAtomically_neverExposesPartialFileAndLeavesNoTemporaries() {
+        val dir = java.nio.file.Files.createTempDirectory("toml").toFile()
+        val file = java.io.File(dir, "ds1.toml")
+        val sizes = setOf(40_000, 80_000)
+        TomlLite.writeAtomically(file, "a".repeat(40_000))
+        val writer = Thread {
+            repeat(200) { TomlLite.writeAtomically(file, "b".repeat(if (it % 2 == 0) 80_000 else 40_000)) }
+        }.apply { start() }
+        while (writer.isAlive) org.junit.Assert.assertTrue(file.readText().length in sizes)
+        org.junit.Assert.assertEquals(listOf("ds1.toml"), dir.list()!!.toList())
+        dir.deleteRecursively()
+    }
 }

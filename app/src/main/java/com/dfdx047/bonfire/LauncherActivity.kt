@@ -179,7 +179,7 @@ class LauncherActivity : AppCompatActivity() {
         vm.refreshSaves()
         vm.refreshAchievements()
         vm.refreshCustomSounds()
-        vm.reloadPcConfig()
+        vm.reloadConfigs()
         if (returningFromGame) {
             returningFromGame = false
             // Os jogos rodam em processos separados (:game / :ds3); ao voltar a Fogueira,
