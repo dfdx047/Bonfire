@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Medicao do DS1 e do DS2 de Xbox 360 e do DS1 PC no aparelho, com build de debug.
+
+Uso: python3 tools/bench_game.py <serial> <ds1|ds2|ds1_pc> <nome> [--save PASTA] [--secs 60] [--rounds 1] [--set 'cvar=valor']
+                                 [--env 'VAR=valor'] [--keep]
+
+Repoe o save, abre o jogo pelo adb, chega ao mundo pelo comando, espera assentar e mede. Cada rodada escreve uma linha em
+build/lab/bench/jogos.tsv e uma captura <nome>_rN.png. Tempo por quadro: 360 pelo VdSwap (bench-start do AutoPilot), DS1 PC pelo
+SurfaceFlinger (--latency). O "chegou ao mundo" vem do estado do jogo (gstate), e nao da imagem: o tools/bench.sh le a tela e
+so reconhece os menus em ingles no Mi A3.
+"""
+import argparse, io, os, re, subprocess, sys, tarfile, time
+
+APP = "com.dfdx047.bonfire"
+EXT = f"/sdcard/Android/data/{APP}/files"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "build/lab/bench")
+SAVES = {
+    "ds1": os.path.join(ROOT, "build/lab/save-ds1-2026-12-01/B13EBABEBABEBABE"),  # patio do Undead Asylum
+    "ds2": os.path.join(ROOT, "build/lab/saves-2026-12-17-backup/mia3/ds2/B13EBABEBABEBABE"),   # contem 465307E4/
+    "ds1_pc": os.path.join(ROOT, "build/lab/saves-2026-12-17-backup/mia3/games/ds1_pc/saves"),  # contem NBGI/
+}
+
+p = argparse.ArgumentParser()
+p.add_argument("serial"); p.add_argument("game", choices=["ds1", "ds2", "ds1_pc"]); p.add_argument("name")
+p.add_argument("--save"); p.add_argument("--secs", type=int, default=60); p.add_argument("--rounds", type=int, default=1)
+p.add_argument("--set", action="append", default=[]); p.add_argument("--env", default="")
+p.add_argument("--keep", action="store_true"); p.add_argument("--timeout", type=int, default=330)
+a = p.parse_args()
+os.makedirs(OUT, exist_ok=True)
+X360 = a.game != "ds1_pc"
+
+
+def adb(*args, data=None, binary=False, check=False):
+    r = subprocess.run(["adb", "-s", a.serial, *args], input=data, capture_output=True, check=check,
+                       **({} if data is not None else {}))
+    return r.stdout if binary else r.stdout.decode("utf-8", "replace")
+
+
+def sh(cmd):
+    return adb("shell", cmd)
+
+
+def log(msg):
+    print(f"[{time.strftime('%T')}] {msg}", flush=True)
+
+
+def cmd(c):
+    sh(f"am broadcast -a {APP}.CMD -p {APP} --es cmd '{c}' >/dev/null")
+
+
+def press(button, wait):
+    if X360:
+        cmd(f"press {button} 150")
+    else:
+        # Pelo proprio toque longo: o evento curto do 'input' pode cair entre duas leituras do XInput.
+        key = {"A": "BUTTON_A", "START": "BUTTON_START"}[button]
+        sh(f"input gamepad keyevent --longpress KEYCODE_{key}")
+    time.sleep(wait)
+
+
+def put_save():
+    src = a.save or SAVES[a.game]
+    dst = f"{EXT}/{a.game}/B13EBABEBABEBABE" if X360 else pc_root() + "/saves"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for name in sorted(os.listdir(src)):
+            t.add(os.path.join(src, name), arcname=name)
+    # Pelo run-as os arquivos nascem do app (o adb push deixa dono shell).
+    adb("exec-in", f"run-as {APP} sh -c 'mkdir -p {dst} && cd {dst} && tar xf -'", data=buf.getvalue())
+    log(f"save reposto de {os.path.relpath(src, ROOT)}")
+
+
+def pc_root():
+    exe = sh(f"find {EXT}/games/ds1_pc -maxdepth 3 -iname DARKSOULS.exe | head -1").strip()
+    if not exe:
+        sys.exit("DARKSOULS.exe nao esta no aparelho")
+    return os.path.dirname(exe)
+
+
+def pid():
+    return sh(f"pidof {APP}:game").strip()
+
+
+def guest_state():
+    cmd(f"gstate {a.game[2]}")
+    time.sleep(0.6)
+    lines = [l for l in sh(f"tail -n 6 {EXT}/logs/app.log").splitlines() if "gstate:" in l]
+    return lines[-1].split("gstate:")[1].strip() if lines else ""
+
+
+def perf_lines(n=1):
+    f = f"{a.game}_last.log"
+    tag = "dbz3: perf fps" if X360 else "DS1-PERF"
+    return sh(f"grep -a '{tag}' {EXT}/logs/{f} | tail -n {n}").splitlines()
+
+
+def in_world():
+    if X360:
+        s = guest_state()
+        return " res=1 " in s, s[:60]
+    l = perf_lines(3)
+    d = [(float(m.group(1)), int(m.group(2))) for x in l for m in [re.search(r"fps=([\d.]+).*draws=(\d+)", x)] if m]
+    # Desenhos por quadro: o titulo e os menus ficam abaixo de 200; o mundo, acima de 400.
+    per = [n / max(f, 1) for f, n in d]
+    return len(per) == 3 and min(per) > 400, " ".join(f"{x:.0f}" for x in per)
+
+
+def layer():
+    names = [l.strip() for l in sh("dumpsys SurfaceFlinger --list").splitlines() if APP in l]
+    best = [l for l in names if "SurfaceView" in l and "(BLAST)" in l] or [l for l in names if "SurfaceView" in l]
+    best = [re.sub(r"^RequestedLayerState\{(.*?) parentId=.*$", r"\1", l) for l in best]
+    return best[-1] if best else None
+
+
+def sf_frames(secs):
+    """Instantes de apresentacao (ns) da camada do jogo; o anel guarda uns 128 quadros, entao le a cada 1 s."""
+    name = layer()
+    seen = set()
+    end = time.time() + secs
+    while time.time() < end:
+        for l in sh(f"dumpsys SurfaceFlinger --latency '{name}'").splitlines()[1:]:
+            f = l.split()
+            if len(f) == 3 and f[1] not in ("0", "9223372036854775807"):
+                seen.add(int(f[1]))
+        time.sleep(1)
+    t = sorted(seen)
+    return [(y - x) / 1e6 for x, y in zip(t, t[1:])]
+
+
+def summary(name, ft, perf, extra):
+    total = sum(ft) / 1000
+    s = sorted(ft)
+    q = lambda k: s[min(len(s) - 1, int(k * len(s)))]
+    worst = s[-max(1, len(s) // 100):]
+    num = lambda rx: [float(m.group(1)) for l in perf for m in [re.search(rx, l)] if m]
+    avg = lambda v: f"{sum(v) / len(v):.1f}" if v else "-"
+    cols = [name, a.game, f"{total:.1f}s", f"fps={len(ft) / total:.1f}", f"1%low={1000 / (sum(worst) / len(worst)):.1f}",
+            f"p50={q(.5):.1f}", f"p95={q(.95):.1f}", f"p99={q(.99):.1f}", f"max={s[-1]:.0f}",
+            f">50ms={sum(x > 50 for x in ft)}"]
+    if X360:
+        cols += [f"gpu_ms={avg(num(r'gpu_ms avg=([0-9.]+)'))}", f"falhos={avg(num(r'pipelines_falhos=([0-9]+)'))}"]
+    else:
+        cols += [f"fps_jogo={avg(num(r'fps=([0-9.]+)'))}", f"cpu_ms={avg(num(r'work.=([0-9.]+)'))}",
+                 f"present_ms={avg(num(r'present=([0-9.]+)'))}"]
+    line = "\t".join(cols + extra)
+    print(line, flush=True)
+    with open(os.path.join(OUT, "jogos.tsv"), "a") as f:
+        f.write(line + "\n")
+
+
+def measure(name):
+    process = pid()
+    top = subprocess.Popen(["adb", "-s", a.serial, "shell", f"top -H -b -d {max(8, a.secs - 12)} -n 2 -p {process} -o TID,%CPU,CMD"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if X360:
+        cmd("bench-start"); time.sleep(a.secs); cmd(f"bench-stop {name}"); time.sleep(1.5)
+        ft = [float(x) for x in sh(f"cat {EXT}/logs/bench_{name}.txt; rm -f {EXT}/logs/bench_{name}.txt").split()]
+    else:
+        ft = sf_frames(a.secs)
+    rows = [r.split(None, 2) for r in top.communicate(timeout=30)[0].decode("utf-8", "replace").split("TID")[-1].splitlines()[1:]]
+    rows = sorted((r for r in rows if len(r) == 3 and re.fullmatch(r"[\d.]+", r[1])), key=lambda r: -float(r[1]))
+    cpu = ",".join(f"{r[2].strip()[:15]}={r[1]}" for r in rows[:6])
+    with open(os.path.join(OUT, name + ".png"), "wb") as f:
+        f.write(adb("exec-out", "screencap", "-p", binary=True))
+    mem = sh(f"grep -E 'VmRSS|VmSwap' /proc/{process}/status; grep MemAvailable /proc/meminfo")
+    mb = [str(int(x) // 1024) for x in re.findall(r"(\d+) kB", mem)]
+    temp = re.search(r"temperature: (\d+)", sh("dumpsys battery"))
+    if not ft:
+        sys.exit(f"{name}: sem quadros")
+    summary(name, ft, perf_lines(a.secs // (2 if X360 else 1)),
+            [f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"cpu:{cpu}"])
+
+
+sh(f"am force-stop {APP}"); time.sleep(1)
+put_save()
+if X360:
+    cv = "\n".join(["dbz3_perf_logging = true"] + a.set) + "\n"
+    adb("exec-in", f"run-as {APP} sh -c 'cat > {EXT}/cvars.txt'", data=cv.encode())
+    sh(f"am start -n {APP}/.game.GameActivity -e {APP}.GAME {a.game}")
+else:
+    sh(f"am start -n {APP}/.game.PcGameActivity -e {APP}.GAME ds1_pc" + (f" -e {APP}.ENV '{a.env}'" if a.env else ""))
+t0 = time.time()
+log("jogo aberto")
+time.sleep(20)
+step = 0
+while True:
+    ok, why = in_world()
+    if ok:
+        break
+    if time.time() - t0 > a.timeout or not pid():
+        with open(os.path.join(OUT, a.name + "_falha.png"), "wb") as f:
+            f.write(adb("exec-out", "screencap", "-p", binary=True))
+        sys.exit(f"nao entrou no jogo ({why}); ver {a.name}_falha.png")
+    press("START" if step % 4 == 0 else "A", 4)
+    step += 1
+log(f"no mundo em {time.time() - t0:.0f} s ({why}); assentando 20 s")
+time.sleep(20)
+for r in range(1, a.rounds + 1):
+    measure(f"{a.name}_r{r}")
+if not a.keep:
+    sh(f"am force-stop {APP}")
+if X360:
+    sh(f"rm -f {EXT}/cvars.txt")

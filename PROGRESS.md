@@ -471,3 +471,25 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 - Regressão: DS2 e DS1 PC abrem com o APK final.
 - Lacunas: só testado no Odin 3 (7xx/6xx/Mali e camada Mali sem teste em aparelho), erros do AOT vistos só no código, rótulos de toque no estilo Xbox.
 - Commits `1d844da`..`2b0b082` (+ docs). Sem push.
+
+## 2026-12-30 — Rodada v0.6.3 (branch `dev/bonfire-0.6.3`, sem push)
+
+### Decisões tomadas sozinho (opção mais conservadora)
+- O código da Fase 1 foi escrito enquanto os jogos eram copiados para os aparelhos. A linha de base continua a ser medida
+  com o APK da v0.6.2 (`build/lab/063/apk/base-062-debug.apk`) antes de instalar qualquer build novo.
+- P9: executável diferente do testado só gera aviso no log; o jogo só é barrado quando não pode abrir (não é PE, tem DRM,
+  outra versão).
+- P10: cópia `.ultimo` a cada save e histórico de 5 com pelo menos 5 min entre elas, em `saves_copias/`, fora de `saves/`.
+- D1: em "automático", o DS3 segue o driver ativo na aba Drivers. D3: perfil pela GPU, limites de memória pela RAM.
+- O `bb-probe` do APK v0.6.2 era mais antigo que o patch DS3 0004; recompilado, e `package_runtime.sh` agora recusa isso.
+- `tools/bench.sh` lê a tela e só reconhece menus em inglês no Mi A3. As medições desta rodada usam
+  `tools/bench_game.py`, que sabe pelo estado do jogo que chegou ao mundo.
+
+### Cruzamento dos logs das issues com a seção 9
+- **#19 e #26 são o mesmo crash**: Media ID `53830F53`, SIGBUS em `RtlEnterCriticalSection`, mesma pilha e mesmos
+  deslocamentos em `libgame_ds1.so`. Não depende da GPU (Adreno 740 e Mali-G77). Falta comparar a imagem descomprimida (X9).
+- **#25**: 351 `VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR` ao criar swapchain e 28 `VK_ERROR_SURFACE_LOST_KHR` com PanVK. É o
+  sintoma do P8, mas o P8 ainda não foi validado em aparelho.
+- **#22 e #23**: o `SIGSEGV` que aparece no log do DS3 é um teste interno do runtime que passou, não um crash.
+- **#24**: o log mostra a limpeza de caches a cada troca de driver (R3).
+- **#29** é nova e não está na tabela: sugestões de memória e calor para o DS3, com código anexo.
