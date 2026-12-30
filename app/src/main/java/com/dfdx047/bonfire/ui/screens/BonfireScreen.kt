@@ -86,6 +86,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dfdx047.bonfire.R
 import com.dfdx047.bonfire.data.AchievementsCatalog
 import com.dfdx047.bonfire.data.GameInstallInfo
@@ -128,8 +131,11 @@ enum class BonfireFocus { COVERS, PROFILE, START, SETTINGS, EXIT }
 private fun rememberParallaxTilt(): State<Offset> {
     val context = LocalContext.current
     val state = remember { mutableStateOf(Offset.Zero) }
+    // Com o jogo aberto (outro processo) o launcher fica parado atras dele: sem isto o sensor continuava a 50 Hz (X5).
+    // Um observador, e nao um estado do Compose: no ON_STOP a recomposicao para antes de reagir a ele.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    DisposableEffect(context) {
+    DisposableEffect(context, lifecycle) {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -172,8 +178,19 @@ private fun rememberParallaxTilt(): State<Offset> {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
 
-        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        onDispose { sm.unregisterListener(listener) }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+                Lifecycle.Event.ON_STOP -> sm.unregisterListener(listener)
+                else -> {}
+            }
+        }
+        // Se a tela ja esta visivel, addObserver entrega o ON_START na hora.
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            sm.unregisterListener(listener)
+        }
     }
     return state
 }
