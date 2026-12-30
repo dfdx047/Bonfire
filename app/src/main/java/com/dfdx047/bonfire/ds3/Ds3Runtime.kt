@@ -3,8 +3,11 @@ package com.dfdx047.bonfire.ds3
 import android.content.Context
 import android.system.Os
 import com.dfdx047.bonfire.BuildConfig
+import com.dfdx047.bonfire.data.AppLog
 import com.dfdx047.bonfire.data.AppPaths
 import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.drivers.DriverRepository
+import com.dfdx047.bonfire.drivers.InstalledDriver
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -396,12 +399,41 @@ object Ds3Runtime {
 
     data class DriverPick(val id: String, val why: String, val maliLayer: String?)
 
-    /** O driver Vulkan do DS3: o Turnip do APK pela classe da GPU (Gen8 no 8xx, R3 no 6xx/7xx), o do sistema, ou a
+    const val IMPORTED_DRIVER = "importado"
+
+    /** Copia o driver ativo da aba Drivers para onde o run-bionic.sh procura (files/ds3/drivers/<id>/ com driver.lib). */
+    private fun ensureImportedDriver(ctx: Context, d: InstalledDriver): String? {
+        val dir = File(files(ctx), "drivers/$IMPORTED_DRIVER")
+        val stamp = File(dir, ".origem")
+        val want = "${d.name}|${d.version}|${d.library.name}|${d.library.length()}|${d.library.lastModified()}"
+        if (runCatching { stamp.readText() }.getOrNull() == want && File(dir, d.library.name).isFile) return IMPORTED_DRIVER
+        return runCatching {
+            dir.deleteRecursively(); dir.mkdirs()
+            d.library.parentFile!!.listFiles()!!.filter { it.isFile && !it.name.startsWith(".") }
+                .forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+            File(dir, "driver.lib").writeText(d.library.name)
+            stamp.writeText(want)
+            IMPORTED_DRIVER
+        }.getOrElse {
+            android.util.Log.e(TAG, "driver importado ${d.name}: $it")
+            dir.deleteRecursively()
+            null
+        }
+    }
+
+    /** O driver Vulkan do DS3: o importado na aba Drivers, se houver um ativo; senao o Turnip do APK pela classe da GPU (Gen8 no 8xx, R3 no 6xx/7xx), o do sistema, ou a
      *  camada Mali do Bonfire (quando empacotada) por cima do driver do sistema no Mali. */
     fun pickDriver(ctx: Context, cfg: Ds3Config, dev: Ds3Device): DriverPick {
         val layer = maliLayer(ctx)?.path
         fun bundled(d: BundledDriver, why: String) =
             ensureDriver(ctx, d)?.let { DriverPick(it, why, null) } ?: DriverPick("system", "${d.label} nao instalou: driver do sistema", null)
+        if (cfg.driver == "auto" || cfg.driver == IMPORTED_DRIVER) {
+            // A camada Mali foi feita para o driver da Arm e chama o do sistema por baixo: com um importado (PanVK) nao entra.
+            val active = DriverRepository.activeDriverInfo()
+            val id = active?.takeIf { DriverRepository.validateCompatibility(it) == null }?.let { ensureImportedDriver(ctx, it) }
+            if (active != null && id != null) return DriverPick(id, "${active.name} (aba Drivers)", null)
+            if (active != null) AppLog.w("ds3", "Driver importado ${active.name} nao serve para o DS3: escolha automatica")
+        }
         return when (cfg.driver) {
             "system" -> DriverPick("system", "driver do sistema (escolha do usuario)", null)
             GEN8.id -> bundled(GEN8, "${GEN8.label} (escolha do usuario)")
@@ -429,7 +461,12 @@ object Ds3Runtime {
         val live = File(base, "ctrl-live.state")
         writeText(File(base, "ctrl-settings.sh"), cfg.ctrlSettingsSh(live, dev))
         writeText(live, cfg.ctrlLive(dev))
-        var local = cfg.bionicLocal(dev, pick.maliLayer)
+        // O arquivo da memoria do jogo cresce ate o que o jogo toca (uns 5 GB). Sem espaco, escrever nele mata o processo.
+        val guestMemory = File(base, "gmem").takeIf { dev.lowRam && base.usableSpace > 7L shl 30 && (it.isDirectory || it.mkdirs()) }
+        if (dev.lowRam && guestMemory == null) {
+            AppLog.w("ds3", "Pouca RAM e so ${base.usableSpace shr 20} MB livres: memoria do jogo fica na zram")
+        }
+        var local = cfg.bionicLocal(dev, pick.maliLayer, guestMemory?.absolutePath)
         if (cfg.turnipSysmem == "on" && !dev.turnipSysmemByDefault) local += "export TU_DEBUG=sysmem\n"
         val envOverride = File(AppPaths.appDir, "ds3_env.txt")
         if (envOverride.isFile) {

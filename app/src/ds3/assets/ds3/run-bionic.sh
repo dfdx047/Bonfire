@@ -572,7 +572,7 @@ if [ "$game_kind" = ds3 ]; then
             SM7550*) ds3_gpu_num=720 ;; SM7435*|SM6450*) ds3_gpu_num=710 ;; SM8350*) ds3_gpu_num=660 ;;
             SM8250*) ds3_gpu_num=650 ;; SM7450*) ds3_gpu_num=644 ;; SM7325*|SM7350*) ds3_gpu_num=642 ;;
             SM8150*) ds3_gpu_num=640 ;; SM7250*) ds3_gpu_num=620 ;; SM7225*|SM6375*) ds3_gpu_num=619 ;;
-            SM7150*) ds3_gpu_num=618 ;; SM6225*|SM6115*) ds3_gpu_num=610 ;;
+            SM7150*) ds3_gpu_num=618 ;; SM6225*|SM6115*|SM6125*) ds3_gpu_num=610 ;;
         esac
         [ -n "$ds3_gpu_num" ] && ds3_how="Adreno $ds3_gpu_num by ro.soc.model $ds3_soc"
     fi

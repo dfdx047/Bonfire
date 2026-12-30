@@ -203,7 +203,7 @@ data class Ds3Config(
     }
 
     /** bionic-local.sh: o que o Bonfire forca por cima do script (lido por ultimo; vence presets e chaves). */
-    fun bionicLocal(device: Ds3Device, maliLayerPath: String?): String {
+    fun bionicLocal(device: Ds3Device, maliLayerPath: String?, guestMemoryDir: String? = null): String {
         val sb = StringBuilder("# Bonfire (Ds3Config.kt): reescrito a cada inicio. Valores aqui vencem o preset do runtime.\n")
         fun on(v: String, auto: Boolean) = if (v == "auto") auto else v == "1"
         val a8 = device.gpuClass == Ds3Device.GpuClass.ADRENO8
@@ -219,6 +219,12 @@ data class Ds3Config(
         if (gameSpeed == "fixed") sb.append("export DS3_GAME_SPEED=fixed\n")
         if (mali) {
             sb.append("export BONFIRE_MALI_MAX_ANISO=1\n")
+        }
+        if (device.lowRam) {
+            // tools/ds3/mia3_lowram.sh, medido no Mi A3 (reports/12): sem o arquivo as paginas do jogo so iam para a
+            // zram, que enchia no carregamento do mundo.
+            if (guestMemoryDir != null) sb.append("export BB_GUEST_MEMORY_DIR=").append(quote(guestMemoryDir)).append('\n')
+            for ((k, v) in LOW_RAM_ENV) sb.append("export ").append(k).append('=').append(v).append('\n')
         }
         if (maliLayerPath != null) {
             // Camada Vulkan do Bonfire para Mali (tools/ds3/mali_layer): o runtime a carrega como driver direto e ela
@@ -241,11 +247,22 @@ data class Ds3Config(
             "memory_profile" to memoryProfile, "cpu_tuning" to cpuTuning, "cap_lean" to capLean,
             "texture_quality" to textureQuality, "turnip_sysmem" to turnipSysmem, "driver" to driver,
             "language" to language, "game_speed" to gameSpeed, "overlay_level" to overlayLevel, "game_dir" to gameDir,
+            KEY_ENTRY_PROFILE to 1,
         )
         TomlLite.mergeWrite(file(), m)
     }
 
     companion object {
+        /** Presente nos arquivos gravados depois que o perfil dos Adreno 610/618/619 passou a existir (0.6.3). */
+        private const val KEY_ENTRY_PROFILE = "entry_profile"
+
+        private val LOW_RAM_ENV = listOf(
+            "BB_GC_BUDGET_MB" to 1024, "BB_STAGING_KEEP_MB" to 64, "BB_STAGING_KEEP_OTHER_MB" to 16,
+            "BB_STAGING_RING_MAX_MB" to 128, "BB_STAGING_DEDICATED_MB" to 64, "BB_STAGING_CHUNK_MB" to 16,
+            "BB_LOAD_UPLOAD_MB_PER_FRAME" to 32, "BB_LOAD_PACE_MB_S" to 64, "BB_LOAD_PACE_BURST_MB" to 64,
+            "BB_VRAM_COPY_CAP_MB" to 128, "BB_HOT_PAGES_MB" to 64,
+        )
+
         const val LOD_GEN_AUTO = -1
         val LOD_GEN_LEVEL_PX = floatArrayOf(0f, 0.5f, 1f, 2f)
         // Os niveis de qualidade do jogo (probe.c ds3_q_settings), os do PS4 e os padroes do port (DOF desligado).
@@ -311,6 +328,12 @@ data class Ds3Config(
             ) {
                 return Ds3Profile.MALI_LOW.apply(loaded)
             }
+            // Ate a 0.6.2 estes aparelhos recebiam o "baixo" com GSR 2. Troca uma vez; quem escolher o "baixo" depois fica.
+            if (loaded.profile == Ds3Profile.LOW.id && !m.containsKey(KEY_ENTRY_PROFILE) &&
+                Ds3Profile.recommended() == Ds3Profile.ENTRY
+            ) {
+                return Ds3Profile.ENTRY.apply(loaded)
+            }
             return loaded
         }
 
@@ -320,14 +343,15 @@ data class Ds3Config(
 
 /**
  * Perfis graficos do DS3 por classe de aparelho (o mesmo papel do GraphicsPreset dos outros jogos). Valores medidos:
- * Adreno 8xx = reports/11 (1080p60 no Odin 3); 7xx = "medium" do ds3-recomp 0480; 6xx = "low"; Mali = "low" com a
- * camada Mali do Bonfire.
+ * Adreno 8xx = reports/11 (1080p60 no Odin 3); 7xx = "medium" do ds3-recomp 0480; 6xx = "low"; 610/618/619 = "low"
+ * sem upscaler e com a qualidade do tools/ds3/mia3_lowram.sh; Mali = "low" com a camada Mali do Bonfire.
  */
 enum class Ds3Profile(val id: String) {
     A8_1080P60("a8_1080p60"),
     HIGH("high"),
     MEDIUM("medium"),
     LOW("low"),
+    ENTRY("a6_entry"),
     MALI_LOW("mali_low");
 
     fun apply(base: Ds3Config): Ds3Config {
@@ -352,6 +376,12 @@ enum class Ds3Profile(val id: String) {
                 quality = Ds3Config.Q_DEFAULT.toMutableList().also { it[Ds3Config.Q_SSAO] = 1; it[Ds3Config.Q_REFLECTION] = 1 },
             )
             LOW -> keep.copy(perfPreset = "low", fpsLimit = 30, fpsUnlock = "0")
+            // Q_ENV: TEXFILTER, AA, SSAO, DOF, MOTIONBLUR, SHADOW, LIGHTING, EFFECT, DECAL, REFLECTION, WATER, SHADER.
+            ENTRY -> keep.copy(
+                perfPreset = "low", scene = "640x360", upscaler = "off", fpsLimit = 30, fpsUnlock = "0",
+                textureQuality = "quarter",
+                quality = listOf(2, 3, 0, 0, 3, 1, 1, 1, 1, 0, 1, 1),
+            )
             MALI_LOW -> keep.copy(
                 perfPreset = "low", fpsLimit = 30, fpsUnlock = "0", driver = "auto",
                 upscaler = "sharpen", aaMode = "off", foliage = "off", modelLod = 3,
@@ -373,7 +403,7 @@ enum class Ds3Profile(val id: String) {
         fun forDevice(d: Ds3Device = Ds3Device.get()): Ds3Profile = when (d.gpuClass) {
             Ds3Device.GpuClass.ADRENO8 -> A8_1080P60
             Ds3Device.GpuClass.ADRENO7 -> if (d.adreno <= 722) LOW else MEDIUM
-            Ds3Device.GpuClass.ADRENO6 -> LOW
+            Ds3Device.GpuClass.ADRENO6 -> if (d.entryAdreno) ENTRY else LOW
             Ds3Device.GpuClass.MALI -> MALI_LOW
             Ds3Device.GpuClass.OTHER -> LOW
         }

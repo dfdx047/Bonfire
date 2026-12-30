@@ -28,6 +28,9 @@ mkdir -p "$TMPDIR"
 for f in bin/bb-probe bin/bb-prepare bin/ps4-pkg-tool lib/libbbgpu.so lib/libbbcpu.so lib/libc++_shared.so; do
     [ -f "$bb/$f" ] || { echo "runtime do DS3 ausente: $bb/$f (compile external/ds3_src/bb-full: tools/android/build_bionic.sh / build_pkg_tool.sh)" >&2; exit 1; }
 done
+# O APK da 0.6.2 levou um bb-probe compilado antes do patch 0004 (memoria do jogo em arquivo): fonte mais nova para aqui.
+stale=$(find "${bb%/out/bionic}/src" -maxdepth 1 -name '*.c' -newer "$bb/bin/bb-probe" -printf '%f ')
+[ -z "$stale" ] || { echo "bb-probe mais velho que a fonte ($stale): refaca com tools/android/build_bionic.sh" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$out"
 strip() { "$bin/llvm-strip" --strip-unneeded -o "$out/$2" "$bb/$1"; }

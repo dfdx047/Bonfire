@@ -41,6 +41,14 @@ data class Ds3Device(
     val turnipSysmemByDefault: Boolean
         get() = adreno in 800..899 || adreno in setOf(650, 660, 710, 720, 722)
 
+    /** Adreno 610/618/619: o GSR 2 custa mais do que devolve (88 ms no 610, reports/12). */
+    val entryAdreno: Boolean
+        get() = adreno in 610..619
+
+    /** Ate 4 GB (o Mi A3 informa 3,6): a memoria do jogo precisa de um arquivo, senao o lmkd mata no carregamento. */
+    val lowRam: Boolean
+        get() = memTotalMb in 1..4300
+
     /** Mali-G57 (Unisoc T820/T760): desativa cluster cull por padrao quando em Auto. */
     val isMaliG57: Boolean
         get() = mali && (
@@ -87,7 +95,7 @@ data class Ds3Device(
                 "SM8550" to 740, "SM8475" to 730, "SM8450" to 730, "SM7675" to 732, "SM7475" to 725, "SM7550" to 720,
                 "SM7435" to 710, "SM6450" to 710, "SM8350" to 660, "SM8250" to 650, "SM7450" to 644, "SM7325" to 642,
                 "SM7350" to 642, "SM8150" to 640, "SM7250" to 620, "SM7225" to 619, "SM6375" to 619, "SM7150" to 618,
-                "SM6225" to 610, "SM6115" to 610,
+                "SM6225" to 610, "SM6115" to 610, "SM6125" to 610,
             )
             return table.firstOrNull { soc.startsWith(it.first) }?.second ?: 0
         }

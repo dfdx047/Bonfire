@@ -387,6 +387,7 @@ internal fun profileName(p: Ds3Profile): String = when (p) {
     Ds3Profile.HIGH -> "Alto (720p)"
     Ds3Profile.MEDIUM -> "Médio (540p)"
     Ds3Profile.LOW -> "Baixo (360p)"
+    Ds3Profile.ENTRY -> "Adreno 610/618/619"
     Ds3Profile.MALI_LOW -> "Mali · baixo"
 }
 
@@ -483,12 +484,17 @@ fun Ds3SettingsScreen(vm: LauncherViewModel) {
             SettingDropdown(tr("Qualidade de textura", "Texture quality"), listOf("auto" to autoTxt, "full" to tr("Cheia", "Full"), "half" to tr("Metade", "Half"), "quarter" to tr("Um quarto", "Quarter")), c.textureQuality) { v -> set { it.copy(textureQuality = v) } }
             SettingSegmented("Turnip sysmem", listOf("auto" to autoTxt, "on" to tr("Ligado", "On"), "off" to tr("Desligado", "Off")), c.turnipSysmem,
                 subtitle = tr("Auto: ligado no Adreno 8xx e 650/660/710/720/722", "Auto: on on Adreno 8xx and 650/660/710/720/722")) { v -> set { it.copy(turnipSysmem = v) } }
+            val imported = remember { com.dfdx047.bonfire.drivers.DriverRepository.activeDriverInfo() }
             val drivers = buildList {
                 add("auto" to autoTxt); add("system" to tr("Do sistema", "System"))
+                imported?.let { add(Ds3Runtime.IMPORTED_DRIVER to tr("Importado: ${it.name}", "Imported: ${it.name}")) }
                 add(Ds3Runtime.GEN8.id to Ds3Runtime.GEN8.label); add(Ds3Runtime.R3.id to Ds3Runtime.R3.label)
                 if (Ds3Runtime.maliLayer(LocalContext.current) != null) add("mali_layer" to tr("Camada Mali do Bonfire", "Bonfire Mali layer"))
             }
-            SettingDropdown(tr("Driver Vulkan", "Vulkan driver"), drivers, c.driver) { v -> set { it.copy(driver = v) } }
+            SettingDropdown(tr("Driver Vulkan", "Vulkan driver"), drivers, c.driver, subtitle = tr(
+                "Auto: o driver ativo na aba Drivers; sem nenhum, o que o Bonfire recomenda para esta GPU.",
+                "Auto: the driver active in the Drivers tab; without one, what Bonfire recommends for this GPU.",
+            )) { v -> set { it.copy(driver = v) } }
             SettingDropdown(tr("Idioma do jogo", "Game language"), Ds3Config.LANGUAGES, c.language) { v -> set { it.copy(language = v) } }
             SettingSegmented(tr("Velocidade do jogo", "Game speed"), listOf("realtime" to tr("Tempo real", "Real time"), "fixed" to tr("Fixa (1/30 s)", "Fixed (1/30 s)")), c.gameSpeed) { v -> set { it.copy(gameSpeed = v) } }
             SettingSegmented(tr("Contador de desempenho", "Performance overlay"), listOf(0 to tr("Off", "Off"), 1 to "FPS", 2 to tr("Tempos", "Times"), 3 to tr("Completo", "Full")), c.overlayLevel) { v -> vm.updateDs3 { it.copy(overlayLevel = v) } }
