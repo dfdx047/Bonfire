@@ -1,56 +1,47 @@
 #!/usr/bin/env bash
-# Aplica os patches Android (patches/NNNN-*.patch, por ordem) ao SDK em
-# external/rexglue-sdk (preparado por tools/setup-sdk.sh, que chama este script).
+# Aplica os patches do Bonfire ao SDK (external/rexglue-sdk) e ao SDL3 dele, preparados por tools/setup-sdk.sh.
 #
-# 0000-0098 sao os patches do Dragon Burst (com os do Dragon Fury refeitos sobre
-# este SDK). Os do MGR comecam no 0100.
-# Pode ser executado sempre que houver patches novos: os ja aplicados sao saltados.
+# patches/sdk/0000-*.patch  = diferenca completa entre o commit fixado em tools/versions.env e o SDK da v0.6.2.
+# patches/sdk/NNNN-*.patch  = um patch por correcao posterior, na ordem dos numeros.
+# patches/sdl3/NNNN-*.patch = o mesmo, para thirdparty/sdl3.
+# A serie antiga (patches/NNNN-*.patch, na raiz da pasta) fica so como historico e credito de origem: ela nao
+# recompoe a arvore (0186, 0197, 0198, 0208, 0209 e 0216 nao aplicam em ordem sobre o commit fixado).
 #
-# Regra: nunca alterar um patch ja publicado. Uma correcao entra sempre num patch novo
-# (o script marca os aplicados em .swordman-patches e ignoraria a versao nova).
+# Pode ser executado de novo quando houver patches novos: os ja aplicados sao saltados (.bonfire-patches).
+# Regra: nunca alterar um patch ja publicado; uma correcao entra sempre num patch novo.
+# tools/verify-sdk-patches.sh confere que a serie recompoe a arvore local.
 #
-# Uso (a partir da raiz do repositorio):
-#   bash tools/apply-sdk-patches.sh
+# Uso (a partir da raiz do repositorio): bash tools/apply-sdk-patches.sh [pasta do SDK]
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SDK="$ROOT/external/rexglue-sdk"
+SDK="${1:-$ROOT/external/rexglue-sdk}"
 
-if [ ! -d "$SDK/src" ] || [ ! -f "$SDK/thirdparty/sdl3/CMakeLists.txt" ]; then
-  echo "ERRO: SDK nao preparado em $SDK. Corre primeiro: bash tools/setup-sdk.sh" >&2
-  exit 1
-fi
-
-STAMP="$SDK/.swordman-patches"
-touch "$STAMP"
-cd "$SDK"
-for PATCH in "$ROOT"/patches/[0-9][0-9][0-9][0-9]-*.patch; do
-  [ -f "$PATCH" ] || continue
-  NAME="$(basename "$PATCH")"
-  if grep -qxF "$NAME" "$STAMP"; then
-    echo "ja aplicado: $NAME"
-    continue
-  fi
-  if patch -p1 --dry-run --reverse --force --silent < "$PATCH" > /dev/null 2>&1; then
-    echo "$NAME" >> "$STAMP"
-    echo "ja aplicado: $NAME"
-    continue
-  fi
-  TEST="$(patch -p1 --dry-run --forward < "$PATCH" 2>&1 || true)"
-  if ! patch -p1 --dry-run --forward --silent < "$PATCH" > /dev/null 2>&1; then
-    FILES="$(grep -c '^checking file' <<< "$TEST" || true)"
-    APPLIED="$(grep -c 'previously applied' <<< "$TEST" || true)"
-    if [ "$FILES" -gt 0 ] && [ "$FILES" = "$APPLIED" ]; then
-      echo "$NAME" >> "$STAMP"
-      echo "ja aplicado: $NAME"
+apply_series() {  # <pasta dos patches> <arvore>
+  local dir="$1" tree="$2" stamp="$2/.bonfire-patches" patch name
+  [ -d "$tree" ] || { echo "ERRO: arvore ausente: $tree. Rode primeiro: bash tools/setup-sdk.sh" >&2; exit 1; }
+  touch "$stamp"
+  for patch in "$dir"/[0-9][0-9][0-9][0-9]-*.patch; do
+    [ -f "$patch" ] || continue
+    name="$(basename "$patch")"
+    if grep -qxF "$name" "$stamp"; then
+      echo "ja aplicado: $name"
       continue
     fi
-    echo "ERRO: $NAME nao aplica de forma limpa. Saida do teste:" >&2
-    echo "$TEST" >&2
-    exit 1
-  fi
-  patch -p1 --forward --silent --no-backup-if-mismatch < "$PATCH"
-  echo "$NAME" >> "$STAMP"
-  echo "aplicado:    $NAME"
-done
+    # git apply e atomico: ou entra inteiro, ou nao muda nada.
+    if ! (cd "$tree" && GIT_CEILING_DIRECTORIES="$(dirname "$tree")" git apply --whitespace=nowarn "$patch"); then
+      echo "ERRO: $name nao aplica em $tree." >&2
+      exit 1
+    fi
+    echo "$name" >> "$stamp"
+    echo "aplicado:    $name"
+  done
+}
+
+apply_series "$ROOT/patches/sdk" "$SDK"
+if [ -f "$SDK/thirdparty/sdl3/CMakeLists.txt" ]; then
+  apply_series "$ROOT/patches/sdl3" "$SDK/thirdparty/sdl3"
+else
+  echo "ERRO: thirdparty/sdl3 ausente. Rode primeiro: bash tools/setup-sdk.sh" >&2
+  exit 1
+fi
 echo "Patches aplicados. Proximo passo: bash tools/codegen.sh (so na primeira vez ou com o default.xex novo)."

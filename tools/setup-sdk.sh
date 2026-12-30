@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepara external/rexglue-sdk: o SDK do Dragon Burst (fork do ReXGlue do Burst
 # Limit, commit fixado em tools/versions.env) com os submodulos que o build usa, e
-# aplica os patches de patches/ (tools/apply-sdk-patches.sh).
+# aplica os patches de patches/sdk e patches/sdl3 (tools/apply-sdk-patches.sh).
 #
 # Idempotente: com o SDK ja na versao certa, so confere os submodulos e aplica os
 # patches novos. Com outra versao, para e diz o que fazer (nunca apaga trabalho).
@@ -31,7 +31,7 @@ fi
 
 HEAD="$(git -C "$SDK" rev-parse HEAD)"
 if [ "$HEAD" != "$SDK_COMMIT" ]; then
-  if [ -f "$SDK/.swordman-patches" ] || [ -n "$(git -C "$SDK" status --porcelain --untracked-files=no)" ]; then
+  if [ -f "$SDK/.bonfire-patches" ] || [ -f "$SDK/.swordman-patches" ] || [ -n "$(git -C "$SDK" status --porcelain --untracked-files=no)" ]; then
     echo "ERRO: external/rexglue-sdk esta em $HEAD (esperado $SDK_COMMIT) e tem alteracoes." >&2
     echo "  Para recomecar do zero: rm -rf external/rexglue-sdk && bash tools/setup-sdk.sh" >&2
     exit 1

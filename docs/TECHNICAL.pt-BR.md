@@ -134,7 +134,8 @@ DarkSoulsAndroid/                       (~18,5 GB no total)
 ├── tools/                              [38 MB] Scripts de setup, codegen, empacotamento, bench e drivers
 │   ├── versions.env                    Versões, commits e SHA-1 fixados
 │   ├── setup-sdk.sh                    Clona/prepara rexglue-sdk, submódulos e aplica patches
-│   ├── apply-sdk-patches.sh            Aplica patches/0000..NNNN.patch de forma idempotente
+│   ├── apply-sdk-patches.sh            Aplica patches/sdk e patches/sdl3 de forma idempotente
+│   ├── verify-sdk-patches.sh           Confere que a série recompõe o SDK local, arquivo a arquivo
 │   ├── codegen.sh                      Executa `rexglue codegen` validando SHA-1 dos XEX
 │   ├── pack-libgame.py                 Empacota/encripta libgame.so em `.zdat` (ZDT2 AES-256-GCM)
 │   ├── bench.sh                        Benchmark automatizado ponta a ponta via adb + AutoPilot
@@ -297,7 +298,7 @@ Total de **198 patches principais** (`0000`–`0198`) + **69 patches** em `patch
   - `0198-souls-adreno-30fps-optimizations.patch`: otimizações de render target cache (`dbz3_rt_direct`, elisão de restores de tela inteira) voltadas a Adreno.
 - **`patches/renut/` (`0001`–`0069`)**: biblioteca de patches de referência do renderer/plume/ZeroFG/FSR1/SGSR1/Mali herdada da base de ports.
 
-> Nota de `PROGRESS.md`: patches `0000`–`0196` são aplicados por `tools/apply-sdk-patches.sh`; `0197` e `0198` já estão refletidos diretamente no commit `checkpoint-before-autonomous` do SDK.
+> Desde a 0.6.3, só `patches/sdk/` e `patches/sdl3/` são aplicados. `0000-bonfire-v0.6.2.patch` é a diferença completa entre o commit fixado e o SDK da v0.6.2; cada correção posterior é um patch novo. A série numerada na raiz de `patches/` ficou como histórico e crédito de origem: ela não recompõe a árvore.
 
 ---
 
@@ -306,7 +307,8 @@ Total de **198 patches principais** (`0000`–`0198`) + **69 patches** em `patch
 ### Scripts em `tools/`
 - [`tools/versions.env`](tools/versions.env): fixa `SDK_REPO`, `SDK_COMMIT`, `APP_ID`, caminhos e SHA-1 dos XEX de DS1 e DS2.
 - [`tools/setup-sdk.sh`](tools/setup-sdk.sh): clona o `rexglue-sdk` no commit fixado, inicializa os 19 submódulos necessários (excluindo `moltenvk`, `tracy`, `catch2`) e chama `apply-sdk-patches.sh`.
-- [`tools/apply-sdk-patches.sh`](tools/apply-sdk-patches.sh): aplica `patches/[0-9][0-9][0-9][0-9]-*.patch` em ordem, registrando o estado em `external/rexglue-sdk/.swordman-patches`.
+- [`tools/apply-sdk-patches.sh`](tools/apply-sdk-patches.sh): aplica `patches/sdk/` e `patches/sdl3/` em ordem, registrando o estado em `.bonfire-patches` dentro de cada árvore.
+- [`tools/verify-sdk-patches.sh`](tools/verify-sdk-patches.sh): refaz o SDK num clone limpo e falha se algum arquivo divergir da árvore local.
 - [`tools/codegen.sh`](tools/codegen.sh): valida o SHA-1 do XEX e executa `rexglue codegen <manifest> --scan_data_function_pointers --force` para `ds1`, `ds2` ou `all`.
 - [`tools/pack-libgame.py`](tools/pack-libgame.py): utilitário para empacotar `libgame.so` comprimido (zlib nível 9) e encriptado em blocos de 1 MiB (`ZDT2`, AES-256-GCM derivado do SHA-256 da imagem PE do `default.xex`).
 - [`tools/bench.sh`](tools/bench.sh): benchmark reprodutível no aparelho via `adb` — restaura o save de teste (`build/lab/save-ds1-2026-12-01/`), injeta `cvars.txt`, abre `GameActivity`, navega automaticamente pelos menus usando classificação de tela com `PIL`, executa cenário (`p1`, `p2` ou `p3`), coleta frametimes, `top -H`, screenshot e logs, e grava resumo em `build/lab/bench/resumo.tsv`.

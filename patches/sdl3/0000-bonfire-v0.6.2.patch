@@ -1,0 +1,38 @@
+diff --git a/src/audio/aaudio/SDL_aaudio.c b/src/audio/aaudio/SDL_aaudio.c
+index ea5e1c09a59d09613a95272fb31d0d820041d296..e6de8c610cc8e1172318f6be1e0c3648cf53d301 100644
+--- a/src/audio/aaudio/SDL_aaudio.c
++++ b/src/audio/aaudio/SDL_aaudio.c
+@@ -175,6 +175,20 @@ static Uint8 *AAUDIO_GetDeviceBuf(SDL_AudioDevice *device, int *bufsize)
+ 
+ static bool AAUDIO_WaitDevice(SDL_AudioDevice *device)
+ {
++    // SwordMan 0186: crackling with 0 underruns at the game's stream is below SDL; report the driver's xruns.
++    {
++        static Uint64 next_check = 0;
++        static int32_t last_xruns = 0;
++        const Uint64 now = SDL_GetTicks();
++        if (device->hidden->stream && now >= next_check) {
++            const int32_t xruns = ctx.AAudioStream_getXRunCount(device->hidden->stream);
++            next_check = now + 10000;
++            if (xruns != last_xruns) {
++                SDL_Log("AAudio xruns: %d (+%d em 10 s)", (int)xruns, (int)(xruns - last_xruns));
++                last_xruns = xruns;
++            }
++        }
++    }
+     while (!SDL_GetAtomicInt(&device->shutdown)) {
+         // this semaphore won't fire when the app is in the background (AAUDIO_PauseDevices was called).
+         if (SDL_WaitSemaphoreTimeout(device->hidden->semaphore, 100)) {
+diff --git a/src/audio/aaudio/SDL_aaudiofuncs.h b/src/audio/aaudio/SDL_aaudiofuncs.h
+index 6568c12b0fd78bcd027e7a632a0fa5e172408200..703d9dd7a64aeb989fb0a1556df27c24c09558cf 100644
+--- a/src/audio/aaudio/SDL_aaudiofuncs.h
++++ b/src/audio/aaudio/SDL_aaudiofuncs.h
+@@ -63,7 +63,7 @@ SDL_PROC_UNUSED(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * str
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getFramesPerBurst, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getBufferCapacityInFrames, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getFramesPerDataCallback, (AAudioStream * stream))
+-SDL_PROC_UNUSED(int32_t, AAudioStream_getXRunCount, (AAudioStream * stream))
++SDL_PROC(int32_t, AAudioStream_getXRunCount, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getSampleRate, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getChannelCount, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getSamplesPerFrame, (AAudioStream * stream))
