@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,8 +47,14 @@ DxvkAndroidGetWindowHandleFn g_dxvk_get_hwnd = nullptr;
 DxvkAndroidSetRenderSizeFn g_dxvk_set_render_size = nullptr;
 
 void* g_native_window = nullptr;
-int g_win_w = 1280;
-int g_win_h = 720;
+
+// Tela apagada e troca de app (P8). O Android destroi a janela assim que surfaceDestroyed volta: set_native_window(nullptr)
+// so retorna com a thread de apresentacao parada e o ultimo present ja entregue ao driver. Ela fica parada ate a janela
+// nova chegar, e o jogo com ela.
+std::mutex g_win_mtx;
+std::condition_variable g_win_cv;
+bool g_presenting = false; // dentro de um Present, ou esvaziando a fila do DXVK
+bool g_parked = false;     // parada, com a fila do DXVK vazia
 
 enum class ObjKind : uint32_t {
     None = 0, D3D9 = 1, Device = 2, Texture = 3, CubeTex = 4, Surface = 5,
@@ -246,7 +253,10 @@ void ensure_dxvk_loaded() {
             g_dxvk_get_hwnd = reinterpret_cast<DxvkAndroidGetWindowHandleFn>(dlsym(g_dxvk_dl, "dxvkAndroidGetWindowHandle"));
             g_dxvk_set_render_size = reinterpret_cast<DxvkAndroidSetRenderSizeFn>(dlsym(g_dxvk_dl, "dxvkAndroidSetRenderSize"));
             D3DLOGI("DXVK carregado: %s (Direct3DCreate9=%p)", candidates[i], reinterpret_cast<void*>(g_dxvk_create9));
-            if (g_dxvk_set_window && g_native_window) g_dxvk_set_window(g_native_window);
+            {
+                std::lock_guard<std::mutex> lk(g_win_mtx);
+                if (g_dxvk_set_window && g_native_window) g_dxvk_set_window(g_native_window);
+            }
             if (g_dxvk_set_render_size) {
                 g_dxvk_set_render_size(static_cast<uint32_t>(graphics_config().width),
                                        static_cast<uint32_t>(graphics_config().height));
@@ -357,6 +367,47 @@ uint32_t ensure_shadow(GuestComObj* obj, uint32_t needed) {
 
 // LockRect/UnlockRect de textura, face de cubemap e superficie. O guest escreve num shadow que guarda so a regiao
 // travada; no Unlock ela volta linha a linha para o ponteiro do host, que ja aponta para o canto do retangulo (P4).
+// Os presents do DXVK saem em outra thread. A consulta de evento entra na mesma fila depois deles: quando ela responde, o
+// vkQueuePresentKHR do ultimo quadro ja voltou.
+static void drain_presents(IDirect3DDevice9* dev) {
+    IDirect3DQuery9* q = nullptr;
+    if (!dev || FAILED(dev->CreateQuery(D3DQUERYTYPE_EVENT, &q)) || !q) return;
+    q->Issue(D3DISSUE_END);
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+    while (q->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE && std::chrono::steady_clock::now() < limit) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    q->Release();
+}
+
+// Entra num trecho que usa a janela (Present, Reset, CreateDevice). Sem janela, espera aqui a proxima.
+// dev = nullptr quando ainda nao ha device para esvaziar.
+static void begin_window_use(IDirect3DDevice9* dev) {
+    std::unique_lock<std::mutex> lk(g_win_mtx);
+    if (!g_native_window && g_dxvk_set_window) {
+        g_presenting = true;
+        lk.unlock();
+        drain_presents(dev);
+        lk.lock();
+        g_presenting = false;
+        g_parked = true;
+        g_win_cv.notify_all();
+        D3DLOGI("sem janela: apresentacao parada");
+        g_win_cv.wait(lk, [] { return g_native_window != nullptr; });
+        g_parked = false;
+        D3DLOGI("janela nova: apresentacao retomada");
+    }
+    g_presenting = true;
+}
+
+static void end_window_use() {
+    {
+        std::lock_guard<std::mutex> lk(g_win_mtx);
+        g_presenting = false;
+    }
+    g_win_cv.notify_all();
+}
+
 static bool read_guest_rect(uint8_t* base, uint32_t rc_va, RECT& rc) {
     if (!rc_va) return false;
     rc.left = static_cast<LONG>(rd32(base, rc_va + 0));
@@ -775,9 +826,11 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             return;
         }
         case 16: { // Reset
+            begin_window_use(dev);
             D3DPRESENT_PARAMETERS pp = convert_pp(base, arg(ctx, base, 1));
             D3DLOGI("Device::Reset(%ux%u)", pp.BackBufferWidth, pp.BackBufferHeight);
             if (dev) hr = dev->Reset(&pp);
+            end_window_use();
             ret_stdcall(ctx, 2, static_cast<uint32_t>(hr));
             return;
         }
@@ -787,7 +840,10 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             static auto s_next_deadline = std::chrono::steady_clock::now();
             auto p_t0 = std::chrono::steady_clock::now();
             s_work_ms += std::chrono::duration<double, std::milli>(p_t0 - s_last_frame_end).count();
-            if (dev) hr = dev->Present(nullptr, nullptr, nullptr, nullptr);
+            begin_window_use(dev);
+            // A janela muda a cada volta do segundo plano. Sem passar a atual, o DXVK insiste na que o CreateDevice viu.
+            if (dev) hr = dev->Present(nullptr, nullptr, g_dxvk_get_hwnd ? g_dxvk_get_hwnd() : nullptr, nullptr);
+            end_window_use();
             auto p_t1 = std::chrono::steady_clock::now();
             s_present_ms += std::chrono::duration<double, std::milli>(p_t1 - p_t0).count();
 
@@ -1379,6 +1435,7 @@ void d3d9_iface_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
         }
         case 15: ret_stdcall(ctx, 2, 1); return;
         case 16: { // CreateDevice
+            begin_window_use(nullptr);
             D3DPRESENT_PARAMETERS pp = convert_pp(base, arg(ctx, base, 5));
             uint32_t out = arg(ctx, base, 6);
             IDirect3DDevice9* hdev = nullptr;
@@ -1390,6 +1447,7 @@ void d3d9_iface_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             } else {
                 D3DLOGI("Diag CreateDevice(%ux%u) -> OK", pp.BackBufferWidth, pp.BackBufferHeight);
             }
+            end_window_use();
             GuestComObj dev{};
             dev.kind = ObjKind::Device;
             dev.host = hdev;
@@ -1630,11 +1688,22 @@ void d3dx_CompileShader(X86Context& ctx, uint8_t*) {
 } // namespace
 
 void set_native_window(void* window, int width, int height) {
+    std::unique_lock<std::mutex> lk(g_win_mtx);
     g_native_window = window;
-    g_win_w = width;
-    g_win_h = height;
+    if (!window) {
+        // Espera o Present em curso e, em seguida, a fila do DXVK. Se o jogo estiver carregando, sem apresentar, nao ha
+        // present pendente e a thread so vai parar no proximo quadro: o limite evita prender a thread de UI.
+        const bool idle = g_win_cv.wait_for(lk, std::chrono::milliseconds(1500), [] { return g_parked; });
+        if (!idle) {
+            std::fprintf(stderr, "[DS1-D3D9] janela solta com o jogo sem apresentar (presenting=%d)\n", g_presenting ? 1 : 0);
+        }
+        if (g_dxvk_set_window) g_dxvk_set_window(nullptr);
+        return;
+    }
     if (g_dxvk_set_window) g_dxvk_set_window(window);
     if (g_dxvk_set_render_size) g_dxvk_set_render_size(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    lk.unlock();
+    g_win_cv.notify_all();
 }
 
 uint64_t present_count() { return g_present_count.load(std::memory_order_relaxed); }

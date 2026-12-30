@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <string>
 
+#include <mutex>
 #define ALOGI(...) __android_log_print(ANDROID_LOG_INFO,  "DS1PC", __VA_ARGS__)
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DS1PC", __VA_ARGS__)
 
@@ -23,6 +24,7 @@ namespace {
 
 ANativeWindow* g_anw = nullptr;
 std::atomic<uint32_t> g_trap_logs{0};
+std::mutex g_anw_mtx; // UI (surfaceDestroyed) e ds1-pc-main (primeira janela)
 
 void android_trap_handler(dfd::rt::X86Context& ctx, uint32_t eip, const char* text) {
     uint32_t n = g_trap_logs.fetch_add(1, std::memory_order_relaxed);
@@ -41,21 +43,19 @@ extern "C" {
 JNIEXPORT void JNICALL
 Java_com_dfdx047_bonfire_game_PcGameActivity_nativeSetSurface(
     JNIEnv* env, jclass, jobject surface, jint width, jint height) {
-    if (g_anw) {
-        ANativeWindow_release(g_anw);
-        g_anw = nullptr;
-    }
-    if (surface) {
-        g_anw = ANativeWindow_fromSurface(env, surface);
-        ALOGI("nativeSetSurface: %p (%dx%d)", static_cast<void*>(g_anw), width, height);
-        ds1::set_native_window(g_anw, width, height);
-    }
+    std::lock_guard<std::mutex> lk(g_anw_mtx);
+    ANativeWindow* old = g_anw;
+    g_anw = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    ALOGI("nativeSetSurface: %p (%dx%d)", static_cast<void*>(g_anw), width, height);
+    ds1::set_native_window(g_anw, width, height);
+    if (old) ANativeWindow_release(old);
 }
 
 JNIEXPORT void JNICALL
 Java_com_dfdx047_bonfire_game_PcGameActivity_nativeClearSurface(JNIEnv*, jclass) {
     if (g_anw) {
         ds1::set_native_window(nullptr, 0, 0);
+    std::lock_guard<std::mutex> lk(g_anw_mtx);
         ANativeWindow_release(g_anw);
         g_anw = nullptr;
     }
