@@ -271,6 +271,16 @@ data class GameConfig(
             "log_level" to if (verboseLog) "debug" else "info",
             "dbz3_perf_logging" to perfLogging,
             "souls_safe_gpu" to safeGpu,
+            // As chaves dbz3_* abaixo levam o valor efetivo (o modo seguro desliga, o Mali e o Adreno fraco ligam). A
+            // escolha do usuario fica nestas, que sao as unicas que load() le (X2).
+            KEY_USER_PREFS to 1,
+            "souls_user_direct_resolve" to directResolve.coerceIn(0, 1),
+            "souls_user_direct_resolve_fast" to directResolveFast,
+            "souls_user_rt_direct" to rtDirect,
+            "souls_user_spec_shaders" to specShaders,
+            "souls_user_clear_to_1x" to clearTo1x,
+            "souls_user_into_texture" to intoTexture,
+            "souls_user_post_lite" to postLite,
             "souls_tight_render_area" to opt,
             "souls_unify_predicated_tiles" to opt,
             "souls_fast_memexport_copy" to opt,
@@ -351,7 +361,52 @@ data class GameConfig(
         )
     }
 
+    /** As otimizacoes de GPU que o usuario liga e desliga, separadas do que vale no aparelho e no modo seguro. */
+    internal data class GpuChoices(
+        val directResolve: Int = 1,
+        val directResolveFast: Boolean = true,
+        val rtDirect: Boolean = true,
+        val specShaders: Boolean = true,
+        val clearTo1x: Boolean = true,
+        val intoTexture: Boolean = false,
+        val postLite: Boolean = false,
+    ) {
+        companion object {
+            fun from(m: Map<String, String>): GpuChoices {
+                fun b(k: String, d: Boolean) = m[k]?.toBooleanStrictOrNull() ?: d
+                val def = GpuChoices()
+                if (m.containsKey(KEY_USER_PREFS)) {
+                    return GpuChoices(
+                        directResolve = m["souls_user_direct_resolve"]?.toIntOrNull() ?: def.directResolve,
+                        directResolveFast = b("souls_user_direct_resolve_fast", def.directResolveFast),
+                        rtDirect = b("souls_user_rt_direct", def.rtDirect),
+                        specShaders = b("souls_user_spec_shaders", def.specShaders),
+                        clearTo1x = b("souls_user_clear_to_1x", def.clearTo1x),
+                        intoTexture = b("souls_user_into_texture", def.intoTexture),
+                        postLite = b("souls_user_post_lite", def.postLite),
+                    )
+                }
+                // Arquivo da 0.6.2 ou anterior: so tem os valores efetivos. intoTexture e postLite vinham ligados pelo
+                // aparelho, sem como saber quem ligou: voltam ao padrao (e o aparelho continua ligando onde precisa).
+                val old = GpuChoices(
+                    directResolve = m["dbz3_direct_resolve_texture"]?.toIntOrNull() ?: def.directResolve,
+                    directResolveFast = b("dbz3_direct_resolve_skip_memory", def.directResolveFast),
+                    rtDirect = b("dbz3_rt_direct", def.rtDirect),
+                    specShaders = b("dbz3_spec_texture_signs", def.specShaders),
+                    clearTo1x = b("dbz3_clear_to_1x", def.clearTo1x),
+                )
+                val allOff = old.directResolve == 0 && !old.directResolveFast && !old.rtDirect &&
+                    !old.specShaders && !old.clearTo1x
+                // As cinco desligadas juntas sao a marca do modo seguro, ligado agora ou em algum momento.
+                return if (allOff || b("souls_safe_gpu", false)) def else old
+            }
+        }
+    }
+
     companion object {
+        /** Presente quando o arquivo separa a escolha do usuario do valor efetivo (0.6.3 em diante). */
+        internal const val KEY_USER_PREFS = "souls_user_prefs"
+
         fun recommendedPreset(): GraphicsPreset {
             val gpu = TurnipSupport.detect()
             val adreno = if (gpu.adreno > 0) gpu.adreno else {
@@ -398,6 +453,7 @@ data class GameConfig(
                 ?: 30
             val loadedFg = m["souls_zerofg_mode"]?.let { FrameGenMode.from(it, i("souls_zerofg_max_height", 1080)) }
                 ?: if (b("dbz3_frame_interpolation", false)) FrameGenMode.BALANCED else FrameGenMode.OFF
+            val gpu = GpuChoices.from(m)
             var cfg = GameConfig(
                 resolution = InternalResolution.from(
                     scale, pct, i(if (game == SoulsGame.DS1) "ds1_render_height" else "ds2_render_height", 0),
@@ -423,13 +479,13 @@ data class GameConfig(
                 verboseLog = s("log_level", "info") == "debug",
                 perfLogging = b("dbz3_perf_logging", false),
                 safeGpu = b("souls_safe_gpu", false),
-                directResolve = i("dbz3_direct_resolve_texture", 1),
-                directResolveFast = b("dbz3_direct_resolve_skip_memory", true),
-                rtDirect = b("dbz3_rt_direct", true),
-                specShaders = b("dbz3_spec_texture_signs", true),
-                clearTo1x = b("dbz3_clear_to_1x", true),
-                intoTexture = b("dbz3_render_into_texture", false),
-                postLite = b("dbz3_resolve_dedupe", false),
+                directResolve = gpu.directResolve,
+                directResolveFast = gpu.directResolveFast,
+                rtDirect = gpu.rtDirect,
+                specShaders = gpu.specShaders,
+                clearTo1x = gpu.clearTo1x,
+                intoTexture = gpu.intoTexture,
+                postLite = gpu.postLite,
                 pcWidth = i("pc_width", 1280).coerceIn(320, 3840),
                 pcHeight = i("pc_height", 720).coerceIn(240, 2160),
                 pcUnlockFps = b("pc_unlock_fps", true),
