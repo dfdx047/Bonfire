@@ -288,7 +288,7 @@
     <string name="settings_perf_log">Estadísticas GPU cada 5 s</string>
     <string name="settings_perf_log_sub">Registra FPS, pases, resolves y tiempos por categoría.</string>
     <string name="debug_capture_title">Captura de cuadros (.dfc)</string>
-    <string name="debug_capture_text">Durante el juego, el menú rápido permite grabar 2 cuadros completos compatibles con python3 -m optxbox.</string>
+    <string name="debug_capture_text">En el menú del juego, pestaña Sesión, “Capturar cuadros” graba 2 cuadros completos (registros, draws, resolves y shaders). La última captura se incluye en “Exportar registros”. Contiene datos del juego: envíala solo al desarrollador.</string>
     <string name="perf_gpu_title">Optimizaciones de GPU Xenos</string>
     <string name="perf_gpu_sub">Misma serie de optimizaciones de los ports de Xbox 360 (Dragon Fury / Zandatsu).</string>
     <string name="settings_safe_gpu">Modo GPU seguro</string>
@@ -363,6 +363,10 @@
     <string name="ingame_resume_sub">Vuelve inmediatamente a la partida</string>
     <string name="ingame_export_logs">Exportar registros</string>
     <string name="ingame_export_logs_sub">Genera y comparte el paquete .zip de esta sesión</string>
+    <string name="ingame_capture">Capturar cuadros (.dfc)</string>
+    <string name="ingame_capture_sub">Graba 2 cuadros de la escena para análisis. El archivo contiene datos del juego: envíalo solo al desarrollador</string>
+    <string name="ingame_capture_started">Capturando 2 cuadros. El archivo se incluye en “Exportar registros”</string>
+    <string name="ingame_capture_failed">No se pudo pedir la captura</string>
     <string name="ingame_exit_bonfire">Volver a la Hoguera</string>
     <string name="ingame_exit_bonfire_sub">Cierra el juego y regresa al lanzador</string>
     <string name="ingame_exit_confirm">Confirmar salida</string>

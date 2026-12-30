@@ -288,7 +288,7 @@
     <string name="settings_perf_log">5s GPU performance stats</string>
     <string name="settings_perf_log_sub">Logs FPS, passes, resolves and per-category GPU timing.</string>
     <string name="debug_capture_title">Frame capture (.dfc)</string>
-    <string name="debug_capture_text">In-game quick menu lets you capture 2 full frames (registers, draws, resolves &amp; shaders) compatible with python3 -m optxbox.</string>
+    <string name="debug_capture_text">In the in-game menu, Session tab, “Capture frames” records 2 full frames (registers, draws, resolves and shaders). The latest capture goes along in “Export logs”. It contains game data: send it only to the developer.</string>
     <string name="perf_gpu_title">Xenos GPU optimizations</string>
     <string name="perf_gpu_sub">Same optimization suite shared across the Xbox 360 ports (Dragon Fury / Zandatsu).</string>
     <string name="settings_safe_gpu">Safe GPU mode</string>
@@ -363,6 +363,10 @@
     <string name="ingame_resume_sub">Return immediately to gameplay</string>
     <string name="ingame_export_logs">Export logs</string>
     <string name="ingame_export_logs_sub">Build and share the session .zip bundle</string>
+    <string name="ingame_capture">Capture frames (.dfc)</string>
+    <string name="ingame_capture_sub">Records 2 frames of the scene for analysis. The file contains game data: send it only to the developer</string>
+    <string name="ingame_capture_started">Capturing 2 frames. The file goes along in “Export logs”</string>
+    <string name="ingame_capture_failed">Could not request the capture</string>
     <string name="ingame_exit_bonfire">Return to Bonfire</string>
     <string name="ingame_exit_bonfire_sub">Close the game and return to launcher</string>
     <string name="ingame_exit_confirm">Confirm exit</string>

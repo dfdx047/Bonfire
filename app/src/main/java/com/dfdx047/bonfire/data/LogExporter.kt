@@ -63,6 +63,11 @@ object LogExporter {
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
             }
+            for (f in FrameCapture.files()) {
+                z.putNextEntry(ZipEntry("capture/" + f.name))
+                f.inputStream().use { it.copyTo(z) }
+                z.closeEntry()
+            }
         }
     }
 

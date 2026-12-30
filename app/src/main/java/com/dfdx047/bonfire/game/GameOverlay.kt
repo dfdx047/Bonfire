@@ -28,6 +28,8 @@ import com.dfdx047.bonfire.controls.LayoutKind
 import com.dfdx047.bonfire.controls.PadInput
 import com.dfdx047.bonfire.data.Achievements
 import com.dfdx047.bonfire.data.AppPaths
+import com.dfdx047.bonfire.R
+import com.dfdx047.bonfire.data.FrameCapture
 import com.dfdx047.bonfire.data.GameConfig
 import com.dfdx047.bonfire.data.LauncherPrefs
 import com.dfdx047.bonfire.data.LogExporter
@@ -325,6 +327,18 @@ class GameOverlay(
                             main.post {
                                 Toast.makeText(activity, err.message ?: "Log error", Toast.LENGTH_SHORT).show()
                             }
+                        }
+                    }
+                }
+
+                override fun onCaptureFrames() {
+                    // O menu fecha primeiro: com ele aberto o jogo pode estar pausado, e a captura comeca num swap.
+                    closeSideMenu()
+                    io.execute {
+                        val ok = runCatching { FrameCapture.request() }.isSuccess
+                        main.post {
+                            val text = if (ok) R.string.ingame_capture_started else R.string.ingame_capture_failed
+                            Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
                         }
                     }
                 }

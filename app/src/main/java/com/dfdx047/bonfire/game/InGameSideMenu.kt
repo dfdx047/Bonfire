@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Tune
@@ -152,6 +153,8 @@ class InGameOverlayState(
         fun onSelectLayout(kind: LayoutKind)
         fun onOpenControlsEditor()
         fun onExportLogs()
+        /** Jogos de Xbox 360: pede ao renderizador a captura de 2 quadros (.dfc). */
+        fun onCaptureFrames() {}
         fun onExitToBonfire()
         /** DS1 PC: abre o teclado do Android (nome do personagem, mensagens). */
         fun onShowKeyboard() {}
@@ -296,6 +299,7 @@ class InGameOverlayState(
     fun closeMenu() = callbacks.onCloseMenu()
     fun openControlsEditor() = callbacks.onOpenControlsEditor()
     fun exportLogs() = callbacks.onExportLogs()
+    fun captureFrames() = callbacks.onCaptureFrames()
     fun showKeyboard() = callbacks.onShowKeyboard()
     fun exitToBonfire() = callbacks.onExitToBonfire()
     fun selectLayout(kind: LayoutKind) {
@@ -1324,6 +1328,14 @@ private fun buildSessionRows(state: InGameOverlayState): List<MenuRowSpec> {
             subtitle = stringResource(R.string.ingame_hint_perf_log),
             checked = c.perfLogging,
             onToggle = { v -> state.updateConfig { it.copy(perfLogging = v) } },
+        )
+
+        list += MenuRowSpec.Action(
+            key = "ses_capture",
+            title = stringResource(R.string.ingame_capture),
+            subtitle = stringResource(R.string.ingame_capture_sub),
+            icon = Icons.Rounded.PhotoCamera,
+            onClick = { state.captureFrames() },
         )
     }
 
