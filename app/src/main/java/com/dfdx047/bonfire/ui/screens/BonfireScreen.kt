@@ -567,7 +567,7 @@ fun BonfireScreen(
         }
         val subSize = if (compact) 14.sp else 18.sp
         val narrowest = if (landscape) maxWidth / n else maxWidth
-        val narrow = maxWidth < 480.dp
+        val narrow = maxWidth < 560.dp  // at 480 (RP5 upright) the last entry of the menu was cut
         val titles = COVERS.map { stringResource(it.title) }
         val subtitles = COVERS.mapIndexed { idx, spec ->
             if (idx == 0 && selected == SoulsGame.DS1_PC) stringResource(R.string.port_subtitle_pc)
