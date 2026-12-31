@@ -586,6 +586,8 @@ fun BonfireScreen(
             }
             if (widest <= avail) baseTitle else (baseTitle.value * avail / widest * 0.98f).sp
         }
+        // The spacing shrinks with the letters; fixed, "DARK SOULS III" lost its last letters on a square screen.
+        val titleSpacing = BonfireTitleStyle.letterSpacing * (titleSize.value / baseTitle.value)
         val effectiveGames = COVERS.mapIndexed { idx, spec ->
             if (idx == 0 && selected == SoulsGame.DS1_PC) SoulsGame.DS1_PC else spec.game
         }
@@ -613,6 +615,7 @@ fun BonfireScreen(
                         alpha = anims[i].titleAlpha,
                         hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.55f,
                         titleSize = titleSize,
+                        titleSpacing = titleSpacing,
                         subSize = subSize,
                         modifier = Modifier.weight(weights[i]),
                     )
@@ -636,6 +639,7 @@ fun BonfireScreen(
                             alpha = anims[i].titleAlpha,
                             hopPx = with(density) { anims[i].hop.dp.toPx() } * 0.45f,
                             titleSize = titleSize,
+                            titleSpacing = titleSpacing,
                             subSize = subSize,
                             modifier = Modifier.padding(top = if (i == 0) (if (compact) 46.dp else 56.dp) else 12.dp),
                         )
@@ -944,6 +948,7 @@ private fun TitleBlock(
     alpha: Float,
     hopPx: Float,
     titleSize: TextUnit,
+    titleSpacing: TextUnit,
     subSize: TextUnit,
     modifier: Modifier = Modifier,
 ) {
@@ -958,6 +963,7 @@ private fun TitleBlock(
             text = title,
             style = BonfireTitleStyle.copy(
                 fontSize = titleSize,
+                letterSpacing = titleSpacing,
                 lineHeight = titleSize * 1.05f,
                 shadow = Shadow(
                     color = if (active) Color(0xCC3B1800) else Color.Black,
@@ -994,7 +1000,7 @@ private fun TitleBlock(
                 else -> BonfireColors.Ash
             },
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
         )
     }
 }
