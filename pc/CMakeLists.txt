@@ -23,6 +23,7 @@ set(DFD_RT_SOURCES
     "${DFDRECOMP_ROOT}/runtime/src/memory.cpp"
     "${DFDRECOMP_ROOT}/runtime/src/heap.cpp"
     "${DFDRECOMP_ROOT}/runtime/src/runtime.cpp"
+    "${DFDRECOMP_ROOT}/runtime/src/guest_setjmp.cpp"
     "${DFDRECOMP_ROOT}/runtime/src/kernel.cpp"
     "${DFDRECOMP_ROOT}/runtime/src/win32_hle.cpp"
     "${DFDRECOMP_ROOT}/runtime/src/env.cpp"
@@ -95,6 +96,7 @@ if(ANDROID)
         runtime/audio/osnd.c
         runtime/ds1_d3d9.cpp
         runtime/ds1_overrides.cpp
+        runtime/ds1_selftest.cpp
         runtime/ds1_ptbr_overlay.cpp
         runtime/ds1_game_state.cpp
         runtime/ds1_save_guard.cpp
@@ -124,6 +126,7 @@ else()
         runtime/audio/osnd.c
         runtime/ds1_d3d9.cpp
         runtime/ds1_overrides.cpp
+        runtime/ds1_selftest.cpp
         runtime/ds1_ptbr_overlay.cpp
         runtime/ds1_game_state.cpp
         runtime/ds1_save_guard.cpp

@@ -115,6 +115,8 @@ void register_ds1_steam_apis();
 void register_ds1_fmod_apis();
 // Som do jogo: silencio com o app em segundo plano; volume do launcher, 0 a 100. Qualquer thread.
 void set_audio(bool paused, int volume_percent);
+// DS1_PC_SELFTEST=1: testa o setjmp/longjmp com as funcoes da Lua do jogo, antes do EntryPoint (ds1_selftest.cpp).
+bool longjmp_selftest(X86Context& ctx, uint8_t* base);
 void register_ds1_d3d9_apis();
 void register_ds1_extra_functions();
 

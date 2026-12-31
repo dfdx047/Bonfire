@@ -103,6 +103,9 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "[DS1] Iniciando execucao em 0x%08X (ESP=0x%08X, FS=0x%08X)...\n",
                  entry_va, ctx.esp, ctx.fs_base);
 
+    if (const char* t = std::getenv("DS1_PC_SELFTEST"); t && *t == '1')
+        return ds1::longjmp_selftest(ctx, rt.memory().base()) ? 0 : 1;
+
     auto fn = rt.lookup_function(entry_va);
     if (!fn) {
         std::fprintf(stderr, "[DS1] ERRO: EntryPoint 0x%08X nao encontrado na tabela!\n", entry_va);

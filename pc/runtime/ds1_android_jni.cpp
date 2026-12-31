@@ -219,6 +219,8 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
     ctx.fs_base = tib_va;
     ds1::wr32(rt.memory().base(), ctx.esp, 0xDEAD0000u);
 
+    if (const char* t = std::getenv("DS1_PC_SELFTEST"); t && *t == '1') ds1::longjmp_selftest(ctx, rt.memory().base());
+
     auto fn = rt.lookup_function(entry_va);
     if (!fn) {
         ALOGE("ERRO: EntryPoint 0x%08X nao encontrado!", entry_va);
