@@ -175,6 +175,21 @@ void ExtractIconPng(const Slice& xdbf, uint32_t image_id, const std::filesystem:
 
 }  // namespace
 
+// Identidade do codigo do executavel (secoes executaveis da imagem descomprimida), em 16 digitos hexadecimais.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dfdx047_bonfire_data_SoulsMeta_nativeXexCodeId(JNIEnv* env, jclass, jstring path) {
+  const char* p = env->GetStringUTFChars(path, nullptr);
+  std::vector<uint8_t> xex;
+  const bool ok = ReadFileAll(p, xex);
+  env->ReleaseStringUTFChars(path, p);
+  if (!ok) return nullptr;
+  const uint64_t id = souls::XexCodeId(souls::ReadXexImage(xex.data(), xex.size()));
+  if (!id) return nullptr;
+  char text[17];
+  std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(id));
+  return env->NewStringUTF(text);
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dfdx047_bonfire_data_SoulsMeta_nativeReadAchievements(JNIEnv* env, jclass,
                                                                  jstring path, jint lang_id,

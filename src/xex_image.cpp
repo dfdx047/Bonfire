@@ -190,4 +190,34 @@ XexImage ReadXexImage(const uint8_t* xex, size_t size) {
   return r;
 }
 
+uint64_t XexCodeId(const XexImage& image) {
+  const std::vector<uint8_t>& pe = image.pe;
+  auto le32 = [&pe](size_t at) {
+    return uint32_t(pe[at]) | uint32_t(pe[at + 1]) << 8 | uint32_t(pe[at + 2]) << 16 | uint32_t(pe[at + 3]) << 24;
+  };
+  if (pe.size() < 0x40 || pe[0] != 'M' || pe[1] != 'Z') return 0;
+  const size_t nt = le32(0x3C);
+  if (nt + 24 > pe.size() || le32(nt) != 0x00004550) return 0;
+  const uint32_t section_count = le32(nt + 6) & 0xFFFF;
+  const size_t sections = nt + 24 + (le32(nt + 20) & 0xFFFF);
+  uint64_t hash = 0xCBF29CE484222325ull;  // FNV-1a over 8 byte words
+  bool any = false;
+  for (uint32_t i = 0; i < section_count; ++i) {
+    const size_t at = sections + size_t(i) * 40;
+    if (at + 40 > pe.size()) return 0;
+    if (!(le32(at + 36) & 0x20000000u)) continue;  // IMAGE_SCN_MEM_EXECUTE
+    const uint64_t start = le32(at + 12), size = le32(at + 8);
+    if (start + size > pe.size()) return 0;
+    for (uint64_t o = 0; o + 8 <= size; o += 8) {
+      uint64_t word;
+      std::memcpy(&word, pe.data() + start + o, 8);
+      hash = (hash ^ word) * 0x100000001B3ull;
+    }
+    hash = (hash ^ start) * 0x100000001B3ull;
+    hash = (hash ^ size) * 0x100000001B3ull;
+    any = true;
+  }
+  return any ? hash : 0;
+}
+
 }  // namespace souls

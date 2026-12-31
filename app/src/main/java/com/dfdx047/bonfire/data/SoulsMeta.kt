@@ -37,6 +37,15 @@ object SoulsMeta {
         if (File("/dev/kgsl-3d0").exists() && ensureLoaded()) runCatching { nativeReleaseGpuClock() }
     }
 
+    @JvmStatic
+    private external fun nativeXexCodeId(path: String): String?
+
+    /** Identidade do codigo do XEX: igual em dumps da mesma revisao, mesmo que os arquivos sejam diferentes. */
+    fun xexCodeId(xex: File): String? {
+        if (!xex.isFile || !ensureLoaded()) return null
+        return runCatching { nativeXexCodeId(xex.absolutePath) }.getOrNull()
+    }
+
     fun readAchievementsJson(xex: File, langId: Int, iconDir: File?): String? {
         if (!xex.isFile || !ensureLoaded()) return null
         return runCatching {

@@ -72,6 +72,14 @@ enum class SoulsGame(
             DS3 -> null
         }
 
+    /** [SoulsMeta.xexCodeId] do executavel usado na recompilacao. */
+    val knownXexCodeId: String?
+        get() = when (this) {
+            DS1 -> "5516FEC5CB9302BB"
+            DS2 -> "637F9AB6706C488A"
+            DS1_PC, DS3 -> null
+        }
+
     /** Media ID (8 hex) do default.xex da revisao Xbox 360 suportada (tools/versions.env). */
     val supportedMediaIdHex: String?
         get() = when (this) {

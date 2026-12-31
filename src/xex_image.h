@@ -17,4 +17,8 @@ struct XexImage {
 
 XexImage ReadXexImage(const uint8_t* xex, size_t size);
 
+/// Identity of the code: a hash of the executable sections of the decompressed image. Two dumps of the same revision
+/// give the same value even when the XEX files differ (encryption, compression, headers). 0 when it cannot be read.
+uint64_t XexCodeId(const XexImage& image);
+
 }  // namespace souls

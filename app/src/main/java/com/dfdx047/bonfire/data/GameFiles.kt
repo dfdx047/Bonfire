@@ -106,7 +106,7 @@ object GameFiles {
         }
         val known = game.knownXexSha1
         val versionMismatch = !wrongTitle && validXex && known != null && shaFull != null &&
-            !shaFull.equals(known, ignoreCase = true)
+            !shaFull.equals(known, ignoreCase = true) && !sameXexCode(game, xex, shaFull)
         return GameInstallInfo(
             game = game,
             status = status,
@@ -119,6 +119,22 @@ object GameFiles {
             totalBytes = bytes,
             versionMismatch = versionMismatch,
         )
+    }
+
+    private val xexCodeIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * O arquivo e diferente, mas o codigo pode ser o mesmo (outra compressao ou outro cabecalho). So o codigo importa para
+     * o jogo recompilado. O resultado fica guardado pelo SHA-1, porque descomprimir leva perto de um segundo.
+     */
+    private fun sameXexCode(game: SoulsGame, xex: File, sha1: String): Boolean {
+        val known = game.knownXexCodeId ?: return false
+        val id = xexCodeIds.getOrPut(sha1) {
+            (SoulsMeta.xexCodeId(xex) ?: "").also {
+                AppLog.i("import", "${game.id} codigo do executavel ${it.ifEmpty { "ilegivel" }}, esperado $known")
+            }
+        }
+        return id == known
     }
 
     private fun logIfVersionMismatch(game: SoulsGame, info: GameInstallInfo) {
