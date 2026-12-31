@@ -93,11 +93,22 @@ object DriverRepository {
 
     fun isMali(probe: Boolean = true): Boolean = !isAdreno() && gpuName(probe).contains("Mali", true)
 
+    private val MALI_V9 = setOf(57, 68, 77, 78)
+
+    /**
+     * No PanVK das Mali v9 a compressao interna das imagens (AFBC) pisca retangulos azuis no DS1. Medido por
+     * @pedrimhp777-oss num Mali-G68 (issue #8): 16 de 120 quadros com ela, 0 de 179 sem ela.
+     */
+    fun panvkEnv(gpu: String = gpuName(true)): Map<String, String> {
+        val model = Regex("Mali-G(\\d+)", RegexOption.IGNORE_CASE).find(gpu)?.groupValues?.get(1)?.toIntOrNull()
+        return if (model in MALI_V9) mapOf("PANVK_DEBUG" to "noafbc") else emptyMap()
+    }
+
     fun isMaliValhall(probe: Boolean = true): Boolean {
         if (isAdreno()) return false
         val m = Regex("Mali-G(\\d+)", RegexOption.IGNORE_CASE).find(gpuName(probe)) ?: return false
         val n = m.groupValues[1].toIntOrNull() ?: return false
-        return n >= 100 || n == 57 || n == 68 || n == 77 || n == 78
+        return n >= 100 || n in MALI_V9
     }
 
     fun kindOf(libraryName: String, metaText: String = ""): DriverKind {

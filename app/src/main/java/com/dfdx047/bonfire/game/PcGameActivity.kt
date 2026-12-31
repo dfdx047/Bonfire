@@ -345,7 +345,14 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         val activeDir = File(appDir, "driver")
         val sos = activeDir.listFiles { _, n -> !n.startsWith(".") && n.endsWith(".so") }
         if (sos.isNullOrEmpty()) return
-        if (DriverRepository.activeDriverKind() != DriverKind.TURNIP) return
+        val kind = DriverRepository.activeDriverKind()
+        if (kind == DriverKind.PANVK && Os.getenv("PANVK_DEBUG") == null) {
+            for ((k, v) in DriverRepository.panvkEnv()) {
+                runCatching { Os.setenv(k, v, true) }
+                AppLog.i("driver", "PanVK: $k=$v")
+            }
+        }
+        if (kind != DriverKind.TURNIP) return
         val gpu = TurnipSupport.detect()
         val env = HashMap<String, String>()
         TurnipSupport.applyAutoEnv(gpu, env)

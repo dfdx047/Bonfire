@@ -389,7 +389,14 @@ public class GameActivity extends SDLActivity {
         File activeDir = new File(appDir, "driver");
         File[] sos = activeDir.listFiles((d, n) -> !n.startsWith(".") && n.endsWith(".so"));
         if (sos == null || sos.length == 0) return;
-        if (DriverRepository.INSTANCE.activeDriverKind() != com.dfdx047.bonfire.drivers.DriverKind.TURNIP) {
+        final com.dfdx047.bonfire.drivers.DriverKind kind = DriverRepository.INSTANCE.activeDriverKind();
+        if (kind == com.dfdx047.bonfire.drivers.DriverKind.PANVK && Os.getenv("PANVK_DEBUG") == null) {
+            for (Map.Entry<String, String> e : DriverRepository.INSTANCE.panvkEnv(DriverRepository.INSTANCE.gpuName(true)).entrySet()) {
+                setEnv(e.getKey(), e.getValue());
+                AppLog.INSTANCE.i("driver", "PanVK: " + e.getKey() + "=" + e.getValue());
+            }
+        }
+        if (kind != com.dfdx047.bonfire.drivers.DriverKind.TURNIP) {
             return;
         }
         TurnipSupport.Gpu gpu = TurnipSupport.detect();
