@@ -155,4 +155,14 @@ class Ds3PkgExtractorTest {
         )
         assertNotNull(Ds3PkgExtractor.docIdToPath("raw:/sdcard/ds3.pkg", "/storage/emulated/0"))
     }
+
+    @Test
+    fun onlyTheBaseGameOf100AndDlcPassTheVersionCheck() {
+        val ok = Ds3PkgExtractor.VersionFit.OK
+        assertEquals(ok, Ds3PkgExtractor.versionFit("gd", "01.00"))
+        assertEquals(ok, Ds3PkgExtractor.versionFit("ac", "01.05"))
+        assertEquals(ok, Ds3PkgExtractor.versionFit(null, null))
+        assertEquals(Ds3PkgExtractor.VersionFit.UPDATE, Ds3PkgExtractor.versionFit("gp", "01.03"))
+        assertEquals(Ds3PkgExtractor.VersionFit.OTHER_VERSION, Ds3PkgExtractor.versionFit("gd", "01.15"))
+    }
 }

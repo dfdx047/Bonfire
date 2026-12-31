@@ -30,6 +30,19 @@ object Ds3PkgExtractor {
     private val PROGRESS_RE = Regex("""^Progress-bytes:\s+(\d+)\s+(\d+)\s*$""")
     private val LAST_NAMES = setOf("eboot.bin", "sce_sys", "param.sfo")
 
+    enum class VersionFit { OK, UPDATE, OTHER_VERSION }
+
+    /**
+     * D6 (issue #22): o que o pacote faz com a versao do jogo. CATEGORY "gp" e o update, que troca o eboot.bin; "ac" e
+     * DLC, que nao mexe nele. So vale para o AOT embutido: quem importou o proprio AOT sabe de que versao ele e.
+     */
+    fun versionFit(category: String?, appVer: String?): VersionFit = when {
+        category.equals("ac", ignoreCase = true) -> VersionFit.OK
+        category.orEmpty().startsWith("gp", ignoreCase = true) -> VersionFit.UPDATE
+        appVer != null && appVer != Ds3Runtime.AOT_GAME_VERSION -> VersionFit.OTHER_VERSION
+        else -> VersionFit.OK
+    }
+
     data class PkgInfo(
         val file: File,
         val contentId: String,

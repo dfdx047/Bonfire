@@ -143,6 +143,22 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
         busy = "pkg"; pkgProgress = null; note = null
         pkgStatus = loc("Preparando extração de ", "Preparing extraction of ") + pkgFile.name
         scope.launch(Dispatchers.IO) {
+            val info = runCatching { Ds3PkgExtractor.inspectPkg(pkgFile) }.getOrNull()
+            val fit = if (info == null || !Ds3Runtime.isUsingBundledAot(ctx)) Ds3PkgExtractor.VersionFit.OK
+            else Ds3PkgExtractor.versionFit(info.category, info.appVer)
+            if (fit != Ds3PkgExtractor.VersionFit.OK) {
+                withContext(Dispatchers.Main) {
+                    busy = null; pkgProgress = null; pkgStatus = null
+                    note = if (fit == Ds3PkgExtractor.VersionFit.UPDATE) loc(
+                        "Este .PKG é uma atualização (${info?.appVer ?: "?"}). Ela troca o eboot.bin, e o Bonfire só roda a versão 1.00. Nada foi extraído; use só o jogo base e as DLCs.",
+                        "This .PKG is an update (${info?.appVer ?: "?"}). It replaces eboot.bin, and Bonfire only runs version 1.00. Nothing was extracted; use only the base game and the DLCs.",
+                    ) to Level.ERROR else loc(
+                        "Este .PKG é da versão ${info?.appVer}. O Bonfire só roda a versão 1.00 do Dark Souls III. Nada foi extraído.",
+                        "This .PKG is version ${info?.appVer}. Bonfire only runs version 1.00 of Dark Souls III. Nothing was extracted.",
+                    ) to Level.ERROR
+                }
+                return@launch
+            }
             val res = Ds3PkgExtractor.extractPkg(
                 ctx = ctx,
                 pkgFile = pkgFile,
@@ -250,8 +266,8 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
         }
 
         SectionCard(tr("1. Jogo (arquivo .PKG ou pasta)", "1. Game (.PKG file or folder)"), Icons.Filled.Album, subtitle = tr(
-            "Selecione o arquivo .PKG do Dark Souls III (PS4 fPKG — jogo base, update ou DLC) para extrair direto no Bonfire, ou escolha uma pasta já extraída (com eboot.bin, sce_sys/ e dvdroot_ps4/).",
-            "Select the Dark Souls III .PKG file (PS4 fPKG — base game, update, or DLC) to extract directly inside Bonfire, or choose an already extracted folder (with eboot.bin, sce_sys/ and dvdroot_ps4/).",
+            "Selecione o arquivo .PKG do Dark Souls III (PS4 fPKG, jogo base ou DLC) para extrair direto no Bonfire, ou escolha uma pasta já extraída (com eboot.bin, sce_sys/ e dvdroot_ps4/). Só a versão 1.00 funciona: não instale atualizações.",
+            "Select the Dark Souls III .PKG file (PS4 fPKG, base game or DLC) to extract directly inside Bonfire, or choose an already extracted folder (with eboot.bin, sce_sys/ and dvdroot_ps4/). Only version 1.00 works: do not install updates.",
         )) {
             if (!storageOk) {
                 StatusLine(tr("Falta a permissão de acesso a todos os arquivos.", "All-files access permission is missing."), Level.WARN)
@@ -307,6 +323,12 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
                     else -> chk.problem ?: "?"
                 }
                 StatusLine(txt, if (chk.ok && chk.problem == null) Level.OK else if (chk.ok) Level.WARN else Level.ERROR)
+                if (chk.ok && chk.version != null && chk.version != Ds3Runtime.AOT_GAME_VERSION && Ds3Runtime.isUsingBundledAot(ctx)) {
+                    StatusLine(tr(
+                        "Este dump é da versão ${chk.version}. O Bonfire só roda a 1.00: extraia de novo o jogo base, sem a atualização.",
+                        "This dump is version ${chk.version}. Bonfire only runs 1.00: extract the base game again, without the update.",
+                    ), Level.ERROR)
+                }
                 if (chk.ok && chk.problem == null) {
                     val dlcs = buildList {
                         if (chk.hasDlc1) add("Ashes of Ariandel")

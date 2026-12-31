@@ -38,6 +38,8 @@ object Ds3Runtime {
     const val TAG = "BonfireDs3"
     const val AOT_SO = "libbbaot.so"
     const val AOT_JSON = "libbbaot.json"
+    /** O libbbaot.so embutido foi recompilado do eboot.bin desta versao; um update troca o eboot.bin. */
+    const val AOT_GAME_VERSION = "01.00"
     /** Em ds3/bbport: registro da camada Mali com os pipelines que derrubaram o driver (D2). */
     const val MALI_GUARD_DIR = "mali_pipelines"
     /** O libbbaot.json que este runtime aceita (NativeCpu.java do DS3 Recomp v0.2). */
