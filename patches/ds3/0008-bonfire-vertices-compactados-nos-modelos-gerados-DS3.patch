@@ -1,0 +1,535 @@
+From 05ef7e15780ebf5b70d6b9a345932b7e4880ac4a Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 23:29:35 +0000
+Subject: [PATCH] bonfire: vertices compactados nos modelos gerados
+ (DS3_LOD_COMPACT, desligado)
+
+Copia os vertices de cada nivel na ordem em que os triangulos os usam. A Mali
+sombreia vertices em grupos vizinhos. Ainda sem medida: fica desligado.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gpu/CMakeLists.txt                            |   6 +-
+ .../renderer_vulkan/vk_ds3_lod_gen.cpp        | 117 ++++++++++++++++--
+ .../renderer_vulkan/vk_ds3_lod_gen.h          |  27 ++++
+ .../renderer_vulkan/vk_rasterizer.cpp         | 116 +++++++++++++++--
+ .../renderer_vulkan/vk_rasterizer.h           |   5 +
+ 5 files changed, 253 insertions(+), 18 deletions(-)
+
+diff --git a/gpu/CMakeLists.txt b/gpu/CMakeLists.txt
+index 23cc6fd..f47c1a5 100644
+--- a/gpu/CMakeLists.txt
++++ b/gpu/CMakeLists.txt
+@@ -257,10 +257,12 @@ set_source_files_properties(third_party/imgui/imgui.cpp third_party/imgui/imgui_
+ # only, for DS3_LOD_GEN (vk_ds3_lod_gen.cpp); private to libbbgpu.so, as Dear ImGui.
+ # 0223: and its clusterizer, for DS3_CLUSTER_CULL's meshlets.
+ target_sources(bbgpu PRIVATE third_party/meshoptimizer/src/allocator.cpp
+-    third_party/meshoptimizer/src/simplifier.cpp third_party/meshoptimizer/src/clusterizer.cpp third_party/meshoptimizer/src/meshletutils.cpp)
++    third_party/meshoptimizer/src/simplifier.cpp third_party/meshoptimizer/src/clusterizer.cpp third_party/meshoptimizer/src/meshletutils.cpp
++    third_party/meshoptimizer/src/vcacheoptimizer.cpp)
+ target_include_directories(bbgpu PRIVATE third_party/meshoptimizer/src)
+ set_source_files_properties(third_party/meshoptimizer/src/allocator.cpp
+-    third_party/meshoptimizer/src/simplifier.cpp third_party/meshoptimizer/src/clusterizer.cpp third_party/meshoptimizer/src/meshletutils.cpp PROPERTIES
++    third_party/meshoptimizer/src/simplifier.cpp third_party/meshoptimizer/src/clusterizer.cpp third_party/meshoptimizer/src/meshletutils.cpp
++    third_party/meshoptimizer/src/vcacheoptimizer.cpp PROPERTIES
+     COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
+ target_compile_definitions(bbgpu PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES
+     BB_FONT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf")
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp
+index 900005b..6b2e970 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp
+@@ -730,7 +730,7 @@ u32 Ds3LodGen::ClusterMode() noexcept {
+ }
+ 
+ size_t Ds3LodGen::KeyHash::operator()(const Key& k) const noexcept {
+-    static_assert(sizeof(Key) == 32 && std::has_unique_object_representations_v<Key>);
++    static_assert(sizeof(Key) == 40 && std::has_unique_object_representations_v<Key>);
+     return size_t(XXH3_64bits(&k, sizeof(k)));
+ }
+ 
+@@ -829,6 +829,15 @@ Ds3LodGen::Ds3LodGen(const Instance& instance_, Scheduler& scheduler_, Mode mode
+                                : "NOT ON: it needs DS3_LOD_GEN=1 and the GPU cull's records (DS3_CLUSTER_CULL=1|3 with "
+                                  "buffer device addresses)");
+     }
++    // bonfire: DS3_LOD_COMPACT=1. A tiler with index-driven vertex shading (Mali) shades vertices in groups of
++    // neighbouring records and fetches them by cache line; a level's triangles use scattered records of the game's
++    // stream, so most of each group is work for nothing.
++    if (const char* env = std::getenv("DS3_LOD_COMPACT"); env && env[0] == '1') {
++        compact = Setting() == Mode::Draw && !cluster;
++        std::printf("LOD gen: DS3_LOD_COMPACT=1: %s\n",
++                    compact ? "each level and the original with its own vertex records, in the order they are used"
++                            : "NOT ON: it needs DS3_LOD_GEN=1 and no cluster cull");
++    }
+     // 0271: DS3_LOD_EVICT_PROTECT=1 (off by default; it changes every shader's eviction: its own A/B).
+     if (const char* env = std::getenv("DS3_LOD_EVICT_PROTECT"); env && env[0] == '1') {
+         evict_protect = true;
+@@ -1004,6 +1013,9 @@ void Ds3LodGen::Worker() {
+                 if (level_storable) {
+                     level_store.Say();
+                 }
++                if (compact) {
++                    Compact(work, result); // bonfire
++                }
+             }
+         }
+         result.ns = NowNs() - begin;
+@@ -1071,7 +1083,7 @@ u32 Ds3LodGen::Read(const Job& job, Work& w, Result& r) {
+     const auto range = [&](VAddr base, u32 stride, u32 element) {
+         return std::pair<VAddr, VAddr>{base + first * stride, base + (first + n - 1) * stride + element};
+     };
+-    const auto positions = range(s.position_address, s.position_stride, 12);
++    const auto positions = range(s.position_address, s.position_stride, std::max(12u, s.record_bytes));
+     r.vertex_begin = positions.first;
+     r.vertex_end = positions.second;
+     if (UnmappedSince(job.epoch, positions.first, positions.second)) {
+@@ -1094,6 +1106,12 @@ u32 Ds3LodGen::Read(const Job& job, Work& w, Result& r) {
+                     reinterpret_cast<const void*>(s.position_address + (first + v) * s.position_stride), 12);
+     }
+     u64 read = index_bytes + u64(n) * 12;
++    if (s.record_bytes) { // bonfire: the last record only as far as the shader reads it
++        w.stride = s.position_stride;
++        w.records.assign(size_t(n) * s.position_stride, 0);
++        std::memcpy(w.records.data(), reinterpret_cast<const void*>(r.vertex_begin), r.vertex_end - r.vertex_begin);
++        read += r.vertex_end - r.vertex_begin;
++    }
+     if (simplify != Simplify::Permissive) {
+         const auto normals = range(s.normal_address, s.normal_stride, 4);
+         const auto uvs = range(s.uv_address, s.uv_stride, 8);
+@@ -1157,7 +1175,8 @@ u32 Ds3LodGen::Read(const Job& job, Work& w, Result& r) {
+         read += u64(n) * (4 * s.bone_bytes + 4 * s.weight_bytes);
+     }
+     const std::array<u64, 4> meta{s.vs, u64(vmin) | u64(n) << 32, u64(s.position_stride) | u64(s.index_size) << 32,
+-                                  u64(simplify) | u64(s.clusters_only) << 8}; // 0270: a clusters-only mesh apart
++                                  u64(simplify) | u64(s.clusters_only) << 8 |
++                                      u64(s.record_bytes) << 32}; // 0270: a clusters-only mesh apart
+     r.content = XXH3_64bits_withSeed(meta.data(), sizeof(meta), content);
+     r.index_hash = SampleHash(r.index_begin, r.index_end);
+     r.vertex_hash = SampleHash(r.vertex_begin, r.vertex_end);
+@@ -1165,6 +1184,58 @@ u32 Ds3LodGen::Read(const Job& job, Work& w, Result& r) {
+     return NoReason;
+ }
+ 
++void Ds3LodGen::Compact(const Work& job, Result& out) const {
++    if (!job.stride || job.indices.size() < 3 || (out.rejected != NoReason && out.rejected != NoReduction)) {
++        return;
++    }
++    if (out.rejected == NoReduction) {
++        out.num_levels = 0; // the original alone: the same triangles, packed
++    }
++    std::vector<u32> remap(job.vertices);
++    std::vector<u32> local, ordered, back;
++    out.fits16 = true;
++    for (u32 k = 0; k <= out.num_levels; ++k) {
++        const std::vector<u32>& from = k ? out.levels[k - 1] : job.indices;
++        const u32 base = k ? job.vmin : 0;
++        const auto pack = [&](auto&& index) { // numbers the vertices in first-use order
++            std::fill(remap.begin(), remap.end(), ~0u);
++            back.clear();
++            local.resize(from.size());
++            for (size_t i = 0; i < from.size(); ++i) {
++                const u32 v = index(i);
++                if (remap[v] == ~0u) {
++                    remap[v] = u32(back.size());
++                    back.push_back(v);
++                }
++                local[i] = remap[v];
++            }
++        };
++        for (const u32 v : from) {
++            if (v - base >= job.vertices) { // never: a damaged level file
++                out.packed = {};
++                if (out.num_levels == 0) {
++                    out.rejected = NoReduction;
++                }
++                return;
++            }
++        }
++        pack([&](size_t i) { return from[i] - base; });
++        ordered.resize(local.size());
++        meshopt_optimizeVertexCache(ordered.data(), local.data(), local.size(), back.size());
++        const std::vector<u32> first = back;
++        pack([&](size_t i) { return first[ordered[i]]; });
++        auto& to = out.packed[k];
++        to.indices = local;
++        to.vertices.resize(back.size() * job.stride);
++        for (size_t v = 0; v < back.size(); ++v) {
++            std::memcpy(&to.vertices[v * job.stride], &job.records[size_t(back[v]) * job.stride], job.stride);
++        }
++        out.fits16 &= back.size() < 0xffff;
++    }
++    out.compact = true;
++    out.rejected = NoReason;
++}
++
+ void Ds3LodGen::Build(const Work& job, Result& out) const {
+     out.vertices = job.vertices;
+     // The vertices the indices use, packed (meshoptimizer measures the extent of all it is given).
+@@ -1598,11 +1669,21 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+     const bool level_clusters = gpu_clusters && r.level_clusters && r.num_levels != 0;
+     for (u32 k = 0; k < r.num_levels; ++k) {
+         counts[k] = level_clusters ? r.level_index_count[k] : u32(r.levels[k].size());
+-        if (!level_clusters) {
++        if (!level_clusters && !r.compact) {
+             offsets[k] = bytes;
+             bytes = (bytes + u64(r.levels[k].size()) * index_bytes + 3) & ~u64(3);
+         }
+     }
++    // bonfire: the packed original and levels: each its records (16-byte aligned), then its indices.
++    std::array<u64, MaxLevels + 1> packed_vertices{}, packed_indices{};
++    for (u32 k = 0; r.compact && k <= r.num_levels; ++k) {
++        packed_vertices[k] = bytes;
++        packed_indices[k] = bytes + ((r.packed[k].vertices.size() + 3) & ~size_t(3));
++        bytes = (packed_indices[k] + u64(r.packed[k].indices.size()) * index_bytes + 15) & ~u64(15);
++        if (k) {
++            offsets[k - 1] = packed_indices[k];
++        }
++    }
+     u64 order_offset = 0, records_offset = 0;
+     if (gpu_clusters) {
+         order_offset = bytes;
+@@ -1629,7 +1710,7 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+     const VkBufferCreateInfo buffer_ci{
+         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+         .size = bytes,
+-        .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
++        .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (r.compact ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0u) |
+                  (gpu_clusters ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0u),
+         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+     };
+@@ -1651,7 +1732,19 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+     }
+     // Written before the submission that first reads it (a queue submission makes host writes visible).
+     auto* mapped = static_cast<u8*>(info.pMappedData);
+-    for (u32 k = 0; k < r.num_levels && !level_clusters; ++k) { // 0317: in the cluster order below
++    for (u32 k = 0; r.compact && k <= r.num_levels; ++k) { // bonfire
++        const auto& packed = r.packed[k];
++        std::memcpy(mapped + packed_vertices[k], packed.vertices.data(), packed.vertices.size());
++        if (r.fits16) {
++            auto* out = reinterpret_cast<u16*>(mapped + packed_indices[k]);
++            for (size_t i = 0; i < packed.indices.size(); ++i) {
++                out[i] = u16(packed.indices[i]);
++            }
++        } else {
++            std::memcpy(mapped + packed_indices[k], packed.indices.data(), packed.indices.size() * sizeof(u32));
++        }
++    }
++    for (u32 k = 0; k < r.num_levels && !level_clusters && !r.compact; ++k) { // 0317: in the cluster order below
+         const auto& level = r.levels[k];
+         if (r.fits16) {
+             auto* out = reinterpret_cast<u16*>(mapped + offsets[k]);
+@@ -1737,7 +1830,11 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+     cluster_bytes += cluster_size;
+     e.mesh.num_levels = r.num_levels;
+     for (u32 k = 0; k < r.num_levels; ++k) {
+-        e.mesh.levels[k] = {counts[k], r.distinct_levels[k], r.errors[k], offsets[k]};
++        e.mesh.levels[k] = {counts[k], r.distinct_levels[k], r.errors[k], offsets[k], packed_vertices[k + 1]};
++    }
++    e.mesh.compact = r.compact; // bonfire
++    if (r.compact) {
++        e.mesh.original = {u32(r.packed[0].indices.size()), r.distinct, 0.0f, packed_indices[0], packed_vertices[0]};
+     }
+     {
+         std::lock_guard lock{mutex};
+@@ -1827,7 +1924,8 @@ const Ds3LodGen::Mesh* Ds3LodGen::Find(const Source& s, u32 at, const std::funct
+     if (unmaps_pending.load(std::memory_order_acquire)) {
+         ProcessUnmaps();
+     }
+-    const Key key{s.index_address, s.position_address, s.count, s.vertex_offset, s.position_stride, s.index_size};
++    const Key key{s.index_address, s.position_address, s.count, s.vertex_offset, s.position_stride, s.index_size,
++                  s.record_bytes};
+     // DS3 port (0265, DS3_CULL_MEMO=1; CullMemo in vk_cull_bounds.h): a bound binding from its key's slot (its erase
+     // clears it), while no mesh entry was erased since the slot was made and the binding is still bound to the slot's
+     // content (so meshes.find(content) is the slot's entry): the bound case below. Its source check due, or any
+@@ -1967,7 +2065,8 @@ bool Ds3LodGen::HasClusters(VAddr index_address, VAddr position_address, u32 cou
+ void Ds3LodGen::Forget(const Source& s) {
+     // 0226: CullBounds saw the source change: the binding goes, its next sight queues it again (the worker checks the
+     // content; a mesh it knows is reused).
+-    const Key key{s.index_address, s.position_address, s.count, s.vertex_offset, s.position_stride, s.index_size};
++    const Key key{s.index_address, s.position_address, s.count, s.vertex_offset, s.position_stride, s.index_size,
++                  s.record_bytes};
+     if (const auto it = bindings.find(key); it != bindings.end() && it->second.state == Binding::State::Bound) {
+         ++totals.invalidated;
+         MemoForget(it->first); // 0265: its memo slot
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h
+index 9daa6b7..6f634c7 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h
+@@ -187,12 +187,16 @@ public:
+         /// DS3 port (0270): clusters only, no levels (the cluster cull's newly covered shaders, DS3_CLUSTER_CULL_MORE:
+         /// levels made for their borders and attributes must not serve another shader that binds the same mesh).
+         bool clusters_only = false;
++        /// bonfire (DS3_LOD_COMPACT=1): the bytes of a vertex record its shader reads, from position_address on, when
++        /// every per-vertex attribute lies in one interleaved record of position_stride bytes; 0: not compacted.
++        u32 record_bytes = 0;
+     };
+     struct Level {
+         u32 count;    ///< indices
+         u32 distinct; ///< vertices they use
+         float error;  ///< object units
+         u64 offset;   ///< bytes into the mesh's buffer
++        u64 vertices; ///< bonfire: compacted: its own vertex records (bytes into the mesh's buffer), indices from 0
+     };
+     /// 0223: a meshlet of a mesh, object space. Per winding w (0: as indexed, normals cross(p1 - p0, p2 - p0); 1:
+     /// reversed) its normal cone: every triangle faces away from an eye e (dot(p - e, n) > 0) when
+@@ -230,6 +234,10 @@ public:
+         bool level_clusters = false;
+         std::array<u32, MaxLevels + 1> level_first{};
+         std::array<u32, MaxLevels + 1> level_count{};
++        /// bonfire (DS3_LOD_COMPACT=1): every level, and the original in `original`, has its own vertex records in
++        /// `buffer`, in the order its triangles use them: the draw binds them in the game's stream's place.
++        bool compact = false;
++        Level original{};
+     };
+ 
+     /// Every draw first, with BbStats' frame number: a new frame installs the worker's meshes, frees what is due and
+@@ -249,6 +257,10 @@ public:
+                                  const std::array<float, 3>& camera, const std::array<float, 16>& clip, float xscale,
+                                  float yscale, float px) const;
+     /// 0221: the CTRL menu's live choices (ctrl-live.state) and the character switches.
++    /// bonfire: DS3_LOD_COMPACT=1 (never with the cluster cull, whose indices are the game's).
++    [[nodiscard]] bool CompactOn() const noexcept {
++        return compact;
++    }
+     [[nodiscard]] bool LiveOn() const noexcept {
+         return live_on;
+     }
+@@ -356,6 +368,8 @@ private:
+         u32 vertex_offset;
+         u32 position_stride;
+         u32 index_size;
++        u32 record_bytes = 0; ///< bonfire: Source::record_bytes
++        u32 zero = 0;         ///< no padding (hashed as bytes)
+         bool operator==(const Key&) const = default;
+     };
+     struct KeyHash {
+@@ -414,6 +428,8 @@ private:
+         u32 vertices = 0;
+         bool map_piece = false;
+         bool clusters_only = false; ///< 0270: Source::clusters_only
++        u32 stride = 0;             ///< bonfire: of `records` (0: none read)
++        std::vector<u8> records;    ///< bonfire: the whole vertex records, for Compact
+         std::vector<u32> indices; ///< relative to vmin
+         std::vector<float> positions;
+         std::vector<float> attributes; ///< AttributeCount per vertex, or none
+@@ -452,6 +468,13 @@ private:
+         bool level_clusters = false;
+         std::array<u32, MaxLevels + 1> level_first{}, level_count{};
+         std::array<u32, MaxLevels> level_index_first{}, level_index_count{};
++        /// bonfire (DS3_LOD_COMPACT=1): [0] the original, [k + 1] level k: indices from 0 and the records they use.
++        struct Packed {
++            std::vector<u32> indices;
++            std::vector<u8> vertices;
++        };
++        bool compact = false;
++        std::array<Packed, MaxLevels + 1> packed;
+     };
+     static constexpr u32 AttributeCount = 7; ///< normal x y z, UV 0 u v, UV 1 u v
+ 
+@@ -461,6 +484,9 @@ private:
+     u32 Read(const Job& job, Work& work, Result& out);
+     bool UnmappedSince(u64 epoch, VAddr begin, VAddr end) const;
+     void Build(const Work& work, Result& out) const;
++    /// bonfire (DS3_LOD_COMPACT=1): the original's and each level's triangles in vertex cache order, each with its own
++    /// copy of the vertex records it uses in first-use order (out.packed). The same triangles and attributes.
++    void Compact(const Work& work, Result& out) const;
+     /// 0223: the meshlets of the packed mesh (`indices` into `positions`, `used` vertices) into out.clusters. 0226:
+     /// and with the GPU cull their triangles in cluster order into out.cluster_order (`back`: a packed vertex's
+     /// number relative to `vmin`).
+@@ -529,6 +555,7 @@ private:
+         u64 built = 0, made = 0, build_ns = 0;
+     } cluster_window;
+ 
++    bool compact = false; ///< bonfire: DS3_LOD_COMPACT
+     std::unordered_map<Key, Binding, KeyHash> bindings;
+     std::unordered_map<u64, MeshEntry> meshes;
+     std::unique_ptr<MemoEntry[]> memo; ///< 0265: only with DS3_CULL_MEMO=1
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 60b7002..cf27e3b 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -4440,6 +4440,16 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     const bool ds3_lod_swap = is_indexed && ds3_lod_num_runs == 1 && ds3_lod_runs[0].buffer;
+     if (ds3_lod_swap) {
+         index_bind = {ds3_lod_runs[0].buffer, ds3_lod_runs[0].offset, ds3_lod_runs[0].type};
++        if (ds3_lod_runs[0].compact) { // bonfire: its own vertex records (the binds are resolved again every draw)
++            auto& v = vertex_binds;
++            for (u32 i = 0; i < v.num_buffers; ++i) {
++                if (ds3_lod_streams >> i & 1) {
++                    v.host_buffers[i] = ds3_lod_runs[0].buffer;
++                    v.host_offsets[i] = ds3_lod_runs[0].vertices + ds3_lod_stream_at[i];
++                    v.host_sizes[i] = ds3_lod_runs[0].offset - v.host_offsets[i];
++                }
++            }
++        }
+     }
+     const u64 merges_emitted = buffer_cache.ArenaMerges();
+     const u64 tick_emitted = scheduler.CurrentTick(); // DS3 port: see below
+@@ -4667,7 +4677,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     const u32 num_indices = regs.num_indices;
+     const u32 drawn_indices = ds3_lod_swap ? ds3_lod_runs[0].count : num_indices; // 0220: a generated level's
+     const u32 num_instances = regs.num_instances.NumInstances();
+-    const u32 first_vertex = vertex_offset;
++    const u32 first_vertex = ds3_lod_swap && ds3_lod_runs[0].compact ? 0 : vertex_offset; // bonfire: its own records
+     const u32 first_instance = instance_offset + instance_base;
+     const auto* ps_info = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+     const Breadcrumbs::Crumb crumb{
+@@ -4713,18 +4723,70 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+         const auto runs = ds3_lod_runs;
+         const u32 num_runs = ds3_lod_num_runs;
+         const auto own = index_bind;
++        // bonfire (DS3_LOD_COMPACT): every run's vertex binds, the draw's own last (none: no run is compacted).
++        const u32 nb = vertex_binds.num_buffers;
++        bool any_compact = false;
++        for (u32 r = 0; r < num_runs; ++r) {
++            any_compact |= runs[r].compact;
++        }
++        std::span<const vk::Buffer> run_buffers;
++        std::span<const vk::DeviceSize> run_offsets, run_sizes, run_strides;
++        if (any_compact) {
++            const auto& v = vertex_binds;
++            static thread_local std::vector<vk::Buffer> buffers;
++            static thread_local std::vector<vk::DeviceSize> offsets, sizes;
++            buffers.clear();
++            offsets.clear();
++            sizes.clear();
++            for (u32 r = 0; r <= num_runs; ++r) {
++                for (u32 i = 0; i < nb; ++i) {
++                    if (r < num_runs && runs[r].compact && (ds3_lod_streams >> i & 1)) {
++                        const u64 at = runs[r].vertices + ds3_lod_stream_at[i];
++                        buffers.push_back(runs[r].buffer);
++                        offsets.push_back(at);
++                        sizes.push_back(runs[r].offset - at);
++                    } else {
++                        buffers.push_back(v.host_buffers[i]);
++                        offsets.push_back(v.host_offsets[i]);
++                        sizes.push_back(v.host_sizes[i]);
++                    }
++                }
++            }
++            scheduler.ReserveRecordData(buffers.size() * (sizeof(vk::Buffer) + 2 * sizeof(vk::DeviceSize)) +
++                                        nb * sizeof(vk::DeviceSize) + 1024);
++            run_buffers = scheduler.RecordData(std::span<const vk::Buffer>{buffers});
++            run_offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{offsets});
++            run_sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{sizes});
++            run_strides = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_strides.data(), nb});
++        }
++        const bool dynamic_input = instance.IsVertexInputDynamicState();
+         scheduler.RecordCrumb(crumb, [=](vk::CommandBuffer cmdbuf) {
+             cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+             occ.Begin(cmdbuf);
++            const auto bind_vertices = [&](u32 r) {
++                const size_t at = size_t(r) * nb;
++                if (dynamic_input) {
++                    cmdbuf.bindVertexBuffers(0, nb, &run_buffers[at], &run_offsets[at]);
++                } else {
++                    cmdbuf.bindVertexBuffers2(0, nb, &run_buffers[at], &run_offsets[at], &run_sizes[at],
++                                              run_strides.data());
++                }
++            };
+             for (u32 r = 0; r < num_runs; ++r) {
+                 const auto& run = runs[r];
++                if (any_compact) {
++                    bind_vertices(r);
++                }
+                 if (run.buffer) {
+                     cmdbuf.bindIndexBuffer(run.buffer, run.offset, run.type);
+                 } else {
+                     cmdbuf.bindIndexBuffer(own.handle, own.offset, own.type);
+                 }
+-                cmdbuf.drawIndexed(run.buffer ? run.count : num_indices, run.instances, 0, s32(first_vertex),
+-                                   first_instance + run.first);
++                cmdbuf.drawIndexed(run.buffer ? run.count : num_indices, run.instances, 0,
++                                   run.compact ? 0 : s32(first_vertex), first_instance + run.first);
++            }
++            if (any_compact) {
++                bind_vertices(num_runs);
+             }
+             cmdbuf.bindIndexBuffer(own.handle, own.offset, own.type);
+             occ.End(cmdbuf);
+@@ -11988,6 +12050,44 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+             source.uv_stride = sharp.GetStride();
+         }
+     }
++    // bonfire (DS3_LOD_COMPACT): the per-vertex attributes, when all of them lie in the position's record.
++    ds3_lod_streams = 0;
++    if (lod.CompactOn() && fetch && cull_vsharps.size() == fetch->attributes.size() &&
++        vertex_binds.num_buffers == cull_vsharps.size() && cull_vsharps.size() <= ds3_lod_stream_at.size()) {
++        u32 record = 0;
++        bool one = true;
++        for (u32 i = 0; one && i < cull_vsharps.size(); ++i) {
++            if (fetch->attributes[i].GetStepRate() != Shader::Gcn::VertexAttribute::None) {
++                continue;
++            }
++            const auto& sharp = cull_vsharps[i];
++            const u64 at = sharp.base_address - source.position_address;
++            const u32 size = AmdGpu::NumBitsPerElement(sharp.GetDataFmt()) / 8;
++            one = sharp.base_address >= source.position_address && sharp.GetStride() == source.position_stride &&
++                  size != 0 && at + size <= source.position_stride;
++            ds3_lod_stream_at[i] = u32(at);
++            ds3_lod_streams |= 1u << i;
++            record = std::max(record, u32(at) + size);
++        }
++        if (one) {
++            source.record_bytes = record;
++        } else {
++            ds3_lod_streams = 0;
++            static std::array<u64, 8> said{};
++            for (auto& hash : said) {
++                if (hash == vs.pgm_hash) {
++                    break;
++                }
++                if (hash == 0) {
++                    hash = vs.pgm_hash;
++                    std::printf("LOD gen: DS3_LOD_COMPACT: vs %08llx not compacted: %s\n",
++                                static_cast<unsigned long long>(vs.pgm_hash),
++                                Ds3LodLayoutText(pipeline, "its attributes are not one interleaved record").c_str());
++                    break;
++                }
++            }
++        }
++    }
+     const auto readable = [this](VAddr address, u64 bytes) {
+         return address != 0 && bytes != 0 && memory->IsValidGpuMapping(address, 0) &&
+                memory->ClampRangeSize(address, bytes) == bytes && !buffer_cache.IsRegionGpuModified(address, bytes);
+@@ -12126,14 +12226,16 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+             swapped += run.count;
+         }
+     }
+-    if (swapped && lod.GetMode() == Ds3LodGen::Mode::Draw && lod.LiveOn()) {
++    const bool packed = levels->compact && ds3_lod_streams != 0; // bonfire: the original too is drawn packed
++    if ((swapped || packed) && lod.GetMode() == Ds3LodGen::Mode::Draw && lod.LiveOn()) {
+         for (u32 r = 0; r < num_runs; ++r) {
+             const auto& run = runs[r];
+-            if (run.level == 0) {
++            if (run.level == 0 && !packed) {
+                 ds3_lod_runs[r] = {vk::Buffer{}, 0, vk::IndexType::eUint32, 0, run.first, run.count};
+             } else {
+-                const auto& level = levels->levels[run.level - 1];
+-                ds3_lod_runs[r] = {levels->buffer, level.offset, levels->type, level.count, run.first, run.count};
++                const auto& level = run.level == 0 ? levels->original : levels->levels[run.level - 1];
++                ds3_lod_runs[r] = {levels->buffer, level.offset, levels->type,   level.count,
++                                   run.first,      run.count,    levels->compact, level.vertices};
+             }
+         }
+         ds3_lod_num_runs = num_runs;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index 367c64b..e8a2cd5 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -771,7 +771,12 @@ private:
+         u32 count;
+         u32 first;
+         u32 instances;
++        bool compact = false; ///< bonfire (DS3_LOD_COMPACT): its own vertex records at `vertices` of `buffer`
++        u64 vertices = 0;
+     };
++    /// bonfire (DS3_LOD_COMPACT): the draw's per-vertex bindings (bit per binding), each one's byte in the record.
++    u32 ds3_lod_streams = 0;
++    std::array<u32, 32> ds3_lod_stream_at{};
+     std::array<Ds3LodRun, 8> ds3_lod_runs{};
+     u32 ds3_lod_num_runs = 0;
+     std::vector<std::array<double, 3>> ds3_lod_corners;
+-- 
+2.56.1
+
