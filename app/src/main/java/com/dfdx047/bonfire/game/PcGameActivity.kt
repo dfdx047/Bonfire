@@ -191,7 +191,9 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             Os.setenv("DXVK_FI", if (cfg.pcDxvkFrameGen) "1" else "0", true)
             Os.setenv("MGR_DXVK_FP16", if (cfg.pcDxvkFp16) "1" else "0", true)
             Os.setenv("DS1_PC_DEBUG", if (cfg.pcDebugLog) "1" else "0", true)
-            Os.setenv("DS1_PC_VSYNC", if (cfg.pcVsync) "1" else "0", true)
+            @Suppress("DEPRECATION")
+            val displayHz = windowManager.defaultDisplay.refreshRate
+            Os.setenv("DS1_PC_VSYNC", if (cfg.pcQueuedPresent(displayHz)) "1" else "0", true)
             // Pacote PT-BR: usa o pacote customizado se importado pelo usuario, senao usa o PT-BR embutido no APK.
             Os.setenv("DS1_PC_PTBR", if (cfg.ptbrPackEnabled) "1" else "0", true)
             Os.setenv("DS1_PC_PTBR_DIR", effectivePtbrDir.absolutePath, true)

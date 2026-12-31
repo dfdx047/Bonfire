@@ -455,7 +455,7 @@
     <string name="pc_blur_title">Motion blur (game)</string>
     <string name="pc_blur_sub">Dark Souls\' built-in Blur option</string>
     <string name="pc_vsync_title">VSync</string>
-    <string name="pc_vsync_sub">Off lowers latency on weaker GPUs</string>
+    <string name="pc_vsync_sub">Only matters when the FPS cap is above the display refresh rate: off lowers latency and drops frames</string>
     <string name="pc_fi_title">DXVK frame generation (FI)</string>
     <string name="pc_fi_sub">Optional interpolation in DXVK\'s present</string>
     <string name="pc_fp16_title">FP16 shaders (RelaxedPrecision)</string>

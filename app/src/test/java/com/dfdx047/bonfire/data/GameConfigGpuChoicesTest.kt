@@ -14,6 +14,18 @@ class GameConfigGpuChoicesTest {
     )
 
     @Test
+    fun pcFramesWaitInLineUnlessTheCapIsAboveTheDisplay() {
+        val c = GameConfig(pcVsync = false, pcUnlockFps = true, pcFpsCap = 60)
+        assertEquals(true, c.pcQueuedPresent(60.0f))
+        assertEquals(true, c.pcQueuedPresent(59.94f))
+        assertEquals(true, c.copy(pcFpsCap = 120).pcQueuedPresent(120f))
+        assertEquals(false, c.copy(pcFpsCap = 120).pcQueuedPresent(60f))
+        assertEquals(false, c.copy(pcFpsCap = 0).pcQueuedPresent(60f))
+        assertEquals(true, c.copy(pcFpsCap = 120, pcVsync = true).pcQueuedPresent(60f))
+        assertEquals(true, c.copy(pcFpsCap = 120, pcUnlockFps = false).pcQueuedPresent(60f))
+    }
+
+    @Test
     fun recoversUserLeftWithEverythingOffBySafeMode() {
         assertEquals(GpuChoices(), GpuChoices.from(stuck + ("souls_safe_gpu" to "false")))
         assertEquals(GpuChoices(), GpuChoices.from(stuck + ("souls_safe_gpu" to "true")))

@@ -465,7 +465,7 @@
     <string name="pc_blur_title">Motion blur (jogo)</string>
     <string name="pc_blur_sub">Opção Blur interna do Dark Souls</string>
     <string name="pc_vsync_title">VSync</string>
-    <string name="pc_vsync_sub">Desligado reduz a latência em GPUs fracas</string>
+    <string name="pc_vsync_sub">Só muda algo com o limite de FPS acima dos hertz da tela: desligado, reduz a latência e descarta quadros</string>
     <string name="pc_fi_title">Geração de quadros DXVK (FI)</string>
     <string name="pc_fi_sub">Interpolação opcional no present do DXVK</string>
     <string name="pc_fp16_title">Shaders FP16 (RelaxedPrecision)</string>

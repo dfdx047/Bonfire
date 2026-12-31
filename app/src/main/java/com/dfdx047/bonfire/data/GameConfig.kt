@@ -219,6 +219,16 @@ data class GameConfig(
         }
     }
 
+    /**
+     * Dark Souls PC: cada quadro espera a vez na fila da tela (FIFO). Sem a fila (MAILBOX) o quadro novo descarta o que
+     * ainda esperava; com a GPU no limite o Mi A3 desenhava 11,9 FPS e mostrava 6. So compensa abrir mao da fila quando
+     * o limite de FPS passa dos hertz da tela.
+     */
+    fun pcQueuedPresent(displayHz: Float): Boolean {
+        val cap = if (pcUnlockFps) pcFpsCap else 30
+        return pcVsync || (cap in 1..Math.round(displayHz))
+    }
+
     fun toToml(game: SoulsGame): Map<String, Any> {
         val res = resolution.forGame(game)
         val opt = !safeGpu

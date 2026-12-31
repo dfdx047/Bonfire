@@ -455,7 +455,7 @@
     <string name="pc_blur_title">Desenfoque de movimiento (juego)</string>
     <string name="pc_blur_sub">Opción Blur interna de Dark Souls</string>
     <string name="pc_vsync_title">VSync</string>
-    <string name="pc_vsync_sub">Desactivado reduce la latencia en GPU débiles</string>
+    <string name="pc_vsync_sub">Solo cambia algo con el límite de FPS por encima de los hercios de la pantalla: desactivado, reduce la latencia y descarta fotogramas</string>
     <string name="pc_fi_title">Generación de fotogramas DXVK (FI)</string>
     <string name="pc_fi_sub">Interpolación opcional en el present de DXVK</string>
     <string name="pc_fp16_title">Shaders FP16 (RelaxedPrecision)</string>
