@@ -1271,7 +1271,26 @@ void ds1_k32_Sleep(X86Context& ctx, uint8_t* base) {
         }
         std::fprintf(stderr, "\n");
     }
-    if (ms == 0) std::this_thread::yield();
+    // P14: com o limite de 30 FPS o CSFlipper::WaitForNextFrame dorme ate faltarem 17 ms e gira o resto em Sleep(0), que no
+    // Android volta na hora: meio quadro de um nucleo no maximo. So nesse ponto a espera dorme, e so ate perto do prazo, que
+    // o jogo tem em esi:ebx (unidades do QueryPerformanceCounter). Ele conta cada quadro a partir do anterior: dormir em
+    // passos fixos atrasava 0,2 ms por quadro e repetia 25 imagens por minuto. O fim da espera continua girando.
+    // Relato de pedrimhp777-oss na issue #27 (19% do tempo de CPU). DS1_PC_ESPERA_US = folga; 0 volta a girar tudo.
+    constexpr uint32_t kFrameWaitSpin = 0x00645700u;
+    if (ms == 0 && rd32(base, ctx.esp) == kFrameWaitSpin) {
+        static const int64_t margin_us = [] {
+            const char* v = std::getenv("DS1_PC_ESPERA_US");
+            return v && *v ? int64_t(std::strtol(v, nullptr, 10)) : int64_t(1000);
+        }();
+        const uint64_t deadline = (uint64_t(ctx.esi) << 32) | ctx.ebx;
+        const uint64_t now = dfd::rt::KernelState::qpc_now();
+        const uint64_t freq = dfd::rt::KernelState::qpc_freq();
+        // Fora de 0 a 40 ms o valor nao e um prazo de quadro: gira como antes.
+        int64_t left_us = 0;
+        if (deadline > now && deadline - now < freq / 25) left_us = int64_t((deadline - now) * 1000000u / freq);
+        if (margin_us > 0 && left_us > margin_us) std::this_thread::sleep_for(std::chrono::microseconds(left_us - margin_us));
+        else std::this_thread::yield();
+    } else if (ms == 0) std::this_thread::yield();
     else std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     ret_stdcall(ctx, 1, 0);
 }
