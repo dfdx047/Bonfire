@@ -87,6 +87,9 @@ def put_save():
         for name in sorted(os.listdir(src)):
             t.add(os.path.join(src, name), arcname=name)
     app_write(f"mkdir -p {dst} && cd {dst} && tar xf -", buf.getvalue())
+    if as_app("").startswith("sh "):
+        # Gravado pelo shell (Odin 3, Poco): sem isto o jogo le o save mas nao escreve nele, e para em "Falha ao salvar o jogo".
+        sh(f"find {dst} -type d -exec chmod 777 {{}} +; find {dst} -type f -exec chmod 666 {{}} +")
     if not X360:
         # Ate a v0.6.2 o jogo le o save da raiz; a v0.6.3 o leva de la para saves/ ao abrir. Na raiz serve para as duas.
         app_write(f"cd {dst} && mv -f NBGI/DarkSouls/DRAKS0005.sl2 ../DRAKS0005.sl2 && rm -f ../saves_copias/*pasta-saves*", b"")

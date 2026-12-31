@@ -23,14 +23,34 @@ class Xdvdfs private constructor(
             0x18300000L,   // Xbox Original Redump
         )
 
+        /** Uma ISO boa ja foi recusada com o armazenamento ocupado por outra copia: tenta de novo antes de recusar. */
         fun open(ch: FileChannel): Xdvdfs? {
+            repeat(3) { attempt ->
+                openOnce(ch)?.let { return it }
+                if (attempt < 2) Thread.sleep(400)
+            }
+            return null
+        }
+
+        /** Le ate encher [buf] ou acabar o arquivo; uma leitura so pode devolver menos do que foi pedido. */
+        internal fun readFully(ch: FileChannel, buf: ByteBuffer, offset: Long): Int {
+            var total = 0
+            while (buf.hasRemaining()) {
+                val n = ch.read(buf, offset + total)
+                if (n <= 0) break
+                total += n
+            }
+            return total
+        }
+
+        private fun openOnce(ch: FileChannel): Xdvdfs? {
             val fileSize = ch.size()
             val header = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN)
             for (base in CANDIDATE_OFFSETS) {
                 val volOffset = base + 32L * SECTOR
                 if (volOffset + 2048 > fileSize) continue
                 header.clear()
-                if (ch.read(header, volOffset) < 2048) continue
+                if (readFully(ch, header, volOffset) < 2048) continue
                 val magic = String(header.array(), 0, MAGIC.length, Charsets.US_ASCII)
                 if (magic != MAGIC) continue
                 val rootSector = header.getInt(20).toLong() and 0xFFFFFFFFL
@@ -54,7 +74,7 @@ class Xdvdfs private constructor(
             if (depth > 32 || size <= 0 || size > 64L * 1024L * 1024L) return
             val dirOffset = base + sector * SECTOR
             val buf = ByteBuffer.allocate(size.toInt()).order(ByteOrder.LITTLE_ENDIAN)
-            if (ch.read(buf, dirOffset) < size) return
+            if (readFully(ch, buf, dirOffset) < size) return
             val data = buf.array()
             val stack = ArrayDeque<Int>()
             stack.add(0)

@@ -229,7 +229,13 @@ object GameFiles {
                         null -> Unit
                     }
                 }
-                val disc = Xdvdfs.open(ch) ?: error("Imagem não reconhecida como disco Xbox 360 (XISO/Redump).")
+                val disc = Xdvdfs.open(ch) ?: run {
+                    val probe = ByteBuffer.allocate(20)
+                    val n = Xdvdfs.readFully(ch, probe, 0x10000L)
+                    val hex = probe.array().joinToString("") { b -> "%02X".format(b) }
+                    AppLog.w("import", "ISO sem volume XDVDFS: ${ch.size()} B, lidos $n em 0x10000: $hex")
+                    error("Imagem não reconhecida como disco Xbox 360 (XISO/Redump).")
+                }
                 val xexEntry = disc.files.firstOrNull { f -> f.path.equals("default.xex", ignoreCase = true) }
                     ?: error("default.xex não encontrado na raiz do disco.")
 
