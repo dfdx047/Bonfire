@@ -1,6 +1,6 @@
 diff -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
---- a/XenosRecomp/shader_common.h	2026-12-31 19:59:36.277990524 +0000
-+++ b/XenosRecomp/shader_common.h	2026-12-31 19:59:36.278990514 +0000
+--- a/XenosRecomp/shader_common.h	2026-12-31 20:25:09.423151581 +0000
++++ b/XenosRecomp/shader_common.h	2026-12-31 20:25:09.425151562 +0000
 @@ -28,30 +28,34 @@
  // SPIR-V vertex input locations for reNut, shared with its host input-layout
  // builder. Covers every vertex element N&B's shaders declare. Like reblue's
@@ -250,8 +250,8 @@ diff -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
      uint level = max(tessellation.y, 1u);
      float patchIndex = float(tessellation.z + instanceId);
 diff -ru a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
---- a/XenosRecomp/shader_recompiler.cpp	2026-12-31 19:59:36.278990514 +0000
-+++ b/XenosRecomp/shader_recompiler.cpp	2026-12-31 19:59:36.279990504 +0000
+--- a/XenosRecomp/shader_recompiler.cpp	2026-12-31 20:25:09.424151571 +0000
++++ b/XenosRecomp/shader_recompiler.cpp	2026-12-31 20:25:09.425151562 +0000
 @@ -150,6 +150,7 @@
      { DeclUsage::TexCoord, 7 },
      { DeclUsage::TexCoord, 8 },

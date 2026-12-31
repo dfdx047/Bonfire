@@ -1,6 +1,6 @@
 diff -ru a/app/src/glue/renut_gpu_markers.cpp b/app/src/glue/renut_gpu_markers.cpp
---- a/app/src/glue/renut_gpu_markers.cpp	2026-12-31 19:59:36.279990504 +0000
-+++ b/app/src/glue/renut_gpu_markers.cpp	2026-12-31 19:59:36.280990494 +0000
+--- a/app/src/glue/renut_gpu_markers.cpp	2026-12-31 20:25:09.426151552 +0000
++++ b/app/src/glue/renut_gpu_markers.cpp	2026-12-31 20:25:09.426151552 +0000
 @@ -5,6 +5,7 @@
  #include <sys/stat.h>
  #include <unistd.h>
