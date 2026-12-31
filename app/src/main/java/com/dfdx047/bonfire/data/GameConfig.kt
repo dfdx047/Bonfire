@@ -299,6 +299,9 @@ data class GameConfig(
             // R5: o ganho vem da unificacao dos tiles, nao do host_2x. Sem ela o DS1 desenha o quadro 3 vezes fora das
             // Adreno abaixo da 640 (RG Cube 16,6 -> 27,5 FPS com o MSAA 2x mantido; imagem igual).
             "souls_unify_without_host_2x" to (safeKeeps && game == SoulsGame.DS1),
+            // O vkQueuePresentKHR destas GPUs prende a thread ate o quadro acabar: mandar a cena antes do fim do quadro deixa a
+            // GPU comecar mais cedo (DS1, 20 min: Mi A3 19,7 -> 22,4 passos/s, RG Cube 27,5 -> 30,0). No DS2 e no RP5 nada muda.
+            "souls_submit_after_resolve_draws" to (if (mobileLowOrMali && game == SoulsGame.DS1) 400 else 0),
             // X3: o jogo entrega a imagem ja na rotacao da tela e o SurfaceFlinger deixa de compor pela GPU. Medido no Mi A3.
             "present_pre_rotation" to (opt && lowAdreno),
             "souls_fast_memexport_copy" to opt,
