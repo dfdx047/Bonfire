@@ -2301,7 +2301,7 @@ index 309702d10c214843b15da1c2212f8eef1cb0e5fa..0f708c0176cc0639532b2ec3def9cadc
    // Layout, in 1080p units scaled to the display. Drawn behind all windows and
    // without one, so it never takes the mouse from the game or the menus.
 diff --git a/src/ui/vulkan/vulkan_instance.cpp b/src/ui/vulkan/vulkan_instance.cpp
-index 590f01070d9edc9f1e7f23fb08c4a848f7933790..2a0b433f3e9ab1998b7425fbc0fda31c1b3fa143 100644
+index 590f01070d9edc9f1e7f23fb08c4a848f7933790..719d06b8d041f3dec0467f6e9f009c4260ebd68a 100644
 --- a/src/ui/vulkan/vulkan_instance.cpp
 +++ b/src/ui/vulkan/vulkan_instance.cpp
 @@ -10,6 +10,7 @@
@@ -2312,7 +2312,7 @@ index 590f01070d9edc9f1e7f23fb08c4a848f7933790..2a0b433f3e9ab1998b7425fbc0fda31c
  #include <string>
  #include <unordered_map>
  #include <utility>
-@@ -101,14 +102,33 @@ static void* Dbz3OpenCustomVulkanDriver() {
+@@ -101,14 +102,53 @@ static void* Dbz3OpenCustomVulkanDriver() {
  }
  #endif
  
@@ -2334,6 +2334,26 @@ index 590f01070d9edc9f1e7f23fb08c4a848f7933790..2a0b433f3e9ab1998b7425fbc0fda31c
 +#endif
 +}
 +
++#if REX_PLATFORM_ANDROID && defined(REX_HAS_ADRENOTOOLS)
++enum class GpuClock { kUnknown, kMaximum, kBelow };
++
++// Unknown when the kernel does not show the clocks to apps, or the GPU sleeps.
++static GpuClock ReadGpuClock() {
++  auto read = [](const char* path) {
++    long long value = 0;
++    if (FILE* f = std::fopen(path, "r")) {
++      if (std::fscanf(f, "%lld", &value) != 1) value = 0;
++      std::fclose(f);
++    }
++    return value;
++  };
++  const long long now = read("/sys/class/kgsl/kgsl-3d0/gpuclk");
++  const long long maximum = read("/sys/class/kgsl/kgsl-3d0/max_gpuclk");
++  if (now <= 0 || maximum <= 0) return GpuClock::kUnknown;
++  return now >= maximum ? GpuClock::kMaximum : GpuClock::kBelow;
++}
++#endif
++
  void RequestGpuPowerControlIfDue() {
  #if REX_PLATFORM_ANDROID && defined(REX_HAS_ADRENOTOOLS)
    // Called once per frame by the GPU thread.
@@ -2348,8 +2368,42 @@ index 590f01070d9edc9f1e7f23fb08c4a848f7933790..2a0b433f3e9ab1998b7425fbc0fda31c
      return;
    }
    const uint64_t now_ms =
-@@ -133,6 +153,9 @@ void RequestGpuPowerControlIfDue() {
+@@ -128,11 +168,40 @@ void RequestGpuPowerControlIfDue() {
      return;
+   }
+   const int32_t period_seconds = REXCVAR_GET(adrenotools_turbo_reassert_seconds);
+-  if (turbo_on && !after_pause &&
+-      (period_seconds <= 0 || now_ms - last_request_ms < uint64_t(period_seconds) * 1000)) {
+-    return;
++  // Bonfire (R8): with the clock forced, a GPU that slept (a loading screen) wakes up at the default level, the lowest
++  // one on the Adreno 650, and stayed there until the next periodic request: up to 6 s at 305 of 905 MHz on entering the
++  // world. So the clock is checked twice a second and asked for again at once. A clock that is already the highest is
++  // left alone: returning the control lets the governor pick one for a moment. After a few requests with no effect (heat,
++  // a vendor's limit) only the periodic ones remain, until the clock is seen at the maximum again.
++  static uint64_t last_check_ms = 0;
++  static int without_effect = 0;
++  bool due = !turbo_on || after_pause ||
++             (period_seconds > 0 && now_ms - last_request_ms >= uint64_t(period_seconds) * 1000);
++  if (turbo_on && !after_pause) {
++    if (!due && now_ms - last_check_ms < 500) {
++      return;
++    }
++    last_check_ms = now_ms;
++    const GpuClock clock = ReadGpuClock();
++    if (clock == GpuClock::kMaximum) {
++      without_effect = 0;
++      last_request_ms = now_ms;
++      return;
++    }
++    if (clock == GpuClock::kBelow && without_effect < 4) {
++      if (++without_effect == 1) {
++        REXLOG_INFO("GPU clocks: below the maximum while forced; asking again");
++      }
++      due = true;
++    }
++    if (!due) {
++      return;
++    }
    }
    last_request_ms = now_ms;
 +  // Bonfire (R8): the request only raises the clock while the governor is on. Once forced, a GPU that slept wakes up at
