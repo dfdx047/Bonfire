@@ -23,12 +23,13 @@ import java.util.Locale
  *   GAMEPLAY_UNINTERRUPTIBLE durante o jogo.
  * - PowerManager Thermal API (Android 11+ / API 30+): monitora status termico e headroom.
  */
-class AdpfController(
+class AdpfController @JvmOverloads constructor(
     context: Context,
     private val game: SoulsGame,
     initialTargetFps: Int,
     private val frameCountProvider: () -> Long,
     private val childPidProvider: () -> Int = { 0 },
+    private val onThermalStatus: (Int) -> Unit = {},
 ) {
     private val appCtx = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -138,10 +139,12 @@ class AdpfController(
                 val hr = queryThermalHeadroom()
                 val hrTxt = if (hr.isNaN()) "n/a" else String.format(Locale.ROOT, "%.2f", hr)
                 AppLog.i("adpf", "ADPF thermal (${game.id}): ${thermalStatusName(status)} headroom=$hrTxt")
+                onThermalStatus(status)
             }
         }
         thermalListener = listener
         runCatching { pm.addThermalStatusListener(appCtx.mainExecutor, listener) }
+        if (thermalStatus != PowerManager.THERMAL_STATUS_NONE) onThermalStatus(thermalStatus)
     }
 
     private fun queryThermalHeadroom(): Float {
@@ -235,6 +238,8 @@ class AdpfController(
         }
     }
 
+    private var lastFailure: String? = null
+
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
     private fun createSession(phm: PerformanceHintManager, tids: IntArray): PerformanceHintManager.Session? {
         val result = runCatching { phm.createHintSession(tids, targetNs) }
@@ -244,7 +249,9 @@ class AdpfController(
         } else {
             // null sem excecao = o aparelho nao tem PowerHAL com hint session.
             val why = result.exceptionOrNull()?.toString() ?: "sem suporte no aparelho"
-            AppLog.w("adpf", "ADPF sem sessao (${game.id}): $why; ${describeThreads(tids)}")
+            // As threads mudam o tempo todo no carregamento; o motivo nao.
+            if (why != lastFailure) AppLog.w("adpf", "ADPF sem sessao (${game.id}): $why; ${describeThreads(tids)}")
+            lastFailure = why
         }
         return session
     }

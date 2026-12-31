@@ -360,6 +360,7 @@ class GameOverlay(
                     (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.onDs3ConfigChanged(next)
                 }
 
+                override fun displayModesHz() = com.dfdx047.bonfire.ds3.Ds3Heat.displayModesHz(activity)
                 override fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? =
                     (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.launched
 

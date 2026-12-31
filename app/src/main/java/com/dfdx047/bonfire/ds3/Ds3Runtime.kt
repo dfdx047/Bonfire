@@ -495,8 +495,8 @@ object Ds3Runtime {
     }
 
     /** ctrl-live.state inteiro de novo (o jogo o rele cerca de uma vez por segundo). */
-    fun writeLive(ctx: Context, cfg: Ds3Config, hudHide: Boolean = false) {
-        var text = cfg.ctrlLive()
+    fun writeLive(ctx: Context, cfg: Ds3Config, hudHide: Boolean = false, fpsCap: Int = 0) {
+        var text = cfg.ctrlLive() + "BONFIRE_FPS_CAP=$fpsCap\n"
         if (hudHide) text = text.replace("DS3_HUD_HIDE=0", "DS3_HUD_HIDE=1")
         writeText(File(base(ctx), "ctrl-live.state"), text)
     }

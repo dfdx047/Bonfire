@@ -162,6 +162,7 @@ class InGameOverlayState(
         fun onDs3ConfigChanged(next: com.dfdx047.bonfire.ds3.Ds3Config) {}
         /** DS3: a configuracao com que o jogo foi iniciado. */
         fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? = null
+        fun displayModesHz(): List<Float> = emptyList()
     }
 
     var menuOpen by mutableStateOf(false)
@@ -243,6 +244,7 @@ class InGameOverlayState(
     }
 
     fun ds3Launched(): com.dfdx047.bonfire.ds3.Ds3Config? = callbacks.ds3Launched()
+    fun displayModesHz(): List<Float> = callbacks.displayModesHz()
 
     private fun applyLiveCvars(c: GameConfig) {
         if (game.isPs4 || game.isPc) return
@@ -1866,7 +1868,7 @@ private fun buildDs3GraphicsRows(state: InGameOverlayState): List<MenuRowSpec> {
         valueLabel = if (c.scene == "native") t3("Nativa", "Native") else if (c.scene == "auto") "Auto" else c.scene,
         onStep = { d -> custom { it.copy(scene = step(scenes, it.scene, d)) } },
     )
-    val fps = listOf(30, 40, 60, 0)
+    val fps = com.dfdx047.bonfire.ds3.Ds3Heat.fpsChoices(state.displayModesHz(), c.fpsLimit)
     list += MenuRowSpec.Cycle(
         key = "ds3_fps", title = t3("Limite de FPS", "FPS limit"),
         subtitle = mark(launched != null && launched.fpsLimit != c.fpsLimit),

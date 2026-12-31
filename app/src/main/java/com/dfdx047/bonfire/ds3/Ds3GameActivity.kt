@@ -134,7 +134,10 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             initialTargetFps = if (cfg.fpsLimit > 0) cfg.fpsLimit else 60,
             frameCountProvider = { BbPresent.frames() },
             childPidProvider = { gamePid },
+            onThermalStatus = ::onHeat,
         ).also { it.start() }
+        if (cfg.fpsLimit == 40) askDisplayFor(40)
+        main.postDelayed(::sampleLoadMemory, 1000)
         main.postDelayed(::pollIme, 500)
         main.postDelayed(::watchFrames, 1000)
         main.postDelayed(::pollTrophies, 1000)
@@ -176,6 +179,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             val real = windowManager.maximumWindowMetrics.bounds
             Ds3Runtime.writeLaunchFiles(this, cfg, dev, real.width(), real.height(), pick)
             launched = cfg
+            main.post { if (heatStep > 0) writeLive() } // o aparelho ja estava quente: o arquivo do inicio nao leva o degrau
             val base = Ds3Runtime.base(this)
             File(base, "ime.request").delete(); File(base, "ime.request.result").delete()
             val fifo = File(base, "audio.fifo")
@@ -464,8 +468,68 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     fun onDs3ConfigChanged(next: Ds3Config) {
         cfg = next
         perf?.level = next.overlayLevel
-        adpf?.updateTargetFps(if (next.fpsLimit > 0) next.fpsLimit else 60)
-        io.execute { runCatching { next.save(); Ds3Runtime.writeLive(this, next) }.onFailure { AppLog.w("ds3", "ajustes ao vivo: $it") } }
+        io.execute { runCatching { next.save() }.onFailure { AppLog.w("ds3", "ajustes: $it") } }
+        writeLive()
+    }
+
+    // ------------------------------------------------------------------ calor e memoria (D5)
+
+    private var heatStep = 0
+    private var pendingCoolStep = 0
+
+    /** Sobe de degrau na hora; desce so depois de COOL_DOWN_MS sem voltar a esquentar. */
+    private fun onHeat(status: Int) {
+        val step = Ds3Heat.stepFor(status)
+        main.removeCallbacks(coolDown)
+        if (step > heatStep) applyHeat(step)
+        else if (step < heatStep) { pendingCoolStep = step; main.postDelayed(coolDown, Ds3Heat.COOL_DOWN_MS) }
+    }
+
+    private val coolDown = Runnable { if (!destroyed) applyHeat(pendingCoolStep) }
+
+    private fun applyHeat(step: Int) {
+        heatStep = step
+        writeLive()
+        val cap = heatCap()
+        AppLog.i("ds3", "Calor: degrau $step, limite ${if (cap > 0) "$cap FPS" else "do jogador (${cfg.fpsLimit})"}")
+    }
+
+    /** O limite com que o jogo foi iniciado e o que vale ate reiniciar. */
+    private fun heatCap(): Int = Ds3Heat.fpsCap(heatStep, (launched ?: cfg).fpsLimit, displayHz())
+
+    @Suppress("DEPRECATION")
+    private fun displayHz(): Float = windowManager.defaultDisplay.refreshRate
+
+    private fun writeLive() {
+        val c = Ds3Heat.quality(heatStep, cfg)
+        val cap = heatCap()
+        adpf?.updateTargetFps(if (cap > 0) cap else if (cfg.fpsLimit > 0) cfg.fpsLimit else 60)
+        io.execute { runCatching { Ds3Runtime.writeLive(this, c, fpsCap = cap) }.onFailure { AppLog.w("ds3", "ajustes ao vivo: $it") } }
+    }
+
+    /** 40 FPS pede um modo de tela multiplo de 40 (120 Hz), na mesma resolucao; sem ele cada quadro duraria 1 ou 2 atualizacoes. */
+    @Suppress("DEPRECATION")
+    private fun askDisplayFor(fps: Int) {
+        val display = windowManager.defaultDisplay
+        val now = display.mode
+        if (Ds3Heat.fits(fps, now.refreshRate)) return
+        val best = display.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight && Ds3Heat.fits(fps, it.refreshRate) }
+            .minByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+    }
+
+    private val loadMemory = Ds3LoadMemory({
+        runCatching {
+            File("/proc/meminfo").useLines { l -> l.firstOrNull { it.startsWith("MemAvailable:") } }
+                ?.filter { it.isDigit() }?.toLong()?.div(1024)
+        }.getOrNull()
+    }) { AppLog.i("ds3", it) }
+
+    private fun sampleLoadMemory() {
+        if (destroyed) return
+        if (gamePid > 0 && !backgrounded) io.execute { loadMemory.sample(hud?.inWorld(), android.os.SystemClock.elapsedRealtime()) }
+        main.postDelayed(::sampleLoadMemory, 1000)
     }
 
     fun ds3Config(): Ds3Config = cfg

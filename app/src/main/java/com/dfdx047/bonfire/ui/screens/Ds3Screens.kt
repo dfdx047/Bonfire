@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.dfdx047.bonfire.ds3.Ds3Config
 import com.dfdx047.bonfire.ds3.Ds3Device
+import com.dfdx047.bonfire.ds3.Ds3Heat
 import com.dfdx047.bonfire.ds3.Ds3PkgExtractor
 import com.dfdx047.bonfire.ds3.Ds3Profile
 import com.dfdx047.bonfire.ds3.Ds3Runtime
@@ -421,6 +422,9 @@ fun Ds3SettingsScreen(vm: LauncherViewModel) {
     fun set(t: (Ds3Config) -> Ds3Config) = vm.updateDs3 { t(it).copy(profile = "custom") }
     val autoTxt = tr("Auto", "Auto")
     val onOffAuto = listOf("auto" to autoTxt, "1" to tr("Ligado", "On"), "0" to tr("Desligado", "Off"))
+    val ctx = LocalContext.current
+    val modesHz = remember { Ds3Heat.displayModesHz(ctx) }
+    val fpsChoices = Ds3Heat.fpsChoices(modesHz, c.fpsLimit)
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -458,7 +462,8 @@ fun Ds3SettingsScreen(vm: LauncherViewModel) {
                 "auto" to autoTxt, "full" to tr("Cheia", "Full"), "fast" to "Fast (720p)", "fastest" to "Fastest (540p)",
             ), c.gsr2Res, subtitle = tr("Reiniciar para aplicar", "Restart to apply")) { v -> set { it.copy(gsr2Res = v) } }
             SettingSlider(tr("Nitidez", "Sharpness"), c.sharpness, 0f..1f, steps = 19, label = { String.format(Locale.ROOT, "%.2f", it) }) { v -> set { it.copy(sharpness = v) } }
-            SettingSegmented(tr("Limite de FPS", "FPS limit"), listOf(30 to "30", 40 to "40", 60 to "60", 0 to "∞"), c.fpsLimit) { v -> set { it.copy(fpsLimit = v) } }
+            SettingSegmented(tr("Limite de FPS", "FPS limit"), fpsChoices.map { it to if (it == 0) "∞" else "$it" }, c.fpsLimit,
+                subtitle = tr("Se o aparelho esquentar, o limite desce em degraus até 30 e volta quando esfriar.", "If the device gets hot, the limit steps down to 30 and comes back once it cools.")) { v -> set { it.copy(fpsLimit = v) } }
             SettingSegmented(tr("Destravar FPS (acima de 30)", "Unlock FPS (above 30)"), onOffAuto, c.fpsUnlock,
                 subtitle = tr("Necessário para 60 FPS. Reiniciar para aplicar.", "Needed for 60 FPS. Restart to apply.")) { v -> set { it.copy(fpsUnlock = v) } }
             SettingSegmented(tr("Preset do runtime", "Runtime preset"), listOf("auto" to autoTxt, "low" to "Low", "medium" to "Medium", "high" to "High"), c.perfPreset) { v -> set { it.copy(perfPreset = v) } }

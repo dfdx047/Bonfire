@@ -1,0 +1,116 @@
+From 82ad054ead72bf7741b8268362e27eb1a939a2a0 Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:16:20 +0000
+Subject: [PATCH] bonfire: limite de FPS que pode baixar com o jogo aberto
+ (BONFIRE_FPS_CAP)
+
+A thread de apresentacao relia BB_FPS_LIMIT so no inicio. Agora segue
+BONFIRE_FPS_CAP no ctrl-live.state (DS3_CTRL_LIVE), uma vez por segundo, para o
+Bonfire baixar o limite quando o aparelho esquenta (issue #23).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../core/libraries/videoout/driver.cpp        | 60 ++++++++++++++++++-
+ 1 file changed, 58 insertions(+), 2 deletions(-)
+
+diff --git a/gpu/shadps4/core/libraries/videoout/driver.cpp b/gpu/shadps4/core/libraries/videoout/driver.cpp
+index fbd7020..230a129 100644
+--- a/gpu/shadps4/core/libraries/videoout/driver.cpp
++++ b/gpu/shadps4/core/libraries/videoout/driver.cpp
+@@ -3,12 +3,15 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <fstream>
++#include <string_view>
+ #include <vector>
+ #include <chrono>
+ #include <thread>
+ #include <cstdio>
+ #include <time.h>
+ #include <sys/resource.h>
++#include <sys/stat.h>
+ #include <cstring>
+ #include <string>
+ #include <fmt/format.h>
+@@ -1379,6 +1382,55 @@ void VideoOutDriver::CatchUpVblank(VideoOutPort* port) {
+     port->vblank_status.tsc = Libraries::Kernel::sceKernelReadTsc();
+ }
+ 
++namespace {
++/// Bonfire (D5, issue #23): BONFIRE_FPS_CAP=<n> in ctrl-live.state (DS3_CTRL_LIVE) lowers the frame limit while the
++/// game runs, when the launcher sees the device get hot; 0 or missing: only the start's BB_FPS_LIMIT. Looked at once
++/// a second. A missing file keeps the last value: the launcher writes a new one and renames it over the old.
++class LiveFpsCap {
++public:
++    u32 Limit(u32 start_limit) {
++        const auto now = std::chrono::steady_clock::now();
++        if (path && now >= next) {
++            next = now + std::chrono::seconds(1);
++            struct stat st{};
++            if (::stat(path, &st) == 0 &&
++                (st.st_mtim.tv_sec != stamp.tv_sec || st.st_mtim.tv_nsec != stamp.tv_nsec || st.st_ino != inode)) {
++                stamp = st.st_mtim;
++                inode = st.st_ino;
++                Read(start_limit);
++            }
++        }
++        return cap && (!start_limit || cap < start_limit) ? cap : start_limit;
++    }
++
++private:
++    void Read(u32 start_limit) {
++        static constexpr std::string_view key = "BONFIRE_FPS_CAP=";
++        std::ifstream file{path};
++        u32 value = 0;
++        for (std::string line; std::getline(file, line);) {
++            if (line.starts_with(key)) {
++                value = u32(std::clamp(std::strtol(line.c_str() + key.size(), nullptr, 10), 0L, 480L));
++            }
++        }
++        if (value != cap) {
++            cap = value;
++            std::printf("VideoOut: live frame cap %u FPS (start limit %u)\n", cap, start_limit);
++            std::fflush(stdout);
++        }
++    }
++
++    const char* path = [] {
++        const char* env = std::getenv("DS3_CTRL_LIVE");
++        return env && env[0] ? env : nullptr;
++    }();
++    std::chrono::steady_clock::time_point next{};
++    timespec stamp{};
++    ino_t inode{};
++    u32 cap{};
++};
++} // namespace
++
+ void VideoOutDriver::PresentThread(std::stop_token token) {
+     const std::chrono::nanoseconds vblank_period(1000000000 /
+                                                  EmulatorSettings.GetVblankFrequency());
+@@ -1397,8 +1449,11 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
+         return env && env[0] == '1';
+     }();
+     const u32 frame_limit = EmulatorSettings.GetFrameLimit();
+-    const auto frame_period = frame_limit ? std::chrono::nanoseconds(1000000000 / frame_limit)
+-                                          : std::chrono::nanoseconds(0);
++    const auto period_of = [](u32 limit) {
++        return limit ? std::chrono::nanoseconds(1000000000 / limit) : std::chrono::nanoseconds(0);
++    };
++    auto frame_period = period_of(frame_limit);
++    LiveFpsCap live_cap;
+     auto next_flip = std::chrono::steady_clock::now();
+     const auto next_slot = [&](std::chrono::steady_clock::time_point slot,
+                                std::chrono::steady_clock::time_point at) {
+@@ -1461,6 +1516,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
+     };
+ 
+     while (!token.stop_requested()) {
++        frame_period = period_of(live_cap.Limit(frame_limit));
+         if (vblank_idle && idle_now()) {
+             // DS3 port (0372): sleep until a flip is queued (or a vblank consumer appears), then present it at its
+             // slot, as the ticking loop's inner wait does.
+-- 
+2.56.1
+
