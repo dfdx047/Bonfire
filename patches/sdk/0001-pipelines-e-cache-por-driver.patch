@@ -15,7 +15,7 @@ index 8ab3f2f0d879d42f294292f542a33e961d0e5362..ad0ebff3f44ca7d64b04b3d250b0329f
    Shader* active_vertex_shader_ = nullptr;
    Shader* active_pixel_shader_ = nullptr;
 diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
-index 10c26f97def075092aaec6f9c8b472837d23b392..6e54624c78832b18ffeb86960477e46e91828092 100644
+index 10c26f97def075092aaec6f9c8b472837d23b392..acf03fb2922af00e08d37321fc08cbb463778ebe 100644
 --- a/include/rex/graphics/vulkan/command_processor.h
 +++ b/include/rex/graphics/vulkan/command_processor.h
 @@ -46,6 +46,10 @@
@@ -29,7 +29,24 @@ index 10c26f97def075092aaec6f9c8b472837d23b392..6e54624c78832b18ffeb86960477e46e
  namespace rex::graphics::vulkan {
  
  class VulkanCommandProcessor : public CommandProcessor {
-@@ -903,7 +907,13 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -571,6 +575,16 @@ class VulkanCommandProcessor : public CommandProcessor {
+                                          VkWriteDescriptorSet* descriptor_set_writes_out);
+ 
+   bool device_lost_ = false;
++  // What each recent submission contained, for the report when the GPU stops answering.
++  struct GpuWork {
++    uint64_t submission = 0;
++    uint64_t vs = 0, ps = 0;
++    uint32_t draws = 0, resolves = 0;
++    uint32_t surface_info = 0, resolve_dest = 0, ring = 0;
++  };
++  GpuWork gpu_work_now_;
++  std::array<GpuWork, 8> gpu_work_{};
++  std::string DescribeGpuWork() const;
+ 
+   bool cache_clear_requested_ = false;
+ 
+@@ -903,7 +917,13 @@ class VulkanCommandProcessor : public CommandProcessor {
  
    // Dark Souls Android (souls_unify_predicated_tiles): 0=normal, 1=Tile 0 unified, 2=skip Tiles 1..2.
    uint32_t souls_tile_state_ = 0;
@@ -434,6 +451,28 @@ index 0000000000000000000000000000000000000000..f34e988c504bf8ac28b064a9ac1c3dab
 +void ApplyTitleProfile(uint32_t title_id);
 +
 +}  // namespace rex::system
+diff --git a/include/rex/ui/gpu_loss.h b/include/rex/ui/gpu_loss.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa61946f15adfad6c6dc29f1cc0afdd1afb6f976
+--- /dev/null
++++ b/include/rex/ui/gpu_loss.h
+@@ -0,0 +1,16 @@
++#pragma once
++/**
++ * Bonfire: what is left behind when the GPU stops answering.
++ *
++ * The process cannot go on after a device loss. The launcher passes a file path in SOULS_GPU_LOST_FILE; the reason is
++ * written there, and the next start of that game uses the conservative profile and tells the user why.
++ */
++
++#include <string>
++
++namespace rex::ui {
++
++/// Writes the marker and flushes the log. Only the first call in the process writes. Safe from any thread.
++void ReportGpuLoss(const std::string& details);
++
++}  // namespace rex::ui
 diff --git a/include/rex/ui/vulkan/instance.h b/include/rex/ui/vulkan/instance.h
 index ee2de931cb3b6c96dfe8f8bf251134f0a04e18c1..c8bc52402360b10bf730ad8df23b7eef8bdbe78a 100644
 --- a/include/rex/ui/vulkan/instance.h
@@ -542,6 +581,26 @@ index 89c12894a10f3e07725970ba4eb0ae685f7d0b70..6d1182f6c18b18581688f2f3640f0548
      if (!any_pass || opcode == PM4_XE_SWAP) {
        reader->AdvanceRead(count * sizeof(uint32_t));
        return true;
+diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
+index f4d5163d491114fb47be4bbba0ea4e102c6e45bb..3cf92aa081e66046a8d292623585b43ffb56ffc3 100644
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -32,6 +32,7 @@
+ #include <rex/system/kernel_state.h>
+ #include <rex/system/xobject.h>
+ #include <rex/system/xthread.h>
++#include <rex/ui/gpu_loss.h>
+ #include <rex/ui/graphics_provider.h>
+ #include <rex/ui/window.h>
+ #include <rex/ui/windowed_app_context.h>
+@@ -280,6 +281,7 @@ void GraphicsSystem::OnHostGpuLossFromAnyThread([[maybe_unused]] bool is_respons
+   if (host_gpu_loss_reported_.test_and_set(std::memory_order_relaxed)) {
+     return;
+   }
++  ui::ReportGpuLoss("device lost");
+   rex::FatalError("Graphics device lost (probably due to an internal error)");
+ }
+ 
 diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
 index 6f3077f03cc85eafd4b877884fe1163ff3e567ba..8f02ea9077b618810d9d6a08a142076d879d75d2 100644
 --- a/src/graphics/pipeline/render_target/cache.cpp
@@ -579,16 +638,17 @@ index 6f3077f03cc85eafd4b877884fe1163ff3e567ba..8f02ea9077b618810d9d6a08a142076d
    }
    const bool keep_kind = source.is_depth
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e9639630b716459 100644
+index 1820c56ff2271e9e237191412c28cd1085d60f99..d48f66db345ebfb4fc0ebfbb0d2931dd385a16c7 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
-@@ -57,15 +57,19 @@
+@@ -57,15 +57,20 @@
  #include <rex/kernel/xboxkrnl/video.h>
  #include <rex/types.h>
  #include <rex/memory/utils.h>
 +#include <rex/system/kernel_state.h>
 +#include <rex/system/title_profile.h>
  #include <rex/ui/flags.h>
++#include <rex/ui/gpu_loss.h>
  #include <rex/ui/vulkan/presenter.h>
  #include <rex/ui/vulkan/util.h>
  
@@ -603,7 +663,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
  
  REXCVAR_DEFINE_STRING(swordman_skip_ps, "", "GPU/Vulkan",
                        "Project SwordMan: draws com estes pixel shaders (hash do ucode em hex, "
-@@ -398,6 +402,14 @@ REXCVAR_DEFINE_BOOL(souls_unify_predicated_tiles, true, "GPU/Vulkan",
+@@ -398,6 +403,14 @@ REXCVAR_DEFINE_BOOL(souls_unify_predicated_tiles, true, "GPU/Vulkan",
                      "into a single full-width pass (512x360), cutting 2/3 of vertex shading, "
                      "binning, draw calls, and tile resolves with identical output")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
@@ -618,7 +678,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
  
  namespace rex::graphics::draw_util {
  extern thread_local uint32_t g_souls_expand_resolve_x1;
-@@ -427,7 +439,7 @@ void Dbz3PassEndsFrame() {
+@@ -427,7 +440,7 @@ void Dbz3PassEndsFrame() {
    if (++dbz3_pass_ends::g_frames < 600) {
      return;
    }
@@ -627,7 +687,18 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
      std::vector<std::pair<uint64_t, std::pair<std::string, uint32_t>>> sorted;
      for (const auto& [site, count] : dbz3_pass_ends::g_counts) sorted.push_back({count, site});
      std::sort(sorted.rbegin(), sorted.rend());
-@@ -3395,6 +3407,10 @@ std::atomic<bool> g_enabled{false};
+@@ -940,6 +953,10 @@ REXCVAR_DEFINE_INT32(souls_drs_test_sweep_s, 0, "GPU/Vulkan",
+ REXCVAR_DEFINE_INT32(souls_drs_budget_ms, 0, "GPU/Vulkan",
+                      "Dynamic resolution: GPU time per frame to fit, in ms (0 = from the frame rate)")
+     .range(0, 100);
++REXCVAR_DEFINE_INT32(souls_gpu_wait_limit_s, 20, "GPU/Vulkan",
++                     "Bonfire: segundos sem resposta da GPU ate fechar o jogo com relatorio (0 = sem limite)");
++REXCVAR_DEFINE_INT32(souls_debug_gpu_hang_frame, 0, "GPU/Vulkan",
++                     "Bonfire: teste. A partir deste quadro finge que a GPU nao responde (0 = desligado)");
+ REXCVAR_DEFINE_BOOL(souls_strip_quad_auto, true, "GPU/Vulkan",
+                     "Permite que triangle strips de 4 vertices sem depth test/write (pos-processamento "
+                     "DS2) ativem dbz3_discard_full_overwrite e dbz3_render_into_texture (passo 4)")
+@@ -3395,6 +3412,10 @@ std::atomic<bool> g_enabled{false};
  // Bonfire (DRS): tempo de GPU por frame (media movel), e se o DRS precisa dos timestamps.
  std::atomic<float> g_drs_gpu_ms{0.0f};
  std::atomic<bool> g_drs_wants_timing{false};
@@ -638,7 +709,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
  struct Reader {
    bool init_tried = false;
    VkDevice device = VK_NULL_HANDLE;
-@@ -3537,8 +3553,13 @@ void FinishFrame(Reader& rd) {
+@@ -3537,8 +3558,13 @@ void FinishFrame(Reader& rd) {
    {
      // Bonfire (DRS): media movel do tempo de GPU por frame.
      const float prev = g_drs_gpu_ms.load(std::memory_order_relaxed);
@@ -654,7 +725,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
    }
    for (uint32_t i = 0; i < prof::kCount; ++i) {
      rd.win_cat[i] += rd.acc_cat[i];
-@@ -3746,10 +3767,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
+@@ -3746,10 +3772,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
      return;
    }
    ++frames_in_window;
@@ -672,7 +743,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
    dbz3_gputime::g_enabled.store(
        perf_logging || dbz3_gputime::g_drs_wants_timing.load(std::memory_order_relaxed),
        std::memory_order_relaxed);
-@@ -3805,18 +3832,23 @@ static void Dbz3LogGuestPerformanceVulkan() {
+@@ -3805,18 +3837,23 @@ static void Dbz3LogGuestPerformanceVulkan() {
          double(qo_max[3][1]) / 1000.0);
      REXGPU_INFO(
          "dbz3: perf fps={:.1f} frames={} window={:.2f}s max_frame_ms={:.1f} backend=vulkan "
@@ -698,7 +769,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
    max_frame_ms = 0.0;
  }
  
-@@ -3902,8 +3934,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+@@ -3902,8 +3939,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
  
    {
      const bool this_frame_skipped = dbz3_frameskip::g_skip_frame;
@@ -708,7 +779,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
      ++dbz3_frameskip::g_counter;
      dbz3_frameskip::g_skip_frame = skip > 0 && (dbz3_frameskip::g_counter % uint32_t(skip + 1)) != 0;
      if (this_frame_skipped) {
-@@ -5118,7 +5149,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+@@ -5118,7 +5154,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
          return;
        }
      } else {
@@ -718,7 +789,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
          return;
        }
      }
-@@ -5203,10 +5235,15 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+@@ -5203,10 +5240,15 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
      if (render_area_override && render_area_override->extent.width &&
          render_area_override->extent.height) {
        render_pass_begin_info.renderArea = *render_area_override;
@@ -734,7 +805,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
      }
      render_pass_begin_info.clearValueCount = 0;
      render_pass_begin_info.pClearValues = nullptr;
-@@ -5714,6 +5751,14 @@ void VulkanCommandProcessor::Dbz3DrawTimingReadback() {
+@@ -5714,6 +5756,14 @@ void VulkanCommandProcessor::Dbz3DrawTimingReadback() {
      return dbz3_draw_ret_;                                          \
    } while (0)
  
@@ -749,7 +820,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
  bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
                                         IndexBufferInfo* index_buffer_info,
                                         bool major_mode_explicit) {
-@@ -5743,19 +5788,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5743,19 +5793,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      // plano (souls_async_no_placeholder). Um ERROR por draw chegava a 9 mil linhas/s de I/O na
      // thread da GPU; agora sai no maximo um resumo por segundo com a contagem.
      if (std::strcmp(stage, "configure_pipeline") == 0) {
@@ -777,7 +848,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
                      uint32_t(regs.Get<reg::RB_MODECONTROL>().edram_mode));
        }
        DBZ3_DRAW_RET(false);
-@@ -5793,15 +5841,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5793,15 +5846,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    }
    // Project SwordMan: vertex shaders que derrubam o driver ao criar o pipeline.
    {
@@ -797,15 +868,19 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
        }
        size_t pos = 0;
        while (pos < list.size()) {
-@@ -6298,6 +6344,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6298,6 +6349,11 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    // em pixeis, 4x MSAA de pitch 640, VTE_CNTL = 0x300) mas outros shaders embutidos:
    // VS 0A6D1DD7767FDF27 + PS 2E372EA28CC404B7 (captura de 2026-10-14: 4 por frame em luta).
    const uint64_t dbz3_clear_vs_hash = vertex_shader->ucode_data_hash();
++  ++gpu_work_now_.draws;
 +  ++dbz3_gputime::g_draws_since_swap;
++  gpu_work_now_.vs = dbz3_clear_vs_hash;
++  gpu_work_now_.ps = pixel_shader ? pixel_shader->ucode_data_hash() : 0;
++  gpu_work_now_.surface_info = regs[XE_GPU_REG_RB_SURFACE_INFO];
    const bool dbz3_clear_vs = dbz3_clear_vs_hash == UINT64_C(0x1E6883FCCDE1F688) ||
                               dbz3_clear_vs_hash == UINT64_C(0x0A6D1DD7767FDF27);
  
-@@ -6305,17 +6352,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6305,17 +6361,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    // (pitch=480, 2x MSAA, color@0, depth@552: x=[0..288], [288..768], [768..1024]) into a single
    // full-width 1024x720 (pitch=1040, 2x MSAA) pass on Tile 0 and skip duplicate Tiles 1 and 2.
    bool souls_tile_clear_handled = false;
@@ -830,7 +905,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
      if (souls_tile_state_ == 2) {
        if (is_tile_480 || is_tile_240) {
          DBZ3_DRAW_RET(true);
-@@ -6323,12 +6371,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6323,12 +6380,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
        souls_tile_state_ = 0;
        souls_tile0_resolves_ = 0;
      } else if (souls_tile_state_ == 1) {
@@ -846,7 +921,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
          DBZ3_DRAW_RET(true);
        } else if (!is_tile_480 && !is_tile_240) {
          souls_tile_state_ = 0;
-@@ -6337,29 +6387,44 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6337,29 +6396,44 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      } else {
        // State 0: enter unified Tile 0 on Tile 0 color/depth clear or first Tile 0 draw.
        if ((is_tile_480 || is_tile_240) && wo.window_x_offset == 0 && wo.window_y_offset == 0 &&
@@ -897,7 +972,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
          dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VTE_CNTL, vte.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_XSCALE, eight_bits);
-@@ -6369,14 +6434,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6369,14 +6443,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
                   index_count == 3) {
          // Tile 0 color clear (2x pitch=480, x=0..288) -> 1x pitch=1040, stretch X by 4.0f -> 0..1024.
          si.msaa_samples = xenos::MsaaSamples::k1X;
@@ -915,7 +990,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
          dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VTE_CNTL, vte.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_XSCALE, four_bits);
-@@ -6384,15 +6449,15 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6384,15 +6458,15 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
          souls_tile_clear_handled = true;
        } else if (is_tile_480) {
          si.msaa_samples = xenos::MsaaSamples::k1X;
@@ -936,7 +1011,16 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
            dbz3_reg_restore.Set(XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR, sbr.value);
          }
        }
-@@ -7653,14 +7718,16 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -7622,6 +7696,8 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFastPath(uint32_t total_
+ }
+ 
+ bool VulkanCommandProcessor::IssueCopy() {
++  ++gpu_work_now_.resolves;
++  gpu_work_now_.resolve_dest = (*register_file_)[XE_GPU_REG_RB_COPY_DEST_BASE];
+ #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
+   SCOPE_profile_cpu_f("gpu");
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+@@ -7653,14 +7729,16 @@ bool VulkanCommandProcessor::IssueCopy() {
        }
      }
    } souls_copy_restore{*register_file_};
@@ -957,7 +1041,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
      if (souls_tile_state_ == 2) {
        if (is_tile_resolve) {
          return true;
-@@ -7673,35 +7740,37 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -7673,35 +7751,37 @@ bool VulkanCommandProcessor::IssueCopy() {
          souls_tile0_resolves_ = 0;
        } else if (wo.window_x_offset != 0) {
          souls_tile_state_ = 2;
@@ -1003,6 +1087,92 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..c162617dce8e57c7003d2d9a5e963963
          }
        }
      }
+@@ -8307,6 +8387,23 @@ void VulkanCommandProcessor::WriteGuestOcclusionResult(uint32_t sample_count_add
+   sample_counts->StencilFail_B = 0;
+ }
+ 
++std::string VulkanCommandProcessor::DescribeGpuWork() const {
++  std::string text = fmt::format("frame {}, completed submission {}", frame_current_,
++                                 submission_completed_);
++  for (uint64_t i = submission_completed_ + 1; i <= gpu_work_now_.submission; ++i) {
++    const GpuWork& w = gpu_work_[i % gpu_work_.size()];
++    if (w.submission != i) {
++      continue;
++    }
++    text += fmt::format(
++        "; submission {}: {} draws, {} resolves, last draw VS {:016X} PS {:016X} pitch {} msaa {}, "
++        "last resolve to {:08X}, ring {}",
++        i, w.draws, w.resolves, w.vs, w.ps, w.surface_info & 0x3FFF, (w.surface_info >> 16) & 3,
++        w.resolve_dest, w.ring);
++  }
++  return text;
++}
++
+ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_submission) {
+   // Only report once, no need to retry a wait that won't succeed anyway.
+   if (device_lost_) {
+@@ -8335,9 +8432,31 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
+     // synchronization scope all commands that occur earlier in submission
+     // order."
+     dbz3_hitch::Scope dbz3_scope(dbz3_hitch::kFenceWait);
+-    VkResult wait_result =
+-        dfn.vkWaitForFences(device, uint32_t(await_submission - submission_completed_),
+-                            submissions_in_flight_fences_.data(), VK_TRUE, UINT64_MAX);
++    // Waits in one second steps: a GPU that never answers ends in a report instead of a frozen
++    // game. Only finished steps count, so the time the app spends suspended does not.
++    const int32_t limit_s = REXCVAR_GET(souls_gpu_wait_limit_s);
++    VkResult wait_result = VK_TIMEOUT;
++    for (int32_t waited_s = 0; wait_result == VK_TIMEOUT;) {
++      wait_result = dfn.vkWaitForFences(
++          device, uint32_t(await_submission - submission_completed_),
++          submissions_in_flight_fences_.data(), VK_TRUE, UINT64_C(1000000000));
++      if (REXCVAR_GET(souls_debug_gpu_hang_frame) > 0 &&
++          frame_current_ >= uint64_t(REXCVAR_GET(souls_debug_gpu_hang_frame))) {
++        wait_result = VK_TIMEOUT;
++      }
++      if (wait_result != VK_TIMEOUT) {
++        break;
++      }
++      ++waited_s;
++      if (waited_s == 3) {
++        REXGPU_WARN("GPU without an answer for {} s: {}", waited_s, DescribeGpuWork());
++      }
++      if (limit_s > 0 && waited_s >= limit_s) {
++        ui::ReportGpuLoss(
++            fmt::format("no answer from the GPU for {} s; {}", waited_s, DescribeGpuWork()));
++        wait_result = VK_ERROR_DEVICE_LOST;
++      }
++    }
+     if (wait_result == VK_SUCCESS) {
+       fences_awaited += await_submission - submission_completed_;
+     } else {
+@@ -8375,6 +8494,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
+   if (device_lost_) {
+     // The driver's fault description (VK_EXT_device_fault), logged once.
+     GetVulkanDevice()->LogFaultInfo();
++    ui::ReportGpuLoss(fmt::format("VK_ERROR_DEVICE_LOST; {}", DescribeGpuWork()));
+     if (graphics_system_) {
+       graphics_system_->OnHostGpuLossFromAnyThread(true);
+     }
+@@ -8810,6 +8930,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+       if (submit_result == VK_ERROR_DEVICE_LOST && !device_lost_) {
+         device_lost_ = true;
+         GetVulkanDevice()->LogFaultInfo();
++        ui::ReportGpuLoss(fmt::format("VK_ERROR_DEVICE_LOST on submit; {}", DescribeGpuWork()));
+         if (graphics_system_) {
+           graphics_system_->OnHostGpuLossFromAnyThread(true);
+         }
+@@ -8823,6 +8944,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+     }
+     current_submission_wait_semaphores_.clear();
+     command_buffers_submitted_.emplace_back(submission_current, command_buffer);
++    gpu_work_now_.submission = submission_current;
++    gpu_work_now_.ring = read_ptr_index_;
++    gpu_work_[submission_current % gpu_work_.size()] = gpu_work_now_;
++    gpu_work_now_.draws = gpu_work_now_.resolves = 0;
+     command_buffers_writable_.pop_back();
+     // Increments the current submission number, going to the next submission.
+     submissions_in_flight_fences_.push_back(fence);
 diff --git a/src/graphics/vulkan/compile_guard.cpp b/src/graphics/vulkan/compile_guard.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..ac4c8fca78ab4914ffe555bffa647a6ac624e8a5
@@ -1209,7 +1379,7 @@ index 0000000000000000000000000000000000000000..ac4c8fca78ab4914ffe555bffa647a6a
 +
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
-index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c16aa218d 100644
+index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb9451dda1376 100644
 --- a/src/graphics/vulkan/pipeline_cache.cpp
 +++ b/src/graphics/vulkan/pipeline_cache.cpp
 @@ -45,6 +45,7 @@
@@ -1711,7 +1881,22 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
    return pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr;
  }
  
-@@ -3569,17 +3763,115 @@ bool VulkanPipelineCache::TranslateShadersForCreation(
+@@ -1675,10 +1869,13 @@ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
+     return;
+   }
+   const auto* pipeline = reinterpret_cast<const Pipeline*>(handle);
++  // X360-0436 (ShiftGlue, via Xbox360-Patches): the flag before the pipeline. The worker stores the pipeline and then clears
++  // the flag, so a build that finished between the two loads looked like a null pipeline that was not pending.
++  const bool is_placeholder = pipeline->is_placeholder.load(std::memory_order_acquire);
+   pipeline_out = pipeline->pipeline.load(std::memory_order_acquire);
+   pipeline_layout_out = pipeline->pipeline_layout.load(std::memory_order_acquire);
+   if (is_placeholder_out) {
+-    *is_placeholder_out = pipeline->is_placeholder.load(std::memory_order_acquire);
++    *is_placeholder_out = is_placeholder;
+   }
+ }
+ 
+@@ -3569,17 +3766,115 @@ bool VulkanPipelineCache::TranslateShadersForCreation(
    return true;
  }
  
@@ -1834,7 +2019,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
    }
  
    // This function preferably should validate the description to prevent
-@@ -3606,6 +3898,23 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3606,6 +3901,23 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
  
    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
  
@@ -1858,7 +2043,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
    bool edram_fragment_shader_interlock =
        render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
  
-@@ -3620,7 +3929,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3620,7 +3932,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    std::array<uint32_t, 32> dbz3_spec_data;
    VkSpecializationInfo dbz3_spec_info = {};
    const VkSpecializationInfo* dbz3_spec = nullptr;
@@ -1867,7 +2052,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
      for (uint32_t i = 0; i < 32; ++i) {
        dbz3_spec_entries[i].constantID = SpirvShaderTranslator::kDbz3TextureSignsSpecIdBase + i;
        dbz3_spec_entries[i].offset = uint32_t(sizeof(uint32_t) * i);
-@@ -3640,7 +3949,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3640,7 +3952,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    std::array<uint32_t, 33> fragment_spec_data;
    VkSpecializationInfo fragment_spec_info = {};
    const VkSpecializationInfo* fragment_spec = dbz3_spec;
@@ -1876,7 +2061,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
      uint32_t fragment_spec_count = 0;
      if (dbz3_spec) {
        std::copy(dbz3_spec_entries.begin(), dbz3_spec_entries.end(),
-@@ -3661,8 +3970,8 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3661,8 +3973,8 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    }
  
    // Vertex or tessellation evaluation shader (plus helper stages for tessellation).
@@ -1887,7 +2072,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
      return false;
    }
    if (tessellated) {
-@@ -3696,7 +4005,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3696,7 +4008,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
      shader_stage_tess_eval.pNext = nullptr;
      shader_stage_tess_eval.flags = 0;
      shader_stage_tess_eval.stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
@@ -1896,7 +2081,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
      assert_true(shader_stage_tess_eval.module != VK_NULL_HANDLE);
      shader_stage_tess_eval.pName = "main";
      shader_stage_tess_eval.pSpecializationInfo = dbz3_spec;
-@@ -3706,7 +4015,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3706,7 +4018,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
      shader_stage_vertex.pNext = nullptr;
      shader_stage_vertex.flags = 0;
      shader_stage_vertex.stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1905,7 +2090,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
      assert_true(shader_stage_vertex.module != VK_NULL_HANDLE);
      shader_stage_vertex.pName = "main";
      shader_stage_vertex.pSpecializationInfo = dbz3_spec;
-@@ -3736,12 +4045,12 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3736,12 +4048,12 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    shader_stage_fragment.pSpecializationInfo = nullptr;
    if (fragment_shader_override != VK_NULL_HANDLE) {
      shader_stage_fragment.module = fragment_shader_override;
@@ -1922,7 +2107,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
      assert_true(shader_stage_fragment.module != VK_NULL_HANDLE);
      shader_stage_fragment.pSpecializationInfo = fragment_spec;
    } else {
-@@ -4102,10 +4411,26 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -4102,10 +4414,26 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
  
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
@@ -1953,7 +2138,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
    if (create_result == VK_SUCCESS) {
      g_dbz3_driver_cache.dirty.fetch_add(1, std::memory_order_relaxed);
    }
-@@ -4114,10 +4439,11 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -4114,10 +4442,11 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
                             ? creation_arguments.pixel_shader->shader().ucode_data_hash()
                             : 0;
      REXGPU_ERROR(
@@ -1967,7 +2152,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
          ps_hash, uint32_t(description.primitive_topology), uint32_t(description.geometry_shader),
          uint32_t(description.tessellation_mode),
          creation_arguments.tessellation_patch_control_points, description.render_pass_key.key,
-@@ -4144,6 +4470,17 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -4144,6 +4473,17 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    return true;
  }
  
@@ -1985,7 +2170,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
  void VulkanPipelineCache::CreationThread(size_t thread_index) {
  #if defined(__ANDROID__)
    // Bonfire 0212 (como o gow3, que deixa os compiladores em prioridade baixa): a compilacao assincrona de
-@@ -4172,21 +4509,7 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+@@ -4172,21 +4512,7 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
        ++creation_threads_busy_;
      }
  
@@ -2008,7 +2193,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..815826be869b8068d0845e0e5f4c437c
  
      {
        std::lock_guard<std::mutex> lock(creation_request_lock_);
-@@ -4207,20 +4530,7 @@ void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
+@@ -4207,20 +4533,7 @@ void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
        creation_arguments = creation_queue_.top();
        creation_queue_.pop();
      }
@@ -2315,6 +2500,51 @@ index 0000000000000000000000000000000000000000..5e0724d9e636be4f7f6cda6596afeaff
 +}
 +
 +}  // namespace rex::system
+diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
+index aac6c07a38a14e726c5b8e25d108e3e25029d54a..901a3ba6f72dd5cf8def55a615fac29f6cab58fb 100644
+--- a/src/ui/CMakeLists.txt
++++ b/src/ui/CMakeLists.txt
+@@ -13,6 +13,7 @@ set(REXUI_CORE_SOURCES
+     keybinds.cpp
+     menu_item.cpp
+     presenter.cpp
++    gpu_loss.cpp
+     renderdoc_api.cpp
+     sdl_virtual_key.cpp
+     window.cpp
+diff --git a/src/ui/gpu_loss.cpp b/src/ui/gpu_loss.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ffe385f06b4eb2a32bf7aadd39b8d68245bf88fd
+--- /dev/null
++++ b/src/ui/gpu_loss.cpp
+@@ -0,0 +1,27 @@
++#include <rex/ui/gpu_loss.h>
++
++#include <rex/logging.h>
++
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++
++namespace rex::ui {
++
++void ReportGpuLoss(const std::string& details) {
++  static std::atomic_flag reported = ATOMIC_FLAG_INIT;
++  if (reported.test_and_set(std::memory_order_acq_rel)) {
++    return;
++  }
++  REXLOG_ERROR("GPU lost: {}", details);
++  if (const char* path = std::getenv("SOULS_GPU_LOST_FILE"); path && *path) {
++    if (std::FILE* file = std::fopen(path, "w")) {
++      std::fwrite(details.data(), 1, details.size(), file);
++      std::fputc('\n', file);
++      std::fclose(file);
++    }
++  }
++  rex::FlushLogging();
++}
++
++}  // namespace rex::ui
 diff --git a/src/ui/overlay/debug_overlay.cpp b/src/ui/overlay/debug_overlay.cpp
 index 309702d10c214843b15da1c2212f8eef1cb0e5fa..0f708c0176cc0639532b2ec3def9cadc80c8a78d 100644
 --- a/src/ui/overlay/debug_overlay.cpp
@@ -2350,6 +2580,26 @@ index 309702d10c214843b15da1c2212f8eef1cb0e5fa..0f708c0176cc0639532b2ec3def9cadc
  
    // Layout, in 1080p units scaled to the display. Drawn behind all windows and
    // without one, so it never takes the mouse from the game or the menus.
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index 85414bffcd92beed2616d155340b69ec78e3efaa..6cc28d4eee8b421f6fb8ddd3483608921a57b8ca 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -20,6 +20,7 @@
+ #include <rex/graphics/draw_overrides.h>
+ #include <rex/logging.h>
+ #include <rex/platform.h>
++#include <rex/ui/gpu_loss.h>
+ #include <rex/ui/presenter.h>
+ #include <rex/ui/window.h>
+ 
+@@ -193,6 +194,7 @@ namespace ui {
+ 
+ void Presenter::FatalErrorHostGpuLossCallback([[maybe_unused]] bool is_responsible,
+                                               [[maybe_unused]] bool statically_from_ui_thread) {
++  ReportGpuLoss("device lost while presenting");
+   rex::FatalError("Graphics device lost (probably due to an internal error)");
+ }
+ 
 diff --git a/src/ui/shaders/pre_rotation.frag b/src/ui/shaders/pre_rotation.frag
 new file mode 100644
 index 0000000000000000000000000000000000000000..736a3f4120afef5ce123a4b4df39cd3ef3226b70

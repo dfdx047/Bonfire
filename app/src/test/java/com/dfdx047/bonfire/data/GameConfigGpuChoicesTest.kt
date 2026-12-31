@@ -54,4 +54,11 @@ class GameConfigGpuChoicesTest {
         )
         assertEquals(GpuChoices(specShaders = false, postLite = true), GpuChoices.from(m))
     }
+
+    @Test
+    fun safeSessionChangesOnlyTheEffectiveValues() {
+        val now = mapOf("dbz3_rt_direct" to true, "souls_user_rt_direct" to true, "souls_safe_gpu" to false, "souls_volume" to 80)
+        val safe = mapOf("dbz3_rt_direct" to false, "souls_user_rt_direct" to true, "souls_safe_gpu" to true, "souls_volume" to 80)
+        assertEquals(mapOf("dbz3_rt_direct" to "false"), GameConfig.safeModeDiff(now, safe))
+    }
 }

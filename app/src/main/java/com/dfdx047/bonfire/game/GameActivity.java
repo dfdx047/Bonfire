@@ -107,6 +107,7 @@ public class GameActivity extends SDLActivity {
 
         installCustomVulkanDriver(appDir);
         applyTurnipAutoEnv(appDir);
+        final boolean safeAfterGpuLoss = applySafeModeAfterGpuLoss(appDir);
         applyCvarOverrides(new File(appDir, "cvars.txt"));
         prepareLogFile(appDir);
         mShaderSeed = new Thread(() -> com.dfdx047.bonfire.data.ShaderSeed.prepare(getApplicationContext(), mGame), "shader-seed");
@@ -115,6 +116,9 @@ public class GameActivity extends SDLActivity {
         AppLog.INSTANCE.i("game", "Iniciando " + mGame.getDisplayName() + " (" + mGame.getLibName() + ".so)");
         super.onCreate(savedInstanceState);
         enterImmersive();
+        if (safeAfterGpuLoss) {
+            android.widget.Toast.makeText(this, com.dfdx047.bonfire.R.string.gpu_lost_safe_session, android.widget.Toast.LENGTH_LONG).show();
+        }
         NativeGameState.INSTANCE.setVolume(GameConfig.Companion.load(mGame).getVolume());
         reportDisplayRefreshRate();
 
@@ -494,6 +498,30 @@ public class GameActivity extends SDLActivity {
         } catch (IOException e) {
             Log.e(TAG, "Falha a ler cvars.txt", e);
         }
+    }
+
+    /**
+     * A GPU parou de responder na sessao anterior: esta abre com o perfil do modo seguro, sem mudar a escolha do
+     * usuario no arquivo. O motivo fica em logs/, e a sessao seguinte volta ao normal. Se a GPU parar tambem no modo
+     * seguro, o motivo vai direto para logs/: o modo seguro nao se repete em ciclo num aparelho em que ele piora.
+     */
+    private boolean applySafeModeAfterGpuLoss(File appDir) {
+        File marker = new File(appDir, "gpu_lost_" + mGame.getId() + ".txt");
+        setEnv("SOULS_GPU_LOST_FILE", marker.getAbsolutePath());
+        if (!marker.isFile()) return false;
+        File last = new File(new File(appDir, "logs"), marker.getName());
+        //noinspection ResultOfMethodCallIgnored
+        last.getParentFile().mkdirs();
+        if (!marker.renameTo(last)) {
+            //noinspection ResultOfMethodCallIgnored
+            marker.delete();
+        }
+        setEnv("SOULS_GPU_LOST_FILE", new File(last.getParentFile(), "gpu_lost_" + mGame.getId() + "_seguro.txt").getAbsolutePath());
+        for (java.util.Map.Entry<String, String> e : GameConfig.Companion.safeModeOverrides(mGame).entrySet()) {
+            setEnv("REX_" + e.getKey().toUpperCase(Locale.ROOT), e.getValue());
+        }
+        AppLog.INSTANCE.w("game", "A GPU parou na sessao anterior; esta usa o modo seguro. Motivo em logs/" + marker.getName(), null);
+        return true;
     }
 
     private static void deleteRecursively(File file) {

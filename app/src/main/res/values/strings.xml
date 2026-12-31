@@ -539,4 +539,5 @@
     <string name="debug_updater_title">Diagnóstico do Auto-Updater</string>
     <string name="debug_updater_sub">Consulta a API real do GitHub Releases simulando a versão 0.4.5 instalada para validar o diálogo e a notificação do Android.</string>
     <string name="debug_updater_test_btn">Testar detecção e notificação</string>
+    <string name="gpu_lost_safe_session">O driver gráfico parou de responder na última vez. Esta sessão usa o modo seguro; a próxima volta às suas opções.</string>
 </resources>

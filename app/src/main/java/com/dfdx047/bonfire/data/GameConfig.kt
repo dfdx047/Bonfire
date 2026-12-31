@@ -238,6 +238,9 @@ data class GameConfig(
         val adrenoNum = if (gpu.adreno > 0) gpu.adreno else 0
         val lowAdreno = adreno && adrenoNum in 1..639
         val mobileLowOrMali = lowAdreno || isMali
+        // O que o modo seguro mantem nas Adreno fracas. No Mi A3 (Adreno 610, Turnip) desligar as faixas unificadas, os
+        // shaders especializados ou o alvo direto derruba a GPU no mundo do DS1; com os tres ela aguenta (DS1 12, DS2 14 FPS).
+        val safeKeeps = opt || lowAdreno
         return linkedMapOf(
             "gpu_plugin" to "xenos",
             "game_data_root" to AppPaths.gameDir(game).absolutePath,
@@ -292,10 +295,10 @@ data class GameConfig(
             "souls_user_into_texture" to intoTexture,
             "souls_user_post_lite" to postLite,
             "souls_tight_render_area" to opt,
-            "souls_unify_predicated_tiles" to opt,
+            "souls_unify_predicated_tiles" to safeKeeps,
             // R5: o ganho vem da unificacao dos tiles, nao do host_2x. Sem ela o DS1 desenha o quadro 3 vezes fora das
             // Adreno abaixo da 640 (RG Cube 16,6 -> 27,5 FPS com o MSAA 2x mantido; imagem igual).
-            "souls_unify_without_host_2x" to (opt && game == SoulsGame.DS1),
+            "souls_unify_without_host_2x" to (safeKeeps && game == SoulsGame.DS1),
             // X3: o jogo entrega a imagem ja na rotacao da tela e o SurfaceFlinger deixa de compor pela GPU. Medido no Mi A3.
             "present_pre_rotation" to (opt && lowAdreno),
             "souls_fast_memexport_copy" to opt,
@@ -309,7 +312,7 @@ data class GameConfig(
             // Resolve sem escrever a memoria do guest no Turnip: desligado na 0.4.5 por DEVICE_LOST no Turnip de
             // Adreno 7xx/8xx; no a6xx (Mi A3, Adreno 610) tira 6-7 ms de resolve por quadro (DS2 20,2 -> 24,4 FPS; DS1 24 -> 28,6 FPS).
             "swordman_skip_memory_turnip" to (opt && directResolveFast && gpu.gen == "a6xx"),
-            "dbz3_rt_direct" to (opt && rtDirect),
+            "dbz3_rt_direct" to (safeKeeps && rtDirect),
             "dbz3_rt_direct_drop_transfers" to (opt && rtDirect),
             "dbz3_rt_keep_dc" to true,
             "dbz3_rt_dc_base0_to_pitch13" to false,
@@ -327,14 +330,14 @@ data class GameConfig(
             "dbz3_direct_resolve_draw" to opt,
             "swordman_rtt_storage" to true,
             "dbz3_ignore_fetch_lod_bias" to false,
-            "dbz3_spec_texture_signs" to (opt && specShaders),
-            "dbz3_tex_implicit_lod" to (opt && specShaders),
+            "dbz3_spec_texture_signs" to (safeKeeps && specShaders),
+            "dbz3_tex_implicit_lod" to (safeKeeps && specShaders),
             // Mali (issues #5/#11, A/B no Poco X6 Pro em 2026-12-10): fp16, 7e3 -> R11G11B10 e host 2x -> 1x
             // nao mudaram o tempo de GPU do DS2 (32,4 contra 32,6 ms por quadro) e sao a fonte provavel da
             // perda de alpha e do banding relatados. O ds2-sotfs-recomp desenha certo no Mali sem eles.
             "swordman_ps_fp16" to false,
-            "spirv_ps_relaxed_math" to if (opt && specShaders) 9 else 0,
-            "spirv_vs_relaxed_math" to if (opt && specShaders) 9 else 0,
+            "spirv_ps_relaxed_math" to if (safeKeeps && specShaders) 9 else 0,
+            "spirv_vs_relaxed_math" to if (safeKeeps && specShaders) 9 else 0,
             "render_target_7e3_as_r11g11b10" to (opt && lowAdreno),
             "vulkan_texture_load_to_image" to false,
             "vulkan_bounded_fence_collection" to true,
@@ -625,6 +628,15 @@ data class GameConfig(
                 TomlLite.writeAtomically(ini, mergePcIniText(original, config))
             }
         }
+
+        /** O que o modo seguro muda em relacao a configuracao atual, para valer numa sessao so. */
+        fun safeModeOverrides(game: SoulsGame): Map<String, String> {
+            val config = load(game)
+            return safeModeDiff(config.toToml(game), config.copy(safeGpu = true).toToml(game))
+        }
+
+        internal fun safeModeDiff(now: Map<String, Any>, safe: Map<String, Any>): Map<String, String> =
+            safe.filter { (k, v) -> k != "souls_safe_gpu" && now[k] != v }.mapValues { it.value.toString() }
 
         fun save(game: SoulsGame, config: GameConfig) {
             runCatching {
