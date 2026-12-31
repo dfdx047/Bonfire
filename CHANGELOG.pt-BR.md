@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · **Português** · [Español](CHANGELOG.es.md)
 
+## v0.6.4 (EM DESENVOLVIMENTO)
+
+### Correções
+- **Dark Souls (Xbox 360) com pacote de tradução completo:** os pacotes que trazem os arquivos `dvdbnd` inteiros trocavam também as regras do jogo pelas de outra revisão: o chefe do Asilo não dava a chave e a fogueira ficava sem "subir de nível". Agora só os textos, as vozes e os filmes do pacote são usados.
+
 ## v0.6.3 (EM TESTE) — Som no Dark Souls de PC, imagem inteira no Dark Souls de Xbox 360 e mais desempenho no Mali
 
 **Download:** ainda não publicado (`versionCode 17`, Android 11+, ARM 64 bits). Instala por cima da `v0.6.2`, com os mesmos saves e jogos.

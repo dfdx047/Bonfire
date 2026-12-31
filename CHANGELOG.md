@@ -2,6 +2,11 @@
 
 **English** · [Português](CHANGELOG.pt-BR.md) · [Español](CHANGELOG.es.md)
 
+## v0.6.4 (IN DEVELOPMENT)
+
+### Fixed
+- **Dark Souls (Xbox 360) with a full translation pack:** packs that bring the whole `dvdbnd` files also replaced the game's own rules with those of another revision: the Asylum boss gave no key and bonfires had no "level up". Now only texts, voices and movies are taken from the pack.
+
 ## v0.6.3 (IN TESTING) — Sound in the PC Dark Souls, full image in the Xbox 360 Dark Souls, and more speed on Mali
 
 **Download:** not published yet (`versionCode 17`, Android 11+, 64-bit ARM). Installs over `v0.6.2` and keeps your saves and games.
