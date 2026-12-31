@@ -528,13 +528,15 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 | RG Cube, DS1 | (a) padrão | 16,7 / 16,5 | 8 | 39 |
 | RG Cube, DS1 | (b) `souls_host_2x_as_1x` | 27,8 / 27,4 | 18,9 | 25,5 |
 | RG Cube, DS1 | (c) host_2x sem unificar | 17,4 / 17,4 | 8,5 | — |
+| RG Cube, DS1 | (d) unificar sem host_2x | 27,5 / 27,6 | 18,4 | 25,4 |
 | RP5, DS1 | (a) padrão | 24,7 / 24,6 | 14,6 | 39,4 |
 | RP5, DS1 | (b) `souls_host_2x_as_1x` | 30,0 / 30,0 | 29,4 | 18,2 |
 | RP5, DS2 | (b) `souls_host_2x_as_1x` | 30,0 | 29,8 | 17,2 |
 
 - O ganho vem da unificação das tiles, não do host_2x. Imagem: (b) contra (a) difere em 0,28% dos pixels no RG Cube (ruído
   da própria cena: 0,21–0,48%) e em 0,88% no RP5 (ruído 0,40%, chama animada).
-- Falta a variante (d) e a cena da chama ao longe.
+- A variante (d) fecha a questão: unificar sem o host_2x rende o mesmo e mantém o MSAA 2x. Vira padrão no DS1 em todas as
+  GPUs (`souls_unify_without_host_2x`). Falta a cena da chama ao longe.
 
 ### P1 e P2 no aparelho
 - P1, RG Cube: 110 s gravados de dentro do jogo (`DS1_PC_SOM_WAV`). Cliques do menu, música, ambiente do Asilo e golpes; até
@@ -543,3 +545,19 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 
 - `souls_host_2x_as_1x` só liga em Adreno fraco, então a unificação das tiles do DS1 (R5) está desligada também no RP5.
 - RP5, DS1, v0.6.2: a espada aparece como silhueta cinza chapada; no RG Cube, na mesma cena, está normal. Investigar.
+
+### P11: gerador do DS1 PC
+- Defeito achado: o gerador supunha que as flags morrem em CALL e RET. `_RTC_CheckEsp` (10.889 chamadas) lia um ZF velho e
+  `sqrt`/`acos` recebem resultado no ZF. Corrigido com análise entre funções (DFDRecomp `398382e`).
+- `__restrict` no contexto e na memória do jogo, e flags salvas só onde alguém as lê: um bloco ARM64 passou de 2,92 para
+  2,05 MB. Falta medir o ganho nos aparelhos.
+- Prova no PC (`tests/gen_state_dump.cpp`): 51.448 execuções completas iguais nas duas versões; só a função do relógio varia.
+- A primeira versão, sem a análise, divergia em 4.626 entradas. Nunca trocar o gerador sem rodar essa comparação.
+
+### DS1 PC: quadros desenhados que não chegam à tela
+- Mi A3: o jogo desenha 11,9 FPS e a tela mostra 6,0. RP5: 49 e 38. O modo de apresentação é MAILBOX: com a GPU no limite,
+  cada quadro novo substitui o anterior, que ainda esperava na fila. Teste com FIFO (`DS1_PC_VSYNC=1`) em andamento.
+
+### Faixa escura do RP5 (DS1 360, só a 100% de resolução)
+- O miolo correto tem 960×704 de uma imagem de 1024×720, os blocos inteiros da EDRAM. Some com `dbz3_rt_direct=false`
+  (14,8 FPS, não serve) e abaixo de 100%. RG Cube e Mi A3 não têm. Procurando qual transferência saltada faz falta.

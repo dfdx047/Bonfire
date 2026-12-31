@@ -121,6 +121,8 @@ def in_world():
     if X360:
         s = guest_state()
         return " res=1 " in s, s[:60]
+    if int(sh(f"stat -c %Y {EXT}/logs/{a.game}_last.log 2>/dev/null").strip() or 0) < started:
+        return False, "sem log desta sessao"
     l = perf_lines(3)
     d = [(float(m.group(1)), int(m.group(2))) for x in l for m in [re.search(r"fps=([\d.]+).*draws=(\d+)", x)] if m]
     # Desenhos por quadro: o titulo e os menus ficam abaixo de 200; o mundo, acima de 400.
@@ -183,10 +185,10 @@ def measure(name):
     top = subprocess.Popen(["adb", "-s", a.serial, "shell", f"top -H -b -d {max(8, a.secs - 12)} -n 2 -p {process} -o TID,%CPU,CMD"],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if X360:
-        cmd("bench-start"); time.sleep(a.secs); cmd(f"bench-stop {name}"); time.sleep(1.5)
+        cmd("bench-start"); shown = sf_frames(a.secs); cmd(f"bench-stop {name}"); time.sleep(1.5)
         ft = [float(x) for x in sh(f"cat {EXT}/logs/bench_{name}.txt; rm -f {EXT}/logs/bench_{name}.txt").split()]
     else:
-        ft = sf_frames(a.secs)
+        ft = shown = sf_frames(a.secs)
     rows = [r.split(None, 2) for r in top.communicate(timeout=30)[0].decode("utf-8", "replace").split("TID")[-1].splitlines()[1:]]
     rows = sorted((r for r in rows if len(r) == 3 and re.fullmatch(r"[\d.]+", r[1])), key=lambda r: -float(r[1]))
     mhz = sorted(int(x) // 1000000 for x in clock.communicate(timeout=30)[0].split())
@@ -200,7 +202,8 @@ def measure(name):
     if not ft:
         sys.exit(f"{name}: sem quadros")
     summary(name, ft, perf_lines(a.secs // (5 if X360 else 1)),
-            [f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"gpu_mhz={mhz}", f"cpu:{cpu}"])
+            [f"fps_tela={1000 * len(shown) / sum(shown):.1f}" if shown else "fps_tela=-",  # quadro substituido na fila nao aparece
+             f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"gpu_mhz={mhz}", f"cpu:{cpu}"])
 
 
 def governor():
@@ -216,11 +219,18 @@ def battery():
 sh(f"am force-stop {APP}"); time.sleep(1)
 governor()
 t = time.time()
-while battery() > a.max_temp and time.time() - t < 900:  # regra da medicao: comecar com a bateria abaixo de 35 C
-    time.sleep(15)
+if battery() > a.max_temp:
+    sh("input keyevent 223")  # tela apagada esfria mais rapido
+    while battery() > a.max_temp and time.time() - t < 900:  # regra da medicao: comecar com a bateria abaixo de 35 C
+        time.sleep(15)
+# Com a tela apagada ou bloqueada o Android pausa a Activity e o jogo nem chega a carregar.
+sh("input keyevent 224; wm dismiss-keyguard"); time.sleep(2)
+if "mWakefulness=Awake" not in sh("dumpsys power | grep mWakefulness="):
+    sys.exit("a tela nao acendeu")
 if time.time() - t > 15:
     log(f"esfriou por {time.time() - t:.0f} s, bateria a {battery()} C")
 put_save()
+started = int(sh("date +%s").strip())  # relogio do aparelho, que pode estar errado
 if X360:
     cv = "\n".join(["dbz3_perf_logging = true"] + ([f"game_data_root = {a.data}"] if a.data else []) + a.set) + "\n"
     app_write(f"cat > {EXT}/cvars.txt", cv.encode())
