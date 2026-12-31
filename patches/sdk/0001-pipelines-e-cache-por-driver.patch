@@ -15,10 +15,21 @@ index 8ab3f2f0d879d42f294292f542a33e961d0e5362..ad0ebff3f44ca7d64b04b3d250b0329f
    Shader* active_vertex_shader_ = nullptr;
    Shader* active_pixel_shader_ = nullptr;
 diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
-index 10c26f97def075092aaec6f9c8b472837d23b392..42936bf47fe232b211f3c46d16df9dd87a6b1cc5 100644
+index 10c26f97def075092aaec6f9c8b472837d23b392..36c2bb0f1a11d515280524888eee1f4ad362d0aa 100644
 --- a/include/rex/graphics/vulkan/command_processor.h
 +++ b/include/rex/graphics/vulkan/command_processor.h
-@@ -904,6 +904,8 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -46,6 +46,10 @@
+ #include <rex/ui/vulkan/provider.h>
+ #include <rex/ui/vulkan/upload_buffer_pool.h>
+ 
++namespace rex::system {
++struct TilePassProfile;
++}
++
+ namespace rex::graphics::vulkan {
+ 
+ class VulkanCommandProcessor : public CommandProcessor {
+@@ -904,6 +908,8 @@ class VulkanCommandProcessor : public CommandProcessor {
    // Dark Souls Android (souls_unify_predicated_tiles): 0=normal, 1=Tile 0 unified, 2=skip Tiles 1..2.
    uint32_t souls_tile_state_ = 0;
    uint32_t souls_tile0_resolves_ = 0;
@@ -27,6 +38,17 @@ index 10c26f97def075092aaec6f9c8b472837d23b392..42936bf47fe232b211f3c46d16df9dd8
  
    // Pipeline layout of the current guest graphics pipeline.
    const PipelineLayout* current_guest_graphics_pipeline_layout_;
+@@ -911,6 +917,10 @@ class VulkanCommandProcessor : public CommandProcessor {
+       current_constant_buffer_infos_[SpirvShaderTranslator::kConstantBufferCount];
+   // Whether up-to-date data has been written to constant (uniform) buffers, and
+   // the buffer infos in current_constant_buffer_infos_ point to them.
++  // The tiling layout of this title (rex/system/title_profile.h), or null.
++  const system::TilePassProfile* SoulsTileProfile();
++  const system::TilePassProfile* souls_tile_profile_ = nullptr;
++  bool souls_tile_profile_ready_ = false;
+   uint32_t current_constant_buffers_up_to_date_;
+   VkDescriptorSet current_graphics_descriptor_sets_[SpirvShaderTranslator::kDescriptorSetCount];
+   // Whether descriptor sets in current_graphics_descriptor_sets_ point to
 diff --git a/include/rex/graphics/vulkan/compile_guard.h b/include/rex/graphics/vulkan/compile_guard.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..ac6520b59141b286dac10231ac2cf8b1d5dc40bb
@@ -282,6 +304,47 @@ index 3f5bb5c14f64bdee372b4586d35fba8549b068c8..174cce86b9a827764d9aabd15ee1073c
  // DarkSoulsAndroid (0199): time spent around the Vulkan queue (one VkQueue shared, guarded by a
  // mutex, by the command processor's submissions and the presenter's paint and present). Per
  // kind: calls, total and maximum microseconds waiting for the queue mutex ("wait") and inside the
+diff --git a/include/rex/system/title_profile.h b/include/rex/system/title_profile.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f34e988c504bf8ac28b064a9ac1c3dabc9bf20b8
+--- /dev/null
++++ b/include/rex/system/title_profile.h
+@@ -0,0 +1,35 @@
++#pragma once
++/**
++ * Bonfire: which renderer shortcuts each game may use.
++ *
++ * A shortcut that relies on the hash of one shader, on a fixed pitch or on a fixed EDRAM base was measured on one game.
++ * In any other title the same number can match by chance and hide part of the image, so a title gets only the shortcuts
++ * listed for it, and a title without a profile gets none.
++ */
++
++#include <cstdint>
++
++namespace rex::system {
++
++inline constexpr uint32_t kTitleDarkSouls = 0x4E4D083A;
++inline constexpr uint32_t kTitleDarkSouls2 = 0x465307E4;
++
++/// The predicated tiling layout of a game: the vertical tiles that become one full-width pass.
++struct TilePassProfile {
++  uint32_t pitch_2x;             // surface pitch of the tiles with 2x MSAA
++  uint32_t pitch_4x;             // same EDRAM seen as 4x MSAA (depth clear)
++  uint32_t depth_base;           // depth EDRAM base of the tiles
++  int32_t tile0_right;           // right edge of the first tile
++  int32_t tile_x[2];             // left edge of the other tiles
++  uint32_t width, height;        // the whole image
++  uint32_t unified_pitch;        // pitch of the unified pass
++  uint32_t unified_depth_base;   // depth base that the wider color no longer overlaps
++};
++
++/// nullptr when the title has no measured tiling layout.
++const TilePassProfile* TilePassProfileFor(uint32_t title_id);
++
++/// Turns off every shortcut that is not listed for the title. Call once, before the game starts.
++void ApplyTitleProfile(uint32_t title_id);
++
++}  // namespace rex::system
 diff --git a/include/rex/ui/vulkan/instance.h b/include/rex/ui/vulkan/instance.h
 index ee2de931cb3b6c96dfe8f8bf251134f0a04e18c1..c8bc52402360b10bf730ad8df23b7eef8bdbe78a 100644
 --- a/include/rex/ui/vulkan/instance.h
@@ -341,10 +404,28 @@ index 89c12894a10f3e07725970ba4eb0ae685f7d0b70..6d1182f6c18b18581688f2f3640f0548
        reader->AdvanceRead(count * sizeof(uint32_t));
        return true;
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4b234f1b8 100644
+index 1820c56ff2271e9e237191412c28cd1085d60f99..c8b7125e54cce6bb1ee540d4df528dfe13880834 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
-@@ -398,6 +398,14 @@ REXCVAR_DEFINE_BOOL(souls_unify_predicated_tiles, true, "GPU/Vulkan",
+@@ -57,6 +57,8 @@
+ #include <rex/kernel/xboxkrnl/video.h>
+ #include <rex/types.h>
+ #include <rex/memory/utils.h>
++#include <rex/system/kernel_state.h>
++#include <rex/system/title_profile.h>
+ #include <rex/ui/flags.h>
+ #include <rex/ui/vulkan/presenter.h>
+ #include <rex/ui/vulkan/util.h>
+@@ -65,7 +67,7 @@
+ REXCVAR_DEFINE_STRING(dbz3_skip_vertex_shaders, "auto", "GPU/Vulkan",
+                       "Project SwordMan: draws com estes vertex shaders (hashes do ucode, "
+                       "separados por virgula) sao saltados. O compilador da Mali cai em alguns. "
+-                      "\"auto\" = a lista conhecida so na Mali, \"\" = nenhum");
++                      "\"auto\" e \"\" = nenhum");
+ 
+ REXCVAR_DEFINE_STRING(swordman_skip_ps, "", "GPU/Vulkan",
+                       "Project SwordMan: draws com estes pixel shaders (hash do ucode em hex, "
+@@ -398,6 +400,14 @@ REXCVAR_DEFINE_BOOL(souls_unify_predicated_tiles, true, "GPU/Vulkan",
                      "into a single full-width pass (512x360), cutting 2/3 of vertex shading, "
                      "binning, draw calls, and tile resolves with identical output")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
@@ -359,7 +440,25 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4
  
  namespace rex::graphics::draw_util {
  extern thread_local uint32_t g_souls_expand_resolve_x1;
-@@ -3805,13 +3813,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
+@@ -427,7 +437,7 @@ void Dbz3PassEndsFrame() {
+   if (++dbz3_pass_ends::g_frames < 600) {
+     return;
+   }
+-  if (rex::cvar::GetFlagByName("dbz3_perf_logging") == "true" && dbz3_pass_ends::g_total) {
++  if (REXCVAR_GET(dbz3_perf_logging) && dbz3_pass_ends::g_total) {
+     std::vector<std::pair<uint64_t, std::pair<std::string, uint32_t>>> sorted;
+     for (const auto& [site, count] : dbz3_pass_ends::g_counts) sorted.push_back({count, site});
+     std::sort(sorted.rbegin(), sorted.rend());
+@@ -3749,7 +3759,7 @@ static void Dbz3LogGuestPerformanceVulkan() {
+   const double elapsed_s = std::chrono::duration<double>(now - window_start).count();
+   dbz3_gputime::Poll();
+   if (elapsed_s < 5.0) return;
+-  const bool perf_logging = rex::cvar::GetFlagByName("dbz3_perf_logging") == "true";
++  const bool perf_logging = REXCVAR_GET(dbz3_perf_logging);
+   dbz3_gputime::g_enabled.store(
+       perf_logging || dbz3_gputime::g_drs_wants_timing.load(std::memory_order_relaxed),
+       std::memory_order_relaxed);
+@@ -3805,13 +3815,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
          double(qo_max[3][1]) / 1000.0);
      REXGPU_INFO(
          "dbz3: perf fps={:.1f} frames={} window={:.2f}s max_frame_ms={:.1f} backend=vulkan "
@@ -377,7 +476,32 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4
          dbz3_gputime::TakeWindowSummary());
    }
    cp_last_window = cp_now;
-@@ -5743,19 +5754,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -3902,8 +3915,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+ 
+   {
+     const bool this_frame_skipped = dbz3_frameskip::g_skip_frame;
+-    const std::string skip_text = rex::cvar::GetFlagByName("dbz3_frameskip");
+-    const int skip = skip_text.empty() ? 0 : std::clamp(std::atoi(skip_text.c_str()), 0, 3);
++    const int skip = std::clamp(REXCVAR_GET(dbz3_frameskip), 0, 3);
+     ++dbz3_frameskip::g_counter;
+     dbz3_frameskip::g_skip_frame = skip > 0 && (dbz3_frameskip::g_counter % uint32_t(skip + 1)) != 0;
+     if (this_frame_skipped) {
+@@ -5736,6 +5748,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+                          index_buffer_info ? index_buffer_info->endianness : xenos::Endian::kNone,
+                          index_buffer_info ? index_buffer_info->guest_base : 0,
+                          index_buffer_info ? uint32_t(index_buffer_info->length) : 0,
++const system::TilePassProfile* VulkanCommandProcessor::SoulsTileProfile() {
++  if (!souls_tile_profile_ready_) {
++    souls_tile_profile_ready_ = true;
++    souls_tile_profile_ = system::TilePassProfileFor(kernel_state_->title_id());
++  }
++  return souls_tile_profile_;
++}
++
+                          active_vertex_shader(), active_pixel_shader());
+   }
+   auto draw_fail = [&](const char* stage) {
+@@ -5743,19 +5763,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      // plano (souls_async_no_placeholder). Um ERROR por draw chegava a 9 mil linhas/s de I/O na
      // thread da GPU; agora sai no maximo um resumo por segundo com a contagem.
      if (std::strcmp(stage, "configure_pipeline") == 0) {
@@ -405,18 +529,57 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4
                      uint32_t(regs.Get<reg::RB_MODECONTROL>().edram_mode));
        }
        DBZ3_DRAW_RET(false);
-@@ -6306,7 +6320,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5793,15 +5816,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+   }
+   // Project SwordMan: vertex shaders que derrubam o driver ao criar o pipeline.
+   {
+-    static const std::vector<uint64_t> skip_vs = [this]() {
++    static const std::vector<uint64_t> skip_vs = []() {
+       std::vector<uint64_t> out;
+       std::string list = REXCVAR_GET(dbz3_skip_vertex_shaders);
+       if (list == "auto") {
+-        const auto& props = GetVulkanDevice()->properties();
+-        const bool is_arm =
+-            props.vendorID == 0x13B5 || props.driverID == VK_DRIVER_ID_ARM_PROPRIETARY;
+-        // MGR no RG Cube (Mali-G57 r40p0): pipelines so de profundidade.
+-        list = is_arm ? "14C49585A680385C,4F42DA3976EE7514" : "";
++        // The automatic list was for Metal Gear Rising on the Mali-G57 r40p0 (14C49585A680385C and
++        // 4F42DA3976EE7514, depth-only pipelines). No game shipped by Bonfire needs one.
++        list.clear();
+       }
+       size_t pos = 0;
+       while (pos < list.size()) {
+@@ -6305,17 +6326,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+   // (pitch=480, 2x MSAA, color@0, depth@552: x=[0..288], [288..768], [768..1024]) into a single
    // full-width 1024x720 (pitch=1040, 2x MSAA) pass on Tile 0 and skip duplicate Tiles 1 and 2.
    bool souls_tile_clear_handled = false;
-   if (REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
+-  if (REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
 -      render_target_cache_->msaa_2x_as_1x_host()) {
++  const system::TilePassProfile* tp = SoulsTileProfile();
++  if (tp && REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
 +      (render_target_cache_->msaa_2x_as_1x_host() || REXCVAR_GET(souls_unify_without_host_2x))) {
      auto si = regs.Get<reg::RB_SURFACE_INFO>();
      const auto depth_info = regs.Get<reg::RB_DEPTH_INFO>();
      const auto color_info = regs.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[0]);
-@@ -6325,10 +6339,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+     const auto wo = regs.Get<reg::PA_SC_WINDOW_OFFSET>();
+     auto br = regs.Get<reg::PA_SC_WINDOW_SCISSOR_BR>();
+-    const bool is_tile_480 = (si.surface_pitch == 480 && si.msaa_samples == xenos::MsaaSamples::k2X &&
+-                              depth_info.depth_base == 552 && color_info.color_base == 0);
+-    const bool is_tile_240 = (si.surface_pitch == 240 && si.msaa_samples == xenos::MsaaSamples::k4X &&
+-                              depth_info.depth_base == 552 && color_info.color_base == 0);
++    const bool is_tile_480 = (si.surface_pitch == tp->pitch_2x && si.msaa_samples == xenos::MsaaSamples::k2X &&
++                              depth_info.depth_base == tp->depth_base && color_info.color_base == 0);
++    const bool is_tile_240 = (si.surface_pitch == tp->pitch_4x && si.msaa_samples == xenos::MsaaSamples::k4X &&
++                              depth_info.depth_base == tp->depth_base && color_info.color_base == 0);
+     if (souls_tile_state_ == 2) {
+       if (is_tile_480 || is_tile_240) {
+         DBZ3_DRAW_RET(true);
+@@ -6323,12 +6345,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+       souls_tile_state_ = 0;
+       souls_tile0_resolves_ = 0;
      } else if (souls_tile_state_ == 1) {
-       if (is_tile_480 && (wo.window_x_offset == -288 || wo.window_x_offset == -768)) {
+-      if (is_tile_480 && (wo.window_x_offset == -288 || wo.window_x_offset == -768)) {
++      if (is_tile_480 && (wo.window_x_offset == -tp->tile_x[0] || wo.window_x_offset == -tp->tile_x[1])) {
          souls_tile_state_ = 2;
 +        souls_count_predicated_skips_ = false;
          DBZ3_DRAW_RET(true);
@@ -427,7 +590,13 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4
          DBZ3_DRAW_RET(true);
        } else if (!is_tile_480 && !is_tile_240) {
          souls_tile_state_ = 0;
-@@ -6342,6 +6358,21 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6337,29 +6361,44 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+     } else {
+       // State 0: enter unified Tile 0 on Tile 0 color/depth clear or first Tile 0 draw.
+       if ((is_tile_480 || is_tile_240) && wo.window_x_offset == 0 && wo.window_y_offset == 0 &&
+-          (dbz3_clear_vs || (br.br_x == 288 && br.br_y == 720))) {
++          (dbz3_clear_vs || (int32_t(br.br_x) == tp->tile0_right && br.br_y == tp->height))) {
+         souls_tile_state_ = 1;
          souls_tile0_resolves_ = 0;
        }
      }
@@ -448,18 +617,91 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4
 +    }
      if (souls_tile_state_ == 1) {
        auto di = regs.Get<reg::RB_DEPTH_INFO>();
-       if (di.depth_base == 552) {
-@@ -7654,7 +7685,8 @@ bool VulkanCommandProcessor::IssueCopy() {
+-      if (di.depth_base == 552) {
+-        di.depth_base = 600;
++      if (di.depth_base == tp->depth_base) {
++        di.depth_base = tp->unified_depth_base;
+         dbz3_reg_restore.Set(XE_GPU_REG_RB_DEPTH_INFO, di.value);
+       }
+       if (is_tile_240 && dbz3_clear_vs && prim_type == xenos::PrimitiveType::kRectangleList &&
+           index_count == 3) {
+         // Tile 0 depth clear (4x pitch=240, x=0..144) -> 1x pitch=1040, stretch X by 8.0f -> 0..1024.
+         si.msaa_samples = xenos::MsaaSamples::k1X;
+-        si.surface_pitch = 1040;
++        si.surface_pitch = tp->unified_pitch;
+         auto vte = regs.Get<reg::PA_CL_VTE_CNTL>();
+         vte.vport_x_scale_ena = 1;
+         const float eight = 8.0f;
+         uint32_t eight_bits;
+         std::memcpy(&eight_bits, &eight, sizeof(eight_bits));
+-        br.br_x = 1024;
+-        br.br_y = 720;
++        br.br_x = tp->width;
++        br.br_y = tp->height;
+         dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
+         dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VTE_CNTL, vte.value);
+         dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_XSCALE, eight_bits);
+@@ -6369,14 +6408,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+                  index_count == 3) {
+         // Tile 0 color clear (2x pitch=480, x=0..288) -> 1x pitch=1040, stretch X by 4.0f -> 0..1024.
+         si.msaa_samples = xenos::MsaaSamples::k1X;
+-        si.surface_pitch = 1040;
++        si.surface_pitch = tp->unified_pitch;
+         auto vte = regs.Get<reg::PA_CL_VTE_CNTL>();
+         vte.vport_x_scale_ena = 1;
+         const float four = 4.0f;
+         uint32_t four_bits;
+         std::memcpy(&four_bits, &four, sizeof(four_bits));
+-        br.br_x = 1024;
+-        br.br_y = 720;
++        br.br_x = tp->width;
++        br.br_y = tp->height;
+         dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
+         dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VTE_CNTL, vte.value);
+         dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_XSCALE, four_bits);
+@@ -6384,15 +6423,15 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+         souls_tile_clear_handled = true;
+       } else if (is_tile_480) {
+         si.msaa_samples = xenos::MsaaSamples::k1X;
+-        si.surface_pitch = 1040;
++        si.surface_pitch = tp->unified_pitch;
+         dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
+-        if (br.br_x == 288) {
+-          br.br_x = 1024;
++        if (int32_t(br.br_x) == tp->tile0_right) {
++          br.br_x = tp->width;
+           dbz3_reg_restore.Set(XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR, br.value);
+         }
+         auto sbr = regs.Get<reg::PA_SC_SCREEN_SCISSOR_BR>();
+-        if (sbr.br_x < 1024) {
+-          sbr.br_x = 1024;
++        if (sbr.br_x < tp->width) {
++          sbr.br_x = tp->width;
+           dbz3_reg_restore.Set(XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR, sbr.value);
+         }
+       }
+@@ -7653,14 +7692,16 @@ bool VulkanCommandProcessor::IssueCopy() {
+       }
      }
    } souls_copy_restore{*register_file_};
-   if (REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
+-  if (REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
 -      render_target_cache_->msaa_2x_as_1x_host() && souls_tile_state_ != 0) {
++  const system::TilePassProfile* tp = SoulsTileProfile();
++  if (tp && REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
 +      (render_target_cache_->msaa_2x_as_1x_host() || REXCVAR_GET(souls_unify_without_host_2x)) &&
 +      souls_tile_state_ != 0) {
      auto si = register_file_->Get<reg::RB_SURFACE_INFO>();
      const auto dp = register_file_->Get<reg::RB_COPY_DEST_PITCH>();
      const auto wo = register_file_->Get<reg::PA_SC_WINDOW_OFFSET>();
-@@ -7673,6 +7705,7 @@ bool VulkanCommandProcessor::IssueCopy() {
+-    const bool is_tile_resolve = (si.surface_pitch == 480 &&
++    const bool is_tile_resolve = (si.surface_pitch == tp->pitch_2x &&
+                                   si.msaa_samples == xenos::MsaaSamples::k2X &&
+-                                  dp.copy_dest_pitch == 1024);
++                                  dp.copy_dest_pitch == tp->width);
+     if (souls_tile_state_ == 2) {
+       if (is_tile_resolve) {
+         return true;
+@@ -7673,35 +7714,37 @@ bool VulkanCommandProcessor::IssueCopy() {
          souls_tile0_resolves_ = 0;
        } else if (wo.window_x_offset != 0) {
          souls_tile_state_ = 2;
@@ -467,7 +709,37 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4
          return true;
        } else {
          // Unified Tile 0 resolve: 1x MSAA, pitch 480 -> 1040, width 288 -> 1024, depth_base 552 -> 600.
-@@ -7702,6 +7735,7 @@ bool VulkanCommandProcessor::IssueCopy() {
+         si.msaa_samples = xenos::MsaaSamples::k1X;
+-        si.surface_pitch = 1040;
++        si.surface_pitch = tp->unified_pitch;
+         register_file_->values[XE_GPU_REG_RB_SURFACE_INFO] = si.value;
+         souls_copy_restore.old_wbr = register_file_->values[XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR];
+         souls_copy_restore.old_sbr = register_file_->values[XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR];
+         souls_copy_restore.old_di = register_file_->values[XE_GPU_REG_RB_DEPTH_INFO];
+         souls_copy_restore.active = true;
+         auto di = register_file_->Get<reg::RB_DEPTH_INFO>();
+-        if (di.depth_base == 552) {
+-          di.depth_base = 600;
++        if (di.depth_base == tp->depth_base) {
++          di.depth_base = tp->unified_depth_base;
+           register_file_->values[XE_GPU_REG_RB_DEPTH_INFO] = di.value;
+         }
+         auto wbr = register_file_->Get<reg::PA_SC_WINDOW_SCISSOR_BR>();
+-        if (wbr.br_x < 1024) {
+-          wbr.br_x = 1024;
++        if (wbr.br_x < tp->width) {
++          wbr.br_x = tp->width;
+           register_file_->values[XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR] = wbr.value;
+         }
+         auto sbr = register_file_->Get<reg::PA_SC_SCREEN_SCISSOR_BR>();
+-        if (sbr.br_x < 1024) {
+-          sbr.br_x = 1024;
++        if (sbr.br_x < tp->width) {
++          sbr.br_x = tp->width;
+           register_file_->values[XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR] = sbr.value;
+         }
+-        draw_util::g_souls_expand_resolve_x1 = 1024;
++        draw_util::g_souls_expand_resolve_x1 = tp->width;
          ++souls_tile0_resolves_;
          if (souls_tile0_resolves_ >= 4) {
            souls_tile_state_ = 2;
@@ -1345,6 +1617,98 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..b004c4fb0264799b8082259244627240
    }
  }
  
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index ee67d543078bda5826f5de0546336f071c65ab5e..ef10123e0fb52b038f510f945df55343a451e30d 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -42,6 +42,10 @@
+ #include <rex/math.h>
+ #include <rex/ui/vulkan/util.h>
+ 
++REXCVAR_DECLARE(bool, dbz3_resolve_dedupe);
++REXCVAR_DECLARE(int32_t, dbz3_direct_resolve_texture);
++REXCVAR_DECLARE(bool, dbz3_direct_resolve_skip_memory);
++REXCVAR_DECLARE(bool, dbz3_render_into_texture);
+ REXCVAR_DECLARE(bool, accurate_resolve_number_formats);
+ // XenDroid Plus 231e2265f (has207/xenia-edge 2b3f0cb).
+ REXCVAR_DEFINE_BOOL(resolve_a8_selects_alpha, true, "GPU",
+@@ -1432,7 +1436,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
+   // Dragon Burst: render nativo, passo 3 - resolves repetidos ou sem leitor (dbz3_resolve_dedupe).
+   // Os que limpam o render target fazem-se sempre (e contam como mudanca dele).
+   if (resolve_info.copy_dest_extent_length &&
+-      rex::cvar::GetFlagByName("dbz3_resolve_dedupe") == "true") {
++      REXCVAR_GET(dbz3_resolve_dedupe)) {
+     const bool clears = resolve_info.IsClearingColor() || resolve_info.IsClearingDepth();
+     if (dbz3_resolve_dedupe::Resolve(resolve_info, !clears && !dbz3_capture::WantsResolveReadback())) {
+       written_address_out = 0;
+@@ -1539,7 +1543,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
+   // mesmo endereco (ou o CPU) o veriam, e no Budokai 3 ninguem le estes destinos
+   // de outra forma (logs de 2026-10-12/13).
+   if (resolve_info.copy_dest_extent_length && dbz3_step_rtt && !dbz3_capture_readback &&
+-      rex::cvar::GetFlagByName("dbz3_direct_resolve_skip_memory") == "true" &&
++      REXCVAR_GET(dbz3_direct_resolve_skip_memory) &&
+       SwordManSkipMemoryAllowed()) {
+     uint32_t dump_base, dump_row_length_used, dump_rows, dump_pitch;
+     resolve_info.GetCopyEdramTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
+@@ -5625,7 +5629,14 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+                 TextureCache::DownscaleCeil(transfer_framebuffer->host_extent.width, pct);
+             if (max_x > lim_x) max_x = lim_x;
+             if (min_y == 0) {
+-              const uint32_t lim_y = TextureCache::DownscaleCeil(max_y, pct);
++              // Bonfire (X8): Direct3D 9 clears a target in two parts, the whole 32x32 blocks as
++              // depth and the edge strips as color. Dark Souls 1 does it with 512x360: 480x352 and
++              // the strips. At 55% the strips are host rows 194...198, inside the rows of this
++              // transfer but past 55% of its 352, and were lost (a black line at the bottom of the
++              // picture at every scale below 100%; blue on issue #24). So up to a block more.
++              constexpr uint32_t kClearBlock = 32;
++              const uint32_t lim_y =
++                  TextureCache::DownscaleCeil(max_y + kClearBlock * sy, pct);
+               if (max_y > lim_y) max_y = lim_y;
+             }
+           }
+@@ -7280,8 +7291,7 @@ bool VulkanRenderTargetCache::SwordManSkipMemoryAllowed() const {
+ bool VulkanRenderTargetCache::Dbz3TryResolveToTexture(const draw_util::ResolveInfo& resolve_info,
+                                                       VulkanTextureCache& texture_cache,
+                                                       bool skip_memory) {
+-  const std::string mode_text = rex::cvar::GetFlagByName("dbz3_direct_resolve_texture");
+-  const int mode = mode_text.empty() ? 0 : std::atoi(mode_text.c_str());
++  const int32_t mode = REXCVAR_GET(dbz3_direct_resolve_texture);
+   if (mode <= 0 || GetPath() != Path::kHostRenderTargets) {
+     return false;
+   }
+@@ -9108,8 +9118,7 @@ void End(VulkanTextureCache& texture_cache) {
+ 
+ // A troca R/B que o resolve faria (como em Dbz3DirectResolve: modo 2 inverte, para testes).
+ bool ResolveSwaps(const draw_util::ResolveInfo& ri) {
+-  const std::string mode_text = rex::cvar::GetFlagByName("dbz3_direct_resolve_texture");
+-  const bool mode2 = !mode_text.empty() && std::atoi(mode_text.c_str()) == 2;
++  const bool mode2 = REXCVAR_GET(dbz3_direct_resolve_texture) == 2;
+   return (ri.copy_dest_info.copy_dest_swap != 0) != mode2;
+ }
+ 
+@@ -9219,11 +9228,10 @@ bool VulkanRenderTargetCache::Dbz3RitServeStale(VulkanTextureCache& texture_cach
+   };
+   if (!REXCVAR_GET(dbz3_rit_serve_resolves)) return fail(0);
+   if (!g_stale_clean) return fail(1);
+-  if (rex::cvar::GetFlagByName("dbz3_direct_resolve_skip_memory") != "true" ||
++  if (!REXCVAR_GET(dbz3_direct_resolve_skip_memory) ||
+       !SwordManSkipMemoryAllowed() ||
+       !Dbz3NativeStepOn(kDbz3StepResolveToTexture) || dbz3_capture::WantsResolveReadback() ||
+-      rex::cvar::GetFlagByName("dbz3_direct_resolve_texture").empty() ||
+-      std::atoi(rex::cvar::GetFlagByName("dbz3_direct_resolve_texture").c_str()) <= 0) {
++      REXCVAR_GET(dbz3_direct_resolve_texture) <= 0) {
+     return fail(0);
+   }
+   // O mesmo retangulo, formato, endian e troca R/B do resolve que fechou o passe: o destino
+@@ -9378,7 +9386,7 @@ VkImageView VulkanRenderTargetCache::Dbz3RitBegin(VulkanTextureCache& texture_ca
+     }
+   }
+   if (g_active || !signature || !Dbz3NativeStepOn(kDbz3StepRenderIntoTexture) ||
+-      rex::cvar::GetFlagByName("dbz3_render_into_texture") != "true" ||
++      !REXCVAR_GET(dbz3_render_into_texture) ||
+       dbz3_capture::WantsResolveReadback()) {
+     return VK_NULL_HANDLE;
+   }
 diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
 index c25341da5a1f7d38aac9745f3c06889bd1f5accc..f98d4168d94590840eb6af2b08ccd31660fd460b 100644
 --- a/src/graphics/vulkan/shader.cpp
@@ -1358,6 +1722,172 @@ index c25341da5a1f7d38aac9745f3c06889bd1f5accc..f98d4168d94590840eb6af2b08ccd316
        translated_binary().size() % 4 == 0) {
      relaxed.resize(translated_binary().size() / 4);
      std::memcpy(relaxed.data(), translated_binary().data(), translated_binary().size());
+diff --git a/src/graphics/vulkan/texture_cache.cpp b/src/graphics/vulkan/texture_cache.cpp
+index 05e0c768fe510cd7e0ff2419258b972123d1a117..dcf4eafbe64cf340bbfc37f5c2c9a1a59374cabb 100644
+--- a/src/graphics/vulkan/texture_cache.cpp
++++ b/src/graphics/vulkan/texture_cache.cpp
+@@ -42,6 +42,8 @@
+ #include <rex/ui/vulkan/ui_samplers.h>
+ #include <rex/ui/vulkan/util.h>
+ 
++REXCVAR_DECLARE(int32_t, dbz3_direct_resolve_texture);
++REXCVAR_DECLARE(bool, dbz3_direct_resolve_draw);
+ REXCVAR_DEFINE_BOOL(non_seamless_cube_map, false, "GPU", "Use non-seamless cube map sampling");
+ REXCVAR_DEFINE_BOOL(dbz3_resolve_early_transition, true, "GPU",
+                     "DBZ3: a textura resolvida passa logo para leitura no fim do resolve "
+@@ -1544,8 +1546,7 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+         formats[0] == VK_FORMAT_R32_SFLOAT) ||
+        // Dragon Burst: profundidade linear do Burst Limit (render nativo, passo 2).
+        (key.format == xenos::TextureFormat::k_32_FLOAT && formats[0] == VK_FORMAT_R32_SFLOAT))) {
+-    const std::string mode_text = rex::cvar::GetFlagByName("dbz3_direct_resolve_texture");
+-    if (!mode_text.empty() && std::atoi(mode_text.c_str()) > 0) {
++    if (REXCVAR_GET(dbz3_direct_resolve_texture) > 0) {
+       const ui::vulkan::VulkanInstance::Functions& ifn =
+           vulkan_device->vulkan_instance()->functions();
+       VkFormatProperties format_properties;
+@@ -1594,7 +1595,7 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+   if (!dbz3_renderable && !is_3d && key.dimension == xenos::DataDimension::k2DOrStacked &&
+       key.tiled && dbz3_plain_or_downscaled && key.mip_max_level == 0 &&
+       depth_or_array_size == 1 &&
+-      (dbz3_rit_textures || rex::cvar::GetFlagByName("dbz3_direct_resolve_draw") == "true")) {
++      (dbz3_rit_textures || REXCVAR_GET(dbz3_direct_resolve_draw))) {
+     const ui::vulkan::VulkanInstance::Functions& ifn =
+         vulkan_device->vulkan_instance()->functions();
+     auto color_ok = [&](VkFormat f) {
+diff --git a/src/system/CMakeLists.txt b/src/system/CMakeLists.txt
+index 0c720f39c93cf40d993b43958498729aec7c140a..7fffbc5d1eeaf4a24d0429a9c57d63f85c8e7f80 100644
+--- a/src/system/CMakeLists.txt
++++ b/src/system/CMakeLists.txt
+@@ -4,6 +4,7 @@ set(REXSYSTEM_SOURCES
+     achievement_manager.cpp
+     achievements.cpp
+     kernel_state.cpp
++    title_profile.cpp
+     xmemory.cpp
+     kernel_module.cpp
+     user_module.cpp
+diff --git a/src/system/runtime.cpp b/src/system/runtime.cpp
+index 25c2a233f36028706edd6e6259acd7817598ca38..2221f8c65a7bcf1eda3ade3adc9935232451bfeb 100644
+--- a/src/system/runtime.cpp
++++ b/src/system/runtime.cpp
+@@ -24,6 +24,7 @@
+ #include <rex/system/export_resolver.h>
+ #include <rex/system/kernel_state.h>
+ #include <rex/system/function_dispatcher.h>
++#include <rex/system/title_profile.h>
+ #include <rex/system/user_module.h>
+ #include <rex/system/xmemory.h>
+ #include <rex/system/xthread.h>
+@@ -430,6 +431,7 @@ X_STATUS Runtime::LoadXexImage(const std::string_view module_path) {
+   }
+ 
+   kernel_state_->SetExecutableModule(module);
++  system::ApplyTitleProfile(kernel_state_->title_id());
+   REXSYS_DEBUG("  XEX image loaded successfully");
+   return X_STATUS_SUCCESS;
+ }
+diff --git a/src/system/title_profile.cpp b/src/system/title_profile.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e0724d9e636be4f7f6cda6596afeaff613fdf4d
+--- /dev/null
++++ b/src/system/title_profile.cpp
+@@ -0,0 +1,96 @@
++#include <rex/system/title_profile.h>
++
++#include <rex/cvar.h>
++#include <rex/logging.h>
++
++#include <algorithm>
++#include <string>
++
++namespace rex::system {
++namespace {
++
++constexpr uint32_t kSouls[] = {kTitleDarkSouls, kTitleDarkSouls2};
++constexpr uint32_t kDs1[] = {kTitleDarkSouls};
++constexpr uint32_t kDs2[] = {kTitleDarkSouls2};
++
++struct Shortcut {
++  const char* name;
++  const char* off;
++  const uint32_t* titles;  // nullptr: made for a game that Bonfire does not ship
++  size_t title_count;
++};
++
++template <size_t N>
++constexpr Shortcut For(const uint32_t (&titles)[N], const char* name, const char* off = "false") {
++  return {name, off, titles, N};
++}
++constexpr Shortcut Nobody(const char* name, const char* off = "false") {
++  return {name, off, nullptr, 0};
++}
++
++constexpr Shortcut kShortcuts[] = {
++    // Direct render targets and direct resolves: they skip EDRAM and guest memory copies that these games never read.
++    For(kSouls, "dbz3_rt_direct"),
++    For(kSouls, "dbz3_direct_resolve_texture", "0"),
++    For(kSouls, "dbz3_direct_resolve_skip_memory"),
++    For(kSouls, "dbz3_direct_resolve_draw"),
++    For(kSouls, "dbz3_render_into_texture"),
++    For(kSouls, "dbz3_resolve_dedupe"),
++    For(kSouls, "dbz3_clear_to_1x"),
++    For(kSouls, "dbz3_discard_full_overwrite"),
++    For(kSouls, "swordman_skip_memory_turnip"),
++    For(kSouls, "souls_host_2x_as_1x"),
++    For(kSouls, "souls_fast_memexport_copy"),
++    For(kDs1, "souls_unify_predicated_tiles"),
++    For(kDs1, "souls_unify_without_host_2x"),
++    For(kDs2, "dbz3_rt_dc_base0_to_pitch16"),
++    // Hashes of the Budokai HD Collection, of Burst Limit and of Metal Gear Rising.
++    Nobody("dbz3_bl_native_present"),
++    Nobody("dbz3_bl_native_linear_depth"),
++    Nobody("dbz3_bl_native_post_lite"),
++    Nobody("dbz3_bl_native_contour"),
++    Nobody("dbz3_bl_native_downsample"),
++    Nobody("dbz3_bl_native_blur"),
++    Nobody("dbz3_bl_native_glow_composite"),
++    Nobody("dbz3_skip_depth_restore"),
++    Nobody("dbz3_skip_msaa_prepass"),
++    Nobody("dbz3_rt_restore_shaders", ""),
++    Nobody("dbz3_rt_dc_base0_to_pitch13"),
++};
++
++}  // namespace
++
++const TilePassProfile* TilePassProfileFor(uint32_t title_id) {
++  // Dark Souls: x = [0, 288), [288, 768) and [768, 1024) of a 1024x720 image.
++  static constexpr TilePassProfile kDarkSouls = {
++      .pitch_2x = 480,
++      .pitch_4x = 240,
++      .depth_base = 552,
++      .tile0_right = 288,
++      .tile_x = {288, 768},
++      .width = 1024,
++      .height = 720,
++      .unified_pitch = 1040,
++      .unified_depth_base = 600,
++  };
++  return title_id == kTitleDarkSouls ? &kDarkSouls : nullptr;
++}
++
++void ApplyTitleProfile(uint32_t title_id) {
++  std::string turned_off;
++  for (const Shortcut& s : kShortcuts) {
++    if (std::find(s.titles, s.titles + s.title_count, title_id) != s.titles + s.title_count) {
++      continue;
++    }
++    const std::string current = cvar::GetFlagByName(s.name);
++    if (current == s.off || current.empty() || !cvar::SetFlagByName(s.name, s.off)) {
++      continue;
++    }
++    turned_off += turned_off.empty() ? s.name : std::string(", ") + s.name;
++  }
++  const bool known = std::find(std::begin(kSouls), std::end(kSouls), title_id) != std::end(kSouls);
++  REXSYS_INFO("title profile {:08X}: {}{}{}", title_id, known ? "known" : "none, every shortcut is off",
++              turned_off.empty() ? "" : "; turned off: ", turned_off);
++}
++
++}  // namespace rex::system
 diff --git a/src/ui/overlay/debug_overlay.cpp b/src/ui/overlay/debug_overlay.cpp
 index 309702d10c214843b15da1c2212f8eef1cb0e5fa..0f708c0176cc0639532b2ec3def9cadc80c8a78d 100644
 --- a/src/ui/overlay/debug_overlay.cpp
