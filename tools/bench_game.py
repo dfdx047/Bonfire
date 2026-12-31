@@ -2,7 +2,10 @@
 """Medicao do DS1 e do DS2 de Xbox 360 e do DS1 PC no aparelho, com build de debug.
 
 Uso: python3 tools/bench_game.py <serial> <ds1|ds2|ds1_pc> <nome> [--save PASTA] [--secs 60] [--rounds 1] [--set 'cvar=valor']
-                                 [--env 'VAR=valor'] [--keep]
+                                 [--env 'VAR=valor'] [--keep] [--cold [PASTA]] [--settle 20]
+
+--cold guarda o cache de shaders e pipelines do aparelho, abre o jogo sem ele (ou so com os arquivos da PASTA no lugar) e devolve
+o original no fim. Com --settle 0 a medicao pega os engasgos da entrada no mundo.
 
 Repoe o save, abre o jogo pelo adb, chega ao mundo pelo comando, espera assentar e mede. Cada rodada escreve uma linha em
 build/lab/bench/jogos.tsv e uma captura <nome>_rN.png. Tempo por quadro: 360 pelo VdSwap (bench-start do AutoPilot), DS1 PC pelo
@@ -29,6 +32,7 @@ p.add_argument("--set", action="append", default=[]); p.add_argument("--env", de
 p.add_argument("--data", help="ds1/ds2: pasta dos arquivos do jogo, se nao for a do app")
 p.add_argument("--keep", action="store_true"); p.add_argument("--timeout", type=int, default=330)
 p.add_argument("--max-temp", type=float, default=34.0)
+p.add_argument("--cold", nargs="?", const="", default=None); p.add_argument("--settle", type=int, default=20)
 a = p.parse_args()
 os.makedirs(OUT, exist_ok=True)
 X360 = a.game != "ds1_pc"
@@ -163,7 +167,7 @@ def summary(name, ft, perf, extra):
             f"p50={q(.5):.1f}", f"p95={q(.95):.1f}", f"p99={q(.99):.1f}", f"max={s[-1]:.0f}",
             f">50ms={sum(x > 50 for x in ft)}"]
     if X360:
-        cols += [f"gpu_ms={avg(num(r'gpu_ms avg=([0-9.]+)'))}", f"falhos={avg(num(r'pipelines_falhos=([0-9]+)'))}"]
+        cols += [f"imagens_novas={avg(num(r'imagens_novas=([0-9.]+)'))}", f"gpu_ms={avg(num(r'gpu_ms avg=([0-9.]+)'))}", f"falhos={avg(num(r'pipelines_falhos=([0-9]+)'))}"]
     else:
         cols += [f"fps_jogo={avg(num(r'fps=([0-9.]+)'))}", f"cpu_ms={avg(num(r'work.=([0-9.]+)'))}",
                  f"present_ms={avg(num(r'present=([0-9.]+)'))}"]
@@ -216,8 +220,16 @@ def battery():
     return int(m.group(1)) / 10 if m else 0
 
 
+def cache_back():
+    """O cache guardado por uma rodada --cold, desta vez ou de uma que caiu no meio."""
+    c = f"{EXT}/{a.game}/cache"
+    sh(as_app(f"[ -d {c}/shaders.keep ] && rm -rf {c}/shaders && mv {c}/shaders.keep {c}/shaders"))
+
+
 sh(f"am force-stop {APP}"); time.sleep(1)
+sh(f"rm -f {EXT}/gpu_lost_*.txt")  # senao a rodada abre no perfil conservador (R4)
 governor()
+cache_back()
 t = time.time()
 if battery() > a.max_temp:
     sh("input keyevent 223")  # tela apagada esfria mais rapido
@@ -230,6 +242,20 @@ if "mWakefulness=Awake" not in sh("dumpsys power | grep mWakefulness="):
 if time.time() - t > 15:
     log(f"esfriou por {time.time() - t:.0f} s, bateria a {battery()} C")
 put_save()
+if a.cold is not None:
+    c = f"{EXT}/{a.game}/cache"
+    sh(as_app(f"mv {c}/shaders {c}/shaders.keep; mkdir -p {c}/shaders/shareable"))
+    if sh(f"ls {c}/shaders/shareable {c}/shaders").split("shaders:")[-1].split() != ["shareable"]:
+        sys.exit("o cache nao saiu do lugar")
+    for f in sorted(os.listdir(a.cold)) if a.cold else []:
+        data = open(os.path.join(a.cold, f), "rb").read()
+        app_write(f"cat > {c}/shaders/shareable/{f}", data)
+        for _ in range(20):
+            if hashlib.md5(data).hexdigest() in sh(f"md5sum {c}/shaders/shareable/{f}"):
+                break
+            time.sleep(0.5)
+        else:
+            sys.exit(f"{f} nao chegou inteiro")
 started = int(sh("date +%s").strip())  # relogio do aparelho, que pode estar errado
 if X360:
     cv = "\n".join(["dbz3_perf_logging = true"] + ([f"game_data_root = {a.data}"] if a.data else []) + a.set) + "\n"
@@ -257,8 +283,8 @@ while True:
         sys.exit(f"nao entrou no jogo ({why}); ver {a.name}_falha.png")
     press("START" if step % 4 == 0 else "A", 4)
     step += 1
-log(f"no mundo em {time.time() - t0:.0f} s ({why}); assentando 20 s")
-time.sleep(20)
+log(f"no mundo em {time.time() - t0:.0f} s ({why}); assentando {a.settle} s")
+time.sleep(a.settle)
 for r in range(1, a.rounds + 1):
     measure(f"{a.name}_r{r}")
 with open(os.path.join(OUT, a.name + ".log"), "wb") as f:  # para conferir ou recalcular depois
@@ -266,5 +292,7 @@ with open(os.path.join(OUT, a.name + ".log"), "wb") as f:  # para conferir ou re
 if not a.keep:
     sh(f"am force-stop {APP}")
     governor()
+if a.cold is not None and not a.keep:
+    cache_back()
 if X360:
     sh(f"rm -f {EXT}/cvars.txt")
