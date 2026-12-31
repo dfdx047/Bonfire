@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // Ícones locais das conquistas: o jogo costuma guardar a imagem de cada conquista numa pasta dele, que o app
 // Station-Z não consegue ler (Android 11+). Esta classe acha, no arquivo de conquistas, a imagem local de cada
 // uma (`imagem_local`, ou `imagem` quando não é link https; caminho absoluto ou relativo à pasta do JSON) e monta um

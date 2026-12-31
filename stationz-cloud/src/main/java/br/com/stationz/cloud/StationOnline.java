@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // A sala online do Station-Z para o jogo (docs/ONLINE_SALAS.md do Station-Z): quando a pessoa entra numa sala pelo
 // app e abre o jogo, o app já ligou a LAN virtual (VPN 10.144.0.0/24) com os amigos. Esta classe pergunta ao app em
 // que sala o celular está, para o jogo procurar a partida direto nos IPs dos outros membros, sem a pessoa digitar

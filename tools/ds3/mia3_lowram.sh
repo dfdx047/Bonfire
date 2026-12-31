@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # Configura o DS3 Recomp (com.lazaer.ds3, v0.2, APK debuggable) para um aparelho Adreno 6xx com pouca RAM (medido no
 # Xiaomi Mi A3: Snapdragon 665, Adreno 610 + Turnip, 3,6 GB, zram de 3 GB). Medições e limites: reports/12, "Mi A3".
 #

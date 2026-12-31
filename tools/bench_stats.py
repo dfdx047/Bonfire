@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 """Resumo de uma medicao do tools/bench.sh (uma linha TSV, tambem impressa no terminal).
 
 Entradas: <frames.txt> <jogo.log> <top> <nome> <cenario> <hora_inicio> <hora_fim> (relogio do aparelho).

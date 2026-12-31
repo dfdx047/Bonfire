@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // Estado de controle do jogador no DS1 PC (PTDE), para a troca automatica A·MENU <-> COMB do overlay de toque.
 //
 // Espelho, para o DARKSOULS.exe (x86 32-bit, little-endian), do ProbeDs1State da versao Xbox

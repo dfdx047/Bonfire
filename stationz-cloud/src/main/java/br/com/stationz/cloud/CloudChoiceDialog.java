@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // A pergunta "qual save usar?" no visual do Station-Z: cartão escuro com o raio do app (14), a arte larga do jogo no
 // topo escurecendo até a cor do cartão, o logo do jogo centralizado por cima, o título, a pergunta e duas opções
 // grandes (a da nuvem com contorno roxo), cada uma com a data e o aparelho embaixo. Desenhada em código (a

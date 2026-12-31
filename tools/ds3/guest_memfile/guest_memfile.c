@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // guest_memfile: LD_PRELOAD do bb-probe do DS3 Recomp (v0.2) que troca o memfd da memória do jogo
 // ("bb-guest-memory") por um arquivo sem nome (O_TMPFILE) em $BB_GUEST_MEMORY_DIR.
 //

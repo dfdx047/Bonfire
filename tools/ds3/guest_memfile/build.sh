@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # Compila libguest_memfile.so (arm64, API 30) com o NDK r29. Saída: build/lab/ds3/guest_memfile/libguest_memfile.so
 set -euo pipefail
 cd -- "$(dirname -- "$0")/../../.."

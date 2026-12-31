@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // Entrada do jogo: antes de o jogo ler o save, pergunta ao Station-Z se há um save na nuvem diferente do
 // celular e, se houver, mostra a pergunta "qual save usar" (o dono pediu "sempre perguntar").
 // Dois jeitos de usar:

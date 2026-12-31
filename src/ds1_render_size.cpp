@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // DS1: resolucao de render do proprio jogo (ds1_render_height, por exemplo 540 = tela 960x540).
 // RASCUNHO, nao testado e fora do CMakeLists. Modelado em ds2_render_size.cpp. Enderecos do default.xex
 // (USA, Rev 1, SHA-1 50a6d16f...).
