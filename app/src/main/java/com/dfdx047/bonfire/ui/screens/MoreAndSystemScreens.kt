@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +94,7 @@ fun MoreScreen(goTo: (SettingsTab) -> Unit) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        MoreEntry(SettingsTab.SAVES, stringResource(R.string.more_saves_sub), goTo)
         MoreEntry(SettingsTab.SYSTEM, stringResource(R.string.more_system_sub), goTo)
         MoreEntry(SettingsTab.DEBUG, stringResource(R.string.more_debug_sub), goTo)
         MoreEntry(SettingsTab.ABOUT, stringResource(R.string.more_about_sub), goTo)
@@ -129,18 +131,10 @@ private fun MoreEntry(tab: SettingsTab, subtitle: String, goTo: (SettingsTab) ->
 fun SystemScreen(vm: LauncherViewModel) {
     val context = LocalContext.current
     val game = vm.selectedGame
-    val saveCount = vm.saveCounts[game] ?: 0
-
-    val exportSaves = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) vm.exportSaves(context, uri)
-    }
-    val importSaves = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.restoreSaves(context, uri)
-    }
     val saveLogs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) vm.saveLogsTo(context, uri)
     }
-    var pendingSoundSlot by remember { mutableStateOf<LauncherSoundSlot?>(null) }
+    var pendingSoundSlot by rememberSaveable { mutableStateOf<LauncherSoundSlot?>(null) }
     val pickSound = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val slot = pendingSoundSlot
         pendingSoundSlot = null
@@ -266,36 +260,6 @@ fun SystemScreen(vm: LauncherViewModel) {
                 },
                 onReset = { vm.resetLauncherSound(context, LauncherSoundSlot.ENTER_GAME) },
             )
-        }
-
-        SectionCard(
-            stringResource(R.string.saves_title, game.displayName),
-            Icons.Filled.Save,
-            subtitle = stringResource(R.string.saves_sub),
-        ) {
-            StatusLine(
-                if (saveCount > 0) stringResource(R.string.saves_found, saveCount)
-                else stringResource(R.string.saves_none, game.displayName),
-                if (saveCount > 0) Level.OK else Level.INFO,
-            )
-            ButtonRow {
-                FilledTonalButton(
-                    onClick = { exportSaves.launch(SaveManager.suggestedName(game)) },
-                    enabled = saveCount > 0 && vm.busy == null,
-                ) {
-                    Icon(Icons.Filled.Download, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.saves_export))
-                }
-                OutlinedButton(
-                    onClick = { importSaves.launch(arrayOf("application/zip", "*/*")) },
-                    enabled = vm.busy == null,
-                ) {
-                    Icon(Icons.Filled.Restore, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.saves_import))
-                }
-            }
         }
 
         SectionCard(
@@ -517,7 +481,7 @@ fun DebugScreen(vm: LauncherViewModel) {
 @Composable
 fun AboutScreen(vm: LauncherViewModel) {
     val context = LocalContext.current
-    fun open(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    fun open(url: String) = vm.openLink(context, url)
 
     Column(
         Modifier

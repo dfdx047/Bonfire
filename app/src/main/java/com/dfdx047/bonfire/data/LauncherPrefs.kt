@@ -31,6 +31,15 @@ class LauncherPrefs(context: Context) {
         get() = SoulsGame.byId(prefs.getString(KEY_SELECTED_GAME, null))
         set(v) = prefs.edit().putString(KEY_SELECTED_GAME, v.id).apply()
 
+    /** Pasta (SAF) que a pessoa escolheu para os saves de cada jogo, e se ela recebe uma copia ao sair dele. */
+    fun saveFolder(game: SoulsGame): String? = prefs.getString("save_folder_${game.id}", null)
+    fun setSaveFolder(game: SoulsGame, uri: String?) =
+        prefs.edit().putString("save_folder_${game.id}", uri).remove("save_folder_print_${game.id}").apply()
+    fun saveFolderAuto(game: SoulsGame): Boolean = prefs.getBoolean("save_folder_auto_${game.id}", false)
+    fun setSaveFolderAuto(game: SoulsGame, on: Boolean) = prefs.edit().putBoolean("save_folder_auto_${game.id}", on).apply()
+    fun saveFolderPrint(game: SoulsGame): String? = prefs.getString("save_folder_print_${game.id}", null)
+    fun setSaveFolderPrint(game: SoulsGame, print: String) = prefs.edit().putString("save_folder_print_${game.id}", print).apply()
+
     var themeMode: ThemeMode
         get() = enumByKey(prefs.getString(KEY_THEME, null), ThemeMode.BONFIRE) { it.key }
         set(v) = prefs.edit().putString(KEY_THEME, v.key).apply()
