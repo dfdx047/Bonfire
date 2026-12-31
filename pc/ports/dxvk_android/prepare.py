@@ -538,4 +538,21 @@ replace("src/dxvk/dxvk_context.cpp", '''  void DxvkContext::beginRecording(const
     }
     m_cmd = cmdList;''')
 
+# Clear() with an empty rectangle: Dark Souls clears two letterbox bars that have no height at 16:9. Windows ignores them;
+# DXVK 1.9.2 passed the zero height on to Vulkan, which forbids it, and the Qualcomm driver then wiped the scene drawn
+# just before in about 6 of 10 launches (black screen with sound). Same checks as DXVK 2.7.1 (zlib license).
+replace("src/d3d9/d3d9_device.cpp", '''    // This becomes pretty unreadable in one singular if statement...
+    if (Count) {''', '''    if (extent.width == 0 || extent.height == 0)
+      return D3D_OK;
+
+    // This becomes pretty unreadable in one singular if statement...
+    if (Count) {''')
+replace("src/d3d9/d3d9_device.cpp", '''        VkExtent3D rectExtent = {
+          std::min<uint32_t>(pRects[i].x2, offset.x + extent.width)  - rectOffset.x,''', '''        if (std::min<int32_t>(pRects[i].x2, offset.x + extent.width) <= rectOffset.x
+         || std::min<int32_t>(pRects[i].y2, offset.y + extent.height) <= rectOffset.y)
+          continue;
+
+        VkExtent3D rectExtent = {
+          std::min<uint32_t>(pRects[i].x2, offset.x + extent.width)  - rectOffset.x,''')
+
 (args.output / "ANDROID_PREPARE_SHA256").write_text(hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest() + "\n", encoding="ascii")
