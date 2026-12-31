@@ -886,3 +886,10 @@ O replay do PC deixava a memória do guest em `/dev/shm` quando era morto. Só a
 - Achado no caminho: no RG Cube os títulos "II" e "III" do launcher apareciam cortados; no RP5 em pé, "Sair" também. Corrigidos.
 - Fase 5: piso do DS3 no Mi A3 = 147 ms. Aviso no launcher em vez de bloqueio, por ser a opção que não tira nada de ninguém.
 - `bench_ds3.py` conta a cena de abertura como mundo: ignore as primeiras janelas e olhe os desenhos por quadro.
+
+### ReNut no DS1 e no DS2 (31/12, noite), branch `dev/bonfire-0.6.4`
+- Resultado, medidas, defeitos e o que foi descartado: `reports/17-estudo-renut.md`. Ganha só no DS2 (RP5 e RG Cube); perde no Mi A3.
+- Decisão conservadora: segue desligado por padrão e fora do Release, porque os shaders traduzidos são dados do jogo.
+- Lição: a bancada mede FPS mesmo com a cena preta. Olhar a captura de cada rodada antes de anotar o número.
+- `external/renut` fica fora do git: `patches/renut/0070` a `0072` são refeitos com `build/lab/renut/patches.sh`.
+- Aparelhos devolvidos: saves originais por MD5 e `Bonfire-v0.6.3-candidato` instalado no RP5, no Mi A3 e no RG Cube.

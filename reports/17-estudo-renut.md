@@ -1,13 +1,53 @@
 # Estudo: ReNut para o Dark Souls 1 e 2 de Xbox 360
 
 Pergunta: o renderizador nativo do Zandatsu (ReNut, `mgr-nx-deko`, GPL-3.0) serve para o Dark Souls, e a que custo?
-Nada foi migrado. Os números abaixo saem do código recompilado dos três jogos e dos shaders do disco.
 
-## Resultado
+## Resultado (31/12/2026)
 
-O caminho é viável e o trabalho de achar funções está praticamente resolvido. O que falta é ligar o motor e tratar as
-tiles, que o Metal Gear não usa. **O protótipo da tela de título ainda não foi feito**, então não há FPS nem imagem para
-decidir a migração.
+Os dois jogos rodam no renderizador nativo no RP5, no Mi A3 e no RG Cube, com a mesma imagem do atual na cena medida. Ele só
+compensa no **DS2, no RP5 e no RG Cube**. No Mi A3 é mais lento nos dois jogos, e no DS1 não traz FPS em nenhum aparelho.
+
+Mesmo APK, mesma cena, 60 s por rodada, uma rodada de cada:
+
+| Aparelho | Jogo | Atual (Xenos) | Nativo (ReNut) |
+|---|---|---|---|
+| RP5, 720p | DS2 | 53,2 FPS, GPU 18,0 ms | **59,0 FPS**, GPU 15,0 ms |
+| RP5, 720p | DS1 | 30,0 FPS, GPU 13,7 ms | 30,0 FPS, **GPU 31,2 ms** (sem folga) |
+| RG Cube, 360p | DS2 | 23,7 FPS, GPU 41,8 ms | **30,0 FPS** (no limite do jogo), GPU 32,9 ms |
+| RG Cube, 360p | DS1 | 30,0 FPS, GPU 26,5 ms | 30,0 FPS, GPU 26,5 ms |
+| Mi A3, 360p | DS2 | **22,2 FPS** | 19,4 FPS |
+| Mi A3, 360p | DS1 | **30,0 passos**, 15,0 imagens novas | 27,5 passos, 13,7 imagens novas |
+
+Memória do processo menor no nativo em todos os casos: cerca de 1 GB a menos no RG Cube, 130 a 260 MB nos outros dois.
+O tempo de GPU do Xenos e o do nativo vêm de medidores diferentes; servem de ordem de grandeza, o FPS é a comparação direta.
+
+O que **não** foi verificado: outras áreas além da cena de cada save, partículas e efeitos em combate, vídeos, sessões longas
+e aparelhos fora desses três. Na Adreno, o nativo depende do Turnip (ver "Histórico").
+
+### Defeitos achados e corrigidos
+
+| Defeito | Causa |
+|---|---|
+| DS2 com a cena preta a 360p | O jogo mede a luz numa superfície de 1×1. A 0,5x o desenho cobria meio pixel e nada era escrito. Superfícies de até 64 pixels ficam no tamanho do console |
+| DS1 mostrava a tela de carregamento no meio da cena | No passo que não desenha, o jogo troca para um buffer que o nativo nunca escreve. Agora vale a imagem que já está na tela |
+| DS1 a 20 passos/s no Mi A3 | Aquela imagem repetida era apresentada de novo, e o Android segura a chamada até a GPU acabar o quadro anterior. Sem ela: 27,4, e quadros acima de 50 ms de 406 para 2 em 40 s |
+| GPU do Adreno 610 travava no DS1 | Pontos expandidos por geometry shader. O vertex shader faz os quatro cantos |
+| Luz errada no DS2 | Expoente das texturas (`exp_adjust`) ignorado |
+
+As medidas anteriores do DS2 nativo no Mi A3 e no RG Cube a 360p não valem: a cena estava preta.
+
+### Tentado e descartado
+
+- Três quadros em voo e apresentação em linha própria: nenhum ganho no DS1 do Mi A3 (27,5 nos quatro arranjos), ~180 MB a mais.
+- FP16 nos shaders de pixel (X360-0473): 1 a 2% de ganho, e o personagem ficou escuro no RP5.
+
+### Em aberto
+
+- O custo de GPU do DS1 nativo na Adreno, cerca do dobro do atual no RP5. O gasto está espalhado pelos shaders de pixel da cena.
+- Como distribuir: os shaders traduzidos saem do disco do jogo e não podem ir no APK público. Seria preciso traduzir no
+  aparelho. Até lá o nativo é uma opção de compilação (`-Pds.renut=true`), e o build Release a recusa.
+
+O restante deste arquivo é o estudo feito antes da migração.
 
 ## Direct3D do XDK
 
@@ -78,7 +118,7 @@ O motor tem cerca de 35 mil linhas, das quais a parte presa ao jogo é pequena:
 5. Validar a imagem cena a cena. É a parte maior e sem previsão: sombras, neblina, luz e partículas do Dark Souls nunca
    passaram por esse renderizador.
 
-Ganho a esperar, pelo que o Zandatsu mediu no RG Cube: GPU 2,4 vezes mais rápida, mas só 20% mais FPS porque a CPU virou o
+(Previsão anterior à medida; o resultado no Mi A3 foi o contrário.) Ganho a esperar, pelo que o Zandatsu mediu no RG Cube: GPU 2,4 vezes mais rápida, mas só 20% mais FPS porque a CPU virou o
 limite. Pela mesma conta, quem mais deve ganhar é o
 Mi A3, onde a GPU é o gargalo; isso é expectativa, não medida.
 
@@ -87,7 +127,7 @@ Mi A3, onde a GPU é o gargalo; isso é expectativa, não medida.
 Os scripts são de laboratório e ficam fora do git, em `build/lab/renut/` (`match.py`, `hooks.py`, `imm.py`, `offs.py`,
 `dump.py`, `dump2.py`). A ideia de comparar pela forma vem de `tools/d3d_match.py` do `mgr-nx-deko`.
 
-## Primeira execução em aparelho (2026-12-31, RP5, APK de laboratório `renut-a`)
+## Histórico: primeira execução em aparelho (2026-12-31, RP5, APK de laboratório `renut-a`)
 
 - Com o driver do sistema da Adreno 650 (Vulkan 1.1, 4 conjuntos de descritores, sem `shaderInt64`) o renderizador nativo não
   liga: a verificação recusa e o jogo segue no caminho Xenos, que é o comportamento desejado. **Nada do nativo foi medido nessa
