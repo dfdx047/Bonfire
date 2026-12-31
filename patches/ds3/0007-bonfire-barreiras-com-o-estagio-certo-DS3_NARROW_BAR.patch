@@ -1,0 +1,822 @@
+From c1b594bc498d82794bc2420a1fb386123a6b5015 Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 23:04:28 +0000
+Subject: [PATCH 7/7] bonfire: barreiras com o estagio certo
+ (DS3_NARROW_BARRIERS)
+
+Cada troca de passo esperava a GPU inteira parar. Na Mali-G615 as filas de
+vertice e de fragmento nunca trabalhavam juntas. Com a opcao, cada barreira
+espera so os estagios que usam o recurso. Mesma imagem; 13,7 -> 15,2 FPS no
+Cemiterio das Cinzas (Poco X6 Pro).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../renderer_vulkan/vk_gpu_labels.cpp         |   9 ++
+ .../renderer_vulkan/vk_narrow_barriers.h      |  50 +++++++
+ .../renderer_vulkan/vk_rasterizer.cpp         |  44 +++++--
+ .../video_core/renderer_vulkan/vk_runtime.cpp | 122 +++++++++++-------
+ .../video_core/renderer_vulkan/vk_runtime.h   |  15 ++-
+ .../renderer_vulkan/vk_scene_resolution.cpp   |  33 +++--
+ .../renderer_vulkan/vk_scene_resolution.h     |   9 +-
+ .../renderer_vulkan/vk_scheduler.cpp          |  10 ++
+ .../video_core/texture_cache/image.cpp        |  15 ++-
+ 9 files changed, 224 insertions(+), 83 deletions(-)
+ create mode 100644 gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h
+
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_labels.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_labels.cpp
+index 962ff32..ae15ced 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_labels.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_labels.cpp
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ #include "video_core/renderer_vulkan/vk_gpu_labels.h"
++#include "video_core/renderer_vulkan/vk_narrow_barriers.h"
+ 
+ namespace Vulkan {
+ 
+@@ -28,6 +29,14 @@ void RecordPortableGpuLabel(vk::CommandBuffer command, vk::Buffer buffer, u64 of
+     }
+     const u32 low = u32(value);
+     command.updateBuffer(buffer, offset, sizeof(low), &low);
++    if (NarrowBarriers()) {
++        // bonfire: work after the label does not wait for it, or every label would leave the GPU idle. A GPU reader of
++        // the label's bytes finds the write in the barrier tracker (the caller's AccessBuffer).
++        barrier(vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferWrite,
++                vk::PipelineStageFlagBits2::eTransfer | vk::PipelineStageFlagBits2::eHost,
++                vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eHostRead);
++        return;
++    }
+     // Subsequent GPU consumers and coherent host polling both see the label.
+     barrier(vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferWrite,
+             vk::PipelineStageFlagBits2::eAllCommands | vk::PipelineStageFlagBits2::eHost,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h b/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h
+new file mode 100644
+index 0000000..58c9188
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h
+@@ -0,0 +1,50 @@
++// SPDX-FileCopyrightText: Copyright 2026 Bonfire
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++#include <cstdlib>
++#include "video_core/renderer_vulkan/vk_common.h"
++
++namespace Vulkan {
++
++/// bonfire: DS3_NARROW_BARRIERS=1. A tile based GPU runs the vertex work of a pass while the fragments of the pass
++/// before it are still being shaded, unless a barrier asks for the opposite. The barriers of this renderer named
++/// every stage on both sides, and each pass change waited for the GPU to go idle (Mali-G615: the vertex and fragment
++/// queues were busy 52% and 47% of the time, never together). With this switch:
++///  - a pass change waits only for the buffer accesses that conflict (Runtime::FlushBarriers(true));
++///  - an image waits, and is waited for, by the stages that use it;
++///  - fragment work still follows the fragment work of the pass before it (RecordFragmentOrder).
++inline bool NarrowBarriers() {
++    static const bool on = [] {
++        const char* env = std::getenv("DS3_NARROW_BARRIERS");
++        return env && env[0] == '1';
++    }();
++    return on;
++}
++
++/// Whether work synchronized for `have` covers `want`.
++inline bool StagesCover(vk::PipelineStageFlags2 have, vk::PipelineStageFlags2 want) {
++    using S = vk::PipelineStageFlagBits2;
++    if (have & S::eAllCommands) {
++        return true;
++    }
++    if (have & S::eAllGraphics) {
++        have |= S::eVertexShader | S::eFragmentShader | S::eEarlyFragmentTests | S::eLateFragmentTests |
++                S::eColorAttachmentOutput | S::eTessellationControlShader | S::eTessellationEvaluationShader |
++                S::eGeometryShader;
++    }
++    return !(want & ~have);
++}
++
++inline vk::MemoryBarrier2 FragmentOrder() {
++    using S = vk::PipelineStageFlagBits2;
++    using A = vk::AccessFlagBits2;
++    return {.srcStageMask = S::eLateFragmentTests | S::eColorAttachmentOutput | S::eEarlyFragmentTests,
++            .srcAccessMask = A::eColorAttachmentWrite | A::eDepthStencilAttachmentWrite,
++            .dstStageMask = S::eEarlyFragmentTests | S::eLateFragmentTests | S::eColorAttachmentOutput |
++                            S::eFragmentShader,
++            .dstAccessMask = A::eColorAttachmentRead | A::eColorAttachmentWrite | A::eDepthStencilAttachmentRead |
++                             A::eDepthStencilAttachmentWrite};
++}
++
++} // namespace Vulkan
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index f049272..60b7002 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -178,7 +178,8 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
+         ReadMemory(address, size, true);
+     };
+     scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
+-        runtime.FlushBarriers();
++        // bonfire: what is pending is ordered by a later barrier of the same queue just as well.
++        runtime.FlushBarriers(true);
+         buffer_cache.SubmitPendingArenaBinds(info);
+     });
+     scheduler.CountPasses(BbStats::enabled); // DS3 port: PrintPassStats
+@@ -4448,7 +4449,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(true);
+     }
+ 
+     // bbport: screen-space (clip disabled) draws into the upscaler's output-size images.
+@@ -4597,7 +4598,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+             EmitIndexBuffer();
+         }
+         if (needs_barrier) {
+-            runtime.FlushBarriers();
++            runtime.FlushBarriers(true);
+         }
+     }
+     UpdateDynamicState(pipeline, is_indexed);
+@@ -5067,7 +5068,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(true);
+     }
+ 
+     // bbport: screen-space (clip disabled) draws into the upscaler's output-size images.
+@@ -5489,7 +5490,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(true);
+     }
+ 
+     scheduler.EndRendering();
+@@ -6114,7 +6115,7 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(true);
+     }
+ 
+     scheduler.EndRendering();
+@@ -7770,6 +7771,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+                         vsharp.base_address,
+                         memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize()));
+                 }
++                runtime.NeedAllBuffers();
+                 needs_barrier = true;
+             } else {
+                 u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
+@@ -7933,6 +7935,22 @@ Rasterizer::ImageDescCacheEntry& Rasterizer::CachedImageDescEntry(const AmdGpu::
+     return entry;
+ }
+ 
++namespace {
++/// bonfire: the stages an image bound to this shader is used in. A vertex shader's images keep every stage: they are
++/// few, and its reads come before the fragments that would write them again.
++vk::PipelineStageFlags2 ImageStages(const Shader::Info& stage) {
++    if (NarrowBarriers()) {
++        if (stage.sw_stage == Shader::SwStage::Fragment) {
++            return vk::PipelineStageFlagBits2::eFragmentShader;
++        }
++        if (stage.sw_stage == Shader::SwStage::Compute) {
++            return vk::PipelineStageFlagBits2::eComputeShader;
++        }
++    }
++    return vk::PipelineStageFlagBits2::eAllCommands;
++}
++} // namespace
++
+ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* prepared,
+                               Shader::Backend::Bindings& binding, u32& write_index,
+                               bool& barrier, bool on_helper) {
+@@ -8192,7 +8210,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+             if (binding_proxy_ok[binding_index] && !is_storage && !binding.force_general &&
+                 !binding.is_target &&
+                 !(upscaler->Enabled() && upscaler->RedirectsSampled(image_id))) {
+-                if (const auto proxy = scene_targets->SampleProxy(image, desc.view_info)) {
++                if (const auto proxy = scene_targets->SampleProxy(image, desc.view_info, ImageStages(stage))) {
+                     image.usage.texture = 1u;
+                     image_infos.emplace_back(VK_NULL_HANDLE, proxy->view, proxy->layout);
+                     if (set_ok && binding_index < resolved.size()) {
+@@ -8210,7 +8228,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+             if (binding_fetch_bit[binding_index] && !is_storage && !binding.force_general &&
+                 !binding.is_target &&
+                 !(upscaler->Enabled() && upscaler->RedirectsSampled(image_id))) {
+-                if (const auto proxy = scene_targets->FetchProxy(image, desc.view_info)) {
++                if (const auto proxy = scene_targets->FetchProxy(image, desc.view_info, ImageStages(stage))) {
+                     image.usage.texture = 1u;
+                     image_infos.emplace_back(VK_NULL_HANDLE, proxy->view, proxy->layout);
+                     proxy_fetch_mask |= binding_fetch_bit[binding_index];
+@@ -8234,7 +8252,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+             } else {
+                 if (is_storage) {
+                     barrier |= runtime.Transit(
+-                        &image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eAllCommands,
++                        &image, vk::ImageLayout::eGeneral, ImageStages(stage),
+                         vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite,
+                         desc.view_info.range);
+                 } else {
+@@ -8242,7 +8260,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+                                                 ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                                                 : vk::ImageLayout::eShaderReadOnlyOptimal;
+                     barrier |= runtime.Transit(
+-                        &image, new_layout, vk::PipelineStageFlagBits2::eAllCommands,
++                        &image, new_layout, ImageStages(stage),
+                         vk::AccessFlagBits2::eShaderRead, desc.view_info.range);
+                 }
+             }
+@@ -8463,14 +8481,14 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
+         Ds3CopyCensus::Read(&image, image.info.guest_address); // DS3 port (0412, DS3_COPY_CENSUS)
+         if (entry.proxy) {
+             image_infos.emplace_back(VK_NULL_HANDLE, entry.view,
+-                                     scene_targets->PrepareSample(image, entry.range.base.level));
++                                     scene_targets->PrepareSample(image, entry.range.base.level, ImageStages(stage)));
+             ++proxy_samples;
+             continue;
+         }
+         const auto new_layout = image.info.props.is_depth
+                                     ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                                     : vk::ImageLayout::eShaderReadOnlyOptimal;
+-        barrier |= runtime.Transit(&image, new_layout, vk::PipelineStageFlagBits2::eAllCommands,
++        barrier |= runtime.Transit(&image, new_layout, ImageStages(stage),
+                                    vk::AccessFlagBits2::eShaderRead, entry.range);
+         image_infos.emplace_back(VK_NULL_HANDLE, entry.view, image.backing->state.layout);
+     }
+@@ -8694,7 +8712,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
+         } else if (image->binding.is_bound) {
+             ASSERT_MSG(!image->binding.force_general,
+                        "Having image both as storage and render target is unsupported");
+-            runtime.FlushBarriers();
++            runtime.FlushBarriers(true);
+             needs_barrier |=
+                 runtime.Transit(image,
+                                 instance.IsAttachmentFeedbackLoopLayoutSupported()
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+index d37d055..33109ad 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -281,7 +281,7 @@ void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer*
+         }
+     }
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     ForEachRegionBatch("buffer copy", copies, [&](std::span<const vk::BufferCopy> batch) {
+@@ -310,7 +310,7 @@ void Runtime::FillBuffer(const VideoCore::Buffer* dst, u64 offset, u64 size, u32
+     scheduler.EndRendering();
+ 
+     if (IsBufferAccessed(dst, offset, size, true)) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     scheduler.Record([handle = dst->Handle(), offset, size, value](vk::CommandBuffer cmdbuf) {
+@@ -332,7 +332,7 @@ void Runtime::CopyFromGuestChunk(vk::Buffer src, const VideoCore::Buffer* dst,
+         needs_flush |= IsBufferAccessed(dst, copy.dstOffset, copy.size, true);
+     }
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+     ForEachRegionBatch("guest chunk copy", copies, [&](std::span<const vk::BufferCopy> batch) {
+         scheduler.Record([src, dst_handle = dst->Handle(),
+@@ -352,7 +352,7 @@ void Runtime::UpdateBuffer(const VideoCore::Buffer* dst, u64 offset, std::span<c
+     }
+     scheduler.EndRendering();
+     if (IsBufferAccessed(dst, offset, data.size(), true)) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+     constexpr std::size_t Piece = 32 * 1024; // vkCmdUpdateBuffer takes 64 KiB at most
+     for (std::size_t at = 0; at < data.size(); at += Piece) {
+@@ -370,7 +370,7 @@ void Runtime::InlineData(VideoCore::Buffer* dst, u64 offset, u32 value) {
+     scheduler.EndRendering();
+ 
+     if (IsBufferAccessed(dst, offset, sizeof(value), true)) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     scheduler.Record([handle = dst->Handle(), offset, value](vk::CommandBuffer cmdbuf) {
+@@ -467,7 +467,7 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
+         needs_flush |= IsBufferAccessed(src, copy.bufferOffset, copy_size);
+     }
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     ForEachRegionBatch("image upload", upload_copies, [&](std::span<const vk::BufferImageCopy> batch) {
+@@ -503,7 +503,7 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
+         needs_flush |= IsBufferAccessed(dst, copy.bufferOffset, copy_size, true);
+     }
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     ForEachRegionBatch("image download", download_copies,
+@@ -618,7 +618,7 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
+     needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal,
+                            vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite);
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     AuditOp(scheduler, "CopyImage", src, *dst); // DS3 port (0259)
+@@ -677,7 +677,7 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
+                            vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite);
+     needs_flush |= IsBufferAccessed(buffer, offset, copy_size);
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     const auto download_copy = buffer_copy;
+@@ -759,7 +759,7 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
+     needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal,
+                            vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite);
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     AuditOp(scheduler, "CopyMip", src, *dst); // DS3 port (0259)
+@@ -801,7 +801,7 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
+                                    vk::PipelineStageFlagBits2::eLateFragmentTests,
+                                vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
+         if (needs_flush) {
+-            FlushBarriers();
++            FlushBarriers(true);
+         }
+ 
+         blit_helper->ReinterpretColorAsMsDepth(
+@@ -831,7 +831,7 @@ void Runtime::CopyDepthStencil(VideoCore::Image* src, VideoCore::Image* dst,
+     needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal,
+                            vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite);
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     const auto aspect_mask = src->aspect_mask & dst->aspect_mask;
+@@ -890,7 +890,7 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
+     needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal, dst_stage,
+                            vk::AccessFlagBits2::eTransferWrite);
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     const auto [src_layers, dst_layers] = SanitizeCopyLayers(src->info, dst->info, 1);
+@@ -974,7 +974,7 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
+         Transit(dst, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eClear,
+                 vk::AccessFlagBits2::eTransferWrite, range);
+     if (needs_flush) {
+-        FlushBarriers();
++        FlushBarriers(true);
+     }
+ 
+     const vk::ImageSubresourceRange vk_range = {
+@@ -1208,13 +1208,15 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64
+         .range_end = offset + size - 1,
+     };
+     if (global_write) {
++        conflict_write = true;
++        conflict_read |= check_read_access;
+         return true; // bbport: a paged write may have touched it (AccessGlobal)
+     }
+-    bool has_access = barrier_tracker.FindRange(range, Access::Write);
+-    if (check_read_access && !has_access) {
+-        has_access |= barrier_tracker.FindRange(range, Access::Read);
+-    }
+-    return has_access;
++    const bool written = barrier_tracker.FindRange(range, Access::Write);
++    const bool read = check_read_access && read_tracker.FindRange(range, Access::Read);
++    conflict_write |= written;
++    conflict_read |= read;
++    return written || read;
+ }
+ 
+ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size,
+@@ -1247,7 +1249,7 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+     }
+     const auto insert = [&](Access access) {
+         if (BbToggle::Disabled(BbToggle::AccessMemo)) {
+-            barrier_tracker.InsertRange(range, access);
++            (access == Access::Read ? read_tracker : barrier_tracker).InsertRange(range, access);
+             return;
+         }
+         u64 hash = range.resource ^ range.range_start * 0x9E3779B97F4A7C15ull ^
+@@ -1259,7 +1261,8 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+             memo.access == u32(access)) {
+             return;
+         }
+-        barrier_tracker.InsertRange(range, access);
++        (access == Access::Read ? read_tracker : barrier_tracker).InsertRange(range, access);
++        pending_reads += access == Access::Read;
+         memo = {range.resource, range.range_start, range.range_end, access_epoch, u32(access)};
+     };
+     if (src_access & WRITE_MASK) {
+@@ -1269,25 +1272,40 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+         insert(Access::Read);
+     }
+ 
+-    memory_barrier.srcStageMask |= src_stage;
+-    memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
++    if (src_access & WRITE_MASK) {
++        memory_barrier.srcStageMask |= src_stage;
++        memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
++    } else {
++        read_stages |= src_stage;
++    }
+ }
+ 
+ void Runtime::AccessGlobal(vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access) {
+-    memory_barrier.srcStageMask |= src_stage;
++    read_stages |= src_stage;
+     if (src_access & vk::AccessFlagBits2::eShaderWrite) {
++        memory_barrier.srcStageMask |= src_stage;
+         memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
+         global_write = true;
+         VideoCore::GpuWriteGeneration::BumpAll(); // DS3 port: DS3_COPY_HLE2=2
+     }
+ }
+ 
+-void Runtime::FlushBarriers() {
++void Runtime::FlushBarriers(bool only_needed) {
+     BeforeImageAccess();
+     vk::DependencyInfo dep_info{};
+ 
+-    if (memory_barrier.srcStageMask) {
+-        dep_info.pMemoryBarriers = &memory_barrier;
++    // bonfire: a read in the way needs its own stages in the barrier, a write only the writers'. Reads kept for long
++    // would make the tracker slow: they go with a barrier now and then.
++    constexpr u32 MaxPendingReads = 8192;
++    const bool narrow = only_needed && NarrowBarriers();
++    const bool reads = !narrow || conflict_read || pending_reads > MaxPendingReads;
++    const bool writes = reads || conflict_write;
++    vk::MemoryBarrier2 memory = memory_barrier;
++    if (reads) {
++        memory.srcStageMask |= read_stages;
++    }
++    if (writes && memory.srcStageMask) {
++        dep_info.pMemoryBarriers = &memory;
+         dep_info.memoryBarrierCount = 1U;
+     }
+     if (!image_barriers.empty()) {
+@@ -1295,30 +1313,40 @@ void Runtime::FlushBarriers() {
+         dep_info.imageMemoryBarrierCount = static_cast<u32>(image_barriers.size());
+     }
+ 
+-    if (!dep_info.memoryBarrierCount && !dep_info.imageMemoryBarrierCount) {
++    if (dep_info.memoryBarrierCount || dep_info.imageMemoryBarrierCount) {
++        scheduler.EndRendering();
++        scheduler.Record([memory, has_memory = dep_info.memoryBarrierCount != 0,
++                          images = scheduler.RecordData(std::span<const vk::ImageMemoryBarrier2>(
++                              image_barriers.data(), image_barriers.size()))](vk::CommandBuffer cmdbuf) {
++            const vk::DependencyInfo info = {
++                .memoryBarrierCount = has_memory ? 1U : 0U,
++                .pMemoryBarriers = has_memory ? &memory : nullptr,
++                .imageMemoryBarrierCount = static_cast<u32>(images.size()),
++                .pImageMemoryBarriers = images.data(),
++            };
++            cmdbuf.pipelineBarrier2(info);
++        });
++    } else if (!writes) {
+         return;
+     }
+ 
+-    scheduler.EndRendering();
+-    scheduler.Record([memory = memory_barrier, has_memory = dep_info.memoryBarrierCount != 0,
+-                      images = scheduler.RecordData(std::span<const vk::ImageMemoryBarrier2>(
+-                          image_barriers.data(), image_barriers.size()))](vk::CommandBuffer cmdbuf) {
+-        const vk::DependencyInfo info = {
+-            .memoryBarrierCount = has_memory ? 1U : 0U,
+-            .pMemoryBarriers = has_memory ? &memory : nullptr,
+-            .imageMemoryBarrierCount = static_cast<u32>(images.size()),
+-            .pImageMemoryBarriers = images.data(),
+-        };
+-        cmdbuf.pipelineBarrier2(info);
+-    });
+-
+-    memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
+-    memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
+-
+     image_barriers.clear();
+-    barrier_tracker.Clear();
+-    global_write = false;
+-    ++access_epoch;
++    if (writes) {
++        memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
++        memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
++        barrier_tracker.Clear();
++        global_write = false;
++        conflict_write = false;
++    }
++    if (reads) {
++        read_stages = {};
++        read_tracker.Clear();
++        conflict_read = false;
++        pending_reads = 0;
++    }
++    if (writes || reads) {
++        ++access_epoch;
++    }
+ }
+ 
+ } // namespace Vulkan
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
+index c8ed7a4..824d7d3 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
+@@ -6,6 +6,7 @@
+ #include "common/types.h"
+ #include "video_core/buffer_cache/buffer.h"
+ #include "video_core/renderer_vulkan/vk_barrier_tracker.h"
++#include "video_core/renderer_vulkan/vk_narrow_barriers.h"
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/texture_cache/image.h"
+ #include "video_core/texture_cache/types.h"
+@@ -116,7 +117,13 @@ public:
+     /// game's memory). A write there makes every later access wait for a barrier.
+     void AccessGlobal(vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access);
+ 
+-    void FlushBarriers();
++    /// `only_needed` (bonfire, DS3_NARROW_BARRIERS): the image barriers, and of the buffer accesses those that
++    /// IsBufferAccessed found in the way; the others stay pending.
++    void FlushBarriers(bool only_needed = false);
++    /// bonfire: every pending buffer access is in the way (a paged binding).
++    void NeedAllBuffers() {
++        conflict_read = conflict_write = true;
++    }
+ 
+     /// DS3 port: the image barriers waiting for the next FlushBarriers (a dispatch hoisted in front
+     /// of the render pass takes those of its own images into the prepass, Rasterizer::HoistDispatch).
+@@ -168,9 +175,13 @@ private:
+     Scheduler& scheduler;
+     std::unique_ptr<VideoCore::BlitHelper> blit_helper;
+     StagingBufferPool staging_pool;
+-    BarrierTracker barrier_tracker;
++    BarrierTracker barrier_tracker; ///< writes since the last flush
++    BarrierTracker read_tracker;    ///< reads
+     VideoCore::Image::Barriers image_barriers;
+     vk::MemoryBarrier2 memory_barrier{};
++    vk::PipelineStageFlags2 read_stages{}; ///< bonfire: stages with pending reads (memory_barrier has the writers')
++    bool conflict_read = false, conflict_write = false;
++    u32 pending_reads = 0;
+     bool global_write = false; ///< bbport: AccessGlobal wrote since the last FlushBarriers
+     // bbport: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
+     // contained range is a no-op, and draws re-bind the same ranges constantly.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp
+index ff1b7dd..6ff671a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
++#include "video_core/renderer_vulkan/vk_narrow_barriers.h"
+ #include "video_core/renderer_vulkan/vk_ds3_pass_audit.h"
+ #include "video_core/renderer_vulkan/vk_scene_resolution.h"
+ #include <memory>
+@@ -200,7 +201,7 @@ void SceneTargets::Transition(Entry& e, vk::ImageAspectFlags aspect, vk::ImageLa
+                                vk::PipelineStageFlags2 stages, vk::AccessFlags2 access) {
+     scheduler.EndRendering();
+     const vk::ImageMemoryBarrier2 barrier{
+-        .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
++        .srcStageMask = NarrowBarriers() ? e.stages : vk::PipelineStageFlagBits2::eAllCommands,
+         .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+         .dstStageMask = stages, .dstAccessMask = access,
+         .oldLayout = e.layout, .newLayout = layout,
+@@ -209,6 +210,7 @@ void SceneTargets::Transition(Entry& e, vk::ImageAspectFlags aspect, vk::ImageLa
+     scheduler.Record([barrier](vk::CommandBuffer cmd) {
+         cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+     });
++    e.stages = e.layout == layout ? e.stages | stages : stages;
+     e.layout = layout;
+ }
+ void SceneTargets::Copy(Entry& e, VideoCore::Image& original, bool to_native) {
+@@ -236,7 +238,7 @@ void SceneTargets::Copy(Entry& e, VideoCore::Image& original, bool to_native) {
+         runtime.Transit(&original, to_native ? write_layout : read_layout,
+                         to_native ? write_stage : read_stage,
+                         to_native ? write_access : read_access);
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(true);
+         Transition(e, original.aspect_mask, to_native ? read_layout : write_layout,
+                    to_native ? read_stage : write_stage, to_native ? read_access : write_access);
+         const auto& proxy = e.image.image_ci.extent;
+@@ -254,7 +256,7 @@ void SceneTargets::Copy(Entry& e, VideoCore::Image& original, bool to_native) {
+                     vk::PipelineStageFlagBits2::eTransfer,
+                     to_native ? vk::AccessFlagBits2::eTransferWrite : vk::AccessFlagBits2::eTransferRead,
+                     level_range);
+-    runtime.FlushBarriers();
++    runtime.FlushBarriers(true);
+     Transition(e, original.aspect_mask,
+                to_native ? vk::ImageLayout::eTransferSrcOptimal : vk::ImageLayout::eTransferDstOptimal,
+                vk::PipelineStageFlagBits2::eTransfer,
+@@ -557,6 +559,7 @@ void SceneTargets::WidenFor(Entry& e, const VideoCore::Image& original, vk::Form
+     e.image = std::move(wide);
+     e.views.clear();
+     e.layout = vk::ImageLayout::eTransferDstOptimal;
++    e.stages = vk::PipelineStageFlagBits2::eTransfer;
+     ++generation; // views of the old image may be memoized (texture sets, the begin memo)
+ }
+ vk::ImageView SceneTargets::View(Entry& e, const VideoCore::Image& original,
+@@ -604,31 +607,33 @@ bool SceneTargets::ProxyCurrent(const VideoCore::Image& image, u32 level, u32 le
+     const auto it = entries.find(Key(image.image_uid, level));
+     return it != entries.end() && it->second->state.valid;
+ }
+-vk::ImageLayout SceneTargets::PrepareSample(const VideoCore::Image& image, u32 level) {
++vk::ImageLayout SceneTargets::PrepareSample(const VideoCore::Image& image, u32 level,
++                                            vk::PipelineStageFlags2 stages) {
+     auto& e = *entries.find(Key(image.image_uid, level))->second;
+     constexpr auto layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+-    if (e.layout != layout) {
+-        Transition(e, image.aspect_mask, layout,
+-                   vk::PipelineStageFlagBits2::eVertexShader |
+-                       vk::PipelineStageFlagBits2::eFragmentShader |
+-                       vk::PipelineStageFlagBits2::eComputeShader,
+-                   vk::AccessFlagBits2::eShaderSampledRead);
++    if (stages & vk::PipelineStageFlagBits2::eAllCommands) {
++        stages = vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader |
++                 vk::PipelineStageFlagBits2::eComputeShader;
++    }
++    if (e.layout != layout || !StagesCover(e.stages, stages)) {
++        Transition(e, image.aspect_mask, layout, stages, vk::AccessFlagBits2::eShaderSampledRead);
+     }
+     return layout;
+ }
+ std::optional<SceneTargets::Target> SceneTargets::SampleProxy(
+-    const VideoCore::Image& image, const VideoCore::ImageViewInfo& info) {
++    const VideoCore::Image& image, const VideoCore::ImageViewInfo& info, vk::PipelineStageFlags2 stages) {
+     const u32 level = info.range.base.level;
+     if (!ProxyCurrent(image, level, info.range.extent.levels)) {
+         return std::nullopt;
+     }
+     auto& e = *entries.find(Key(image.image_uid, level))->second;
+     WidenFor(e, image, info.format);
+-    const auto layout = PrepareSample(image, level);
++    const auto layout = PrepareSample(image, level, stages);
+     return Target{e.image, View(e, image, info), layout, e.image.image_ci.usage};
+ }
+ std::optional<SceneTargets::Target> SceneTargets::FetchProxy(const VideoCore::Image& image,
+-                                                             const VideoCore::ImageViewInfo& info) {
++                                                             const VideoCore::ImageViewInfo& info,
++                                                             vk::PipelineStageFlags2 stages) {
+     if (copying || !image.scene_proxy || image.info.props.is_depth ||
+         info.type != AmdGpu::ImageType::Color2D || info.range.base.level != 0 ||
+         info.range.extent.levels != 1 || info.range.base.layer != 0 ||
+@@ -650,7 +655,7 @@ std::optional<SceneTargets::Target> SceneTargets::FetchProxy(const VideoCore::Im
+         return std::nullopt;
+     }
+     WidenFor(e, image, info.format);
+-    const auto layout = PrepareSample(image, 0);
++    const auto layout = PrepareSample(image, 0, stages);
+     ++counts.fetches;
+     return Target{e.image, View(e, image, info), layout, e.image.image_ci.usage};
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.h
+index dab9921..fb8d173 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.h
+@@ -57,18 +57,20 @@ public:
+     /// the proxy holds newer content than the native image, so the loads need no resolve; a
+     /// single-level, single-layer 2D color view of level 0. Else nullopt: the native image is read.
+     std::optional<Target> FetchProxy(const VideoCore::Image& image,
+-                                     const VideoCore::ImageViewInfo& info);
++                                     const VideoCore::ImageViewInfo& info,
++                                      vk::PipelineStageFlags2 stages);
+     /// The proxy of `image` for sampling when it holds the current content (else nullopt: the
+     /// native image is current). Transitions only after other use (attachment, copy).
+     /// Mipmapped targets have one proxy per level: views of one level only.
+     std::optional<Target> SampleProxy(const VideoCore::Image& image,
+-                                      const VideoCore::ImageViewInfo& info);
++                                      const VideoCore::ImageViewInfo& info,
++                                      vk::PipelineStageFlags2 stages);
+     /// Whether SampleProxy would return the proxy of `image` for these levels.
+     [[nodiscard]] bool ProxyCurrent(const VideoCore::Image& image, u32 level = 0,
+                                     u32 levels = 1) const;
+     /// SampleProxy for a view obtained before (valid while Generation() is unchanged): the
+     /// layout to sample it in.
+-    vk::ImageLayout PrepareSample(const VideoCore::Image& image, u32 level = 0);
++    vk::ImageLayout PrepareSample(const VideoCore::Image& image, u32 level, vk::PipelineStageFlags2 stages);
+     /// Changes when proxies and their views are destroyed (SetSize).
+     [[nodiscard]] u64 Generation() const noexcept {
+         return generation;
+@@ -91,6 +93,7 @@ private:
+         VideoCore::UniqueImage image;
+         std::vector<std::pair<VideoCore::ImageViewInfo, vk::UniqueImageView>> views;
+         vk::ImageLayout layout = vk::ImageLayout::eUndefined;
++        vk::PipelineStageFlags2 stages = vk::PipelineStageFlagBits2::eAllCommands; ///< bonfire: of the last barrier
+         SceneResolution::Coherence state;
+     };
+     static constexpr u64 Key(u64 uid, u32 level) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index 785902f..58e93fe 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -20,6 +20,7 @@
+ #include "bbport_wait.h"
+ #include "bbport_cpu_relief.h" // DS3 port (0374)
+ #include "bbport_frames.h"     // DS3 port (0402)
++#include "video_core/renderer_vulkan/vk_narrow_barriers.h"
+ #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+ #include "bbport_toggles.h"
+ #include "ds3_perdraw.h"
+@@ -455,6 +456,10 @@ bool Scheduler::BeginRendering(const RenderState& new_state, bool allow_prepass_
+         .layerCount = render_state.num_layers,
+     };
+     if (workers.empty()) {
++        if (NarrowBarriers()) {
++            const auto order = FragmentOrder();
++            current_cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &order});
++        }
+         current_cmdbuf.beginRendering(rendering_info);
+         if (num_in_pass_clears != 0) {
+             current_cmdbuf.clearAttachments(num_in_pass_clears, in_pass_clears.data(), 1,
+@@ -463,6 +468,11 @@ bool Scheduler::BeginRendering(const RenderState& new_state, bool allow_prepass_
+         CarryResume(true);
+         return new_segment;
+     }
++    if (NarrowBarriers()) {
++        Record([order = FragmentOrder()](vk::CommandBuffer cmdbuf) {
++            cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &order});
++        });
++    }
+     // The attachment infos live on this stack frame: the recorded closure keeps copies.
+     // bbport: a breadcrumb (when on) says whether the GPU got to the pass and into it.
+     const Breadcrumbs::Crumb crumb{
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+index 9d8cdd4..6c87c15 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -12,6 +12,7 @@
+ #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+ #include "video_core/renderer_vulkan/vk_ds3_pass_audit.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
++#include "video_core/renderer_vulkan/vk_narrow_barriers.h"
+ #include "video_core/renderer_vulkan/vk_runtime.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/texture_cache/blit_helper.h"
+@@ -531,6 +532,7 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
+         subres_range &&
+         (subres_range->base != SubresourceBase{} || subres_range->extent != info.resources);
+     const bool partially_transited = !subresource_states.empty();
++    bool full_same = false;
+ 
+     if (needs_partial_transition || partially_transited) {
+         if (!partially_transited) {
+@@ -564,7 +566,10 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
+                                              vk::AccessFlagBits2::eShaderWrite |
+                                              vk::AccessFlagBits2::eMemoryWrite;
+                 const bool is_write = static_cast<bool>(state.access_mask & write_flags);
+-                if (state.layout != dst_layout || state.access_mask != dst_mask || is_write) {
++                // bonfire: a stage the last barrier did not name has to be synchronized too
++                // (DS3_NARROW_BARRIERS; the chain through the old stages reaches the write).
++                const bool same = state.layout == dst_layout && state.access_mask == dst_mask && !is_write;
++                if (!same || !Vulkan::StagesCover(state.pl_stage, dst_stage)) {
+                     barriers.emplace_back(vk::ImageMemoryBarrier2{
+                         .srcStageMask = state.pl_stage,
+                         .srcAccessMask = state.access_mask,
+@@ -585,7 +590,7 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
+                     });
+                     state.layout = dst_layout;
+                     state.access_mask = dst_mask;
+-                    state.pl_stage = dst_stage;
++                    state.pl_stage = same ? state.pl_stage | dst_stage : dst_stage;
+                 }
+             }
+         }
+@@ -598,9 +603,11 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
+                                      vk::AccessFlagBits2::eShaderWrite |
+                                      vk::AccessFlagBits2::eMemoryWrite;
+         const bool is_write = static_cast<bool>(last_state.access_mask & write_flags);
+-        if (last_state.layout == dst_layout && last_state.access_mask == dst_mask && !is_write) {
++        const bool same = last_state.layout == dst_layout && last_state.access_mask == dst_mask && !is_write;
++        if (same && Vulkan::StagesCover(last_state.pl_stage, dst_stage)) {
+             return;
+         }
++        full_same = same;
+ 
+         barriers.emplace_back(vk::ImageMemoryBarrier2{
+             .srcStageMask = last_state.pl_stage,
+@@ -624,7 +631,7 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
+ 
+     last_state.layout = dst_layout;
+     last_state.access_mask = dst_mask;
+-    last_state.pl_stage = dst_stage;
++    last_state.pl_stage = full_same ? last_state.pl_stage | dst_stage : dst_stage;
+ }
+ 
+ } // namespace VideoCore
+-- 
+2.56.1
+

@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.os.Process
+import android.os.WorkDuration
 import com.dfdx047.bonfire.data.AppLog
 import com.dfdx047.bonfire.data.SoulsGame
 import java.io.File
@@ -29,6 +30,7 @@ class AdpfController @JvmOverloads constructor(
     initialTargetFps: Int,
     private val frameCountProvider: () -> Long,
     private val childPidProvider: () -> Int = { 0 },
+    private val gpuBound: Boolean = false,
     private val onThermalStatus: (Int) -> Unit = {},
 ) {
     private val appCtx = context.applicationContext
@@ -192,8 +194,27 @@ class AdpfController @JvmOverloads constructor(
                 loadingMode -> (targetNs * 3L) / 2L // durante boot/compilacao de shaders pede boost limpo
                 else -> return
             }
-            runCatching { session.reportActualWorkDuration(workNs) }
+            report(session, workNs, nowNs)
         }
+    }
+
+    /**
+     * Android 15+: diz tambem quanto do quadro e da GPU. So com o tempo total o sistema entende que falta CPU, sobe a
+     * CPU e deixa a GPU no relogio em que ela esta (visto no Dimensity 8300: 593 de 1400 MHz a 15 quadros).
+     */
+    private fun report(session: PerformanceHintManager.Session, workNs: Long, nowNs: Long) {
+        if (gpuBound && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val ok = runCatching {
+                session.reportActualWorkDuration(WorkDuration().apply {
+                    setWorkPeriodStartTimestampNanos(nowNs - workNs)
+                    setActualTotalDurationNanos(workNs)
+                    setActualCpuDurationNanos(workNs / 4)
+                    setActualGpuDurationNanos(workNs)
+                })
+            }.isSuccess
+            if (ok) return
+        }
+        runCatching { session.reportActualWorkDuration(workNs) }
     }
 
     private fun ensureHintSession(forceRecreate: Boolean) {

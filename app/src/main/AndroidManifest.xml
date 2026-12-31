@@ -41,6 +41,9 @@
              Apenas pastas de progresso sao sincronizadas; caches, DLC de 1.1 GB do DS2 e arquivos
              dos jogos ficam estritamente excluidos. -->
         <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
+        <meta-data
             android:name="br.com.stationz.cloud.SAVE_DIR"
             android:value="external:" />
         <meta-data
