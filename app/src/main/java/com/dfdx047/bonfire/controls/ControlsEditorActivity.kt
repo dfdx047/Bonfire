@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,7 +77,19 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, initialGame: SoulsGame, 
     var kind by remember { mutableStateOf(LayoutKind.GAMEPLAY) }
     var previewGame by remember { mutableStateOf(if (initialGame == SoulsGame.DS1_PC) SoulsGame.DS1 else initialGame) }
     val group = LayoutGroup.of(previewGame)
-    var elements by remember(kind, group) { mutableStateOf(ControlLayoutStore.load(kind, previewGame).elements) }
+    // Cada layout aberto guarda as mudancas ate salvar: trocar de GAMEPLAY para outro (ou de jogo) as descartava.
+    val edits = remember { mutableStateMapOf<Pair<LayoutKind, SoulsGame>, List<ControlElement>>() }
+    val editKey = kind to if (group == LayoutGroup.DS3) SoulsGame.DS3 else SoulsGame.DS1
+    val loaded = remember(editKey) { ControlLayoutStore.load(kind, previewGame).elements }
+    var elements by remember(editKey) {
+        object : androidx.compose.runtime.MutableState<List<ControlElement>> {
+            override var value: List<ControlElement>
+                get() = edits[editKey] ?: loaded
+                set(v) { edits[editKey] = v }
+            override fun component1() = value
+            override fun component2(): (List<ControlElement>) -> Unit = { value = it }
+        }
+    }
     var selectedId by remember(kind, group) { mutableStateOf<String?>(null) }
     var addOpen by remember { mutableStateOf(false) }
     // A barra de ferramentas cobre o topo, onde ficam BACK/START (e o TOUCHPAD/OPTIONS do DS3): o botao ⇅ a leva para
@@ -151,10 +164,10 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, initialGame: SoulsGame, 
                     .size(width = (el.sizeDp * wMul).dp, height = el.sizeDp.dp)
                     .background(bg, shape)
                     .border(if (isSel) 2.dp else 1.dp, border, shape)
-                    .pointerInput(el.id, maxW, maxH) {
+                    .pointerInput(el.id, editKey, maxW, maxH) {
                         detectTapGestures { selectedId = el.id }
                     }
-                    .pointerInput(el.id, maxW, maxH) {
+                    .pointerInput(el.id, editKey, maxW, maxH) {
                         detectDragGestures(
                             onDragStart = { selectedId = el.id },
                             onDrag = { change, drag ->
@@ -233,7 +246,7 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, initialGame: SoulsGame, 
                 selectedId = null
             }) { Text(stringResource(R.string.reset), fontSize = 11.sp) }
             Button(onClick = {
-                ControlLayoutStore.save(ControlLayout(elements, kind), previewGame)
+                edits.forEach { (key, list) -> ControlLayoutStore.save(ControlLayout(list, key.first), key.second) }
                 onClose()
             }) { Text(stringResource(R.string.editor_save), fontSize = 11.sp) }
         }
@@ -270,7 +283,7 @@ private fun ControlsEditorContent(prefs: LauncherPrefs, initialGame: SoulsGame, 
                     OutlinedButton(onClick = {
                         elements = elements.filterNot { it.id == selected.id }
                         selectedId = null
-                    }) { Text("Remover", fontSize = 11.sp) }
+                    }) { Text(stringResource(R.string.editor_remove), fontSize = 11.sp) }
                 }
             }
         } else {

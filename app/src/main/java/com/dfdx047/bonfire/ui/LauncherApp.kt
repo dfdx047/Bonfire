@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -82,6 +83,7 @@ import com.dfdx047.bonfire.ui.screens.DriversScreen
 import com.dfdx047.bonfire.ui.screens.GamesScreen
 import com.dfdx047.bonfire.ui.screens.MoreScreen
 import com.dfdx047.bonfire.ui.screens.PerformanceScreen
+import com.dfdx047.bonfire.ui.screens.SavesScreen
 import com.dfdx047.bonfire.ui.screens.SystemScreen
 
 enum class SettingsTab(@StringRes val title: Int, val icon: ImageVector, val main: Boolean = true) {
@@ -90,6 +92,7 @@ enum class SettingsTab(@StringRes val title: Int, val icon: ImageVector, val mai
     CONTROLS(R.string.tab_controls, Icons.Filled.Gamepad),
     DRIVERS(R.string.tab_drivers, Icons.Filled.Memory),
     MORE(R.string.tab_more, Icons.Filled.MoreHoriz),
+    SAVES(R.string.saves_card, Icons.Filled.Save, main = false),
     SYSTEM(R.string.tab_system, Icons.Filled.Settings, main = false),
     DEBUG(R.string.tab_debug, Icons.Filled.BugReport, main = false),
     ABOUT(R.string.tab_about, Icons.Filled.Info, main = false),
@@ -122,6 +125,11 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         vm.checkForUpdates(manual = false)
     }
+
+    // Com a tela apagada o Android congela o processo e uma copia de dezenas de GB para no meio
+    val view = androidx.compose.ui.platform.LocalView.current
+    val working = vm.busy != null || vm.savesBusy || vm.ds3Job.kind != null || vm.updateProgress != null
+    LaunchedEffect(view, working) { view.keepScreenOn = working }
 
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -206,7 +214,8 @@ fun LauncherApp(
                                     R.string.games_status_wrong_game,
                                     info.xexTitleId ?: "?", vm.selectedGame.titleIdHex,
                                 )
-                            info == null || !info.ready -> showNotImported = true
+                            info == null -> vm.refreshInstalls() // ainda conferindo os arquivos ao abrir a launcher
+                            !info.ready -> showNotImported = true
                             !gameBuilt -> showNativeWip = true
                             // Issue #25: below the README's minimum the games were only seen failing
                             !gpuWarnAccepted && MinimumGpu.below(DriverRepository.gpuName()) -> showGpuWarn = true
@@ -338,6 +347,7 @@ fun LauncherApp(
                                     SettingsTab.CONTROLS -> ControlsScreen(vm)
                                     SettingsTab.DRIVERS -> DriversScreen(vm)
                                     SettingsTab.MORE -> MoreScreen { tab = it }
+                                    SettingsTab.SAVES -> SavesScreen(vm)
                                     SettingsTab.SYSTEM -> SystemScreen(vm)
                                     SettingsTab.DEBUG -> DebugScreen(vm)
                                     SettingsTab.ABOUT -> AboutScreen(vm)

@@ -1,5 +1,6 @@
 package com.dfdx047.bonfire.drivers
 
+import com.dfdx047.bonfire.data.msg
 import android.content.Context
 import android.net.Uri
 import android.opengl.EGL14
@@ -139,21 +140,21 @@ object DriverRepository {
 
     fun validateCompatibility(driver: InstalledDriver): String? {
         if (!driver.library.isFile || !isValidArm64Elf(driver.library)) {
-            return "Arquivo de driver inválido ou arquitetura incompatível (esperado ELF ARM64)."
+            return msg("Arquivo de driver inválido ou arquitetura incompatível (esperado ELF ARM64).", "Invalid driver file or wrong architecture (ARM64 ELF expected).")
         }
         if (driver.minApi > 0 && Build.VERSION.SDK_INT < driver.minApi) {
-            return "Este driver requer Android API ${driver.minApi} (aparelho usa API ${Build.VERSION.SDK_INT})."
+            return msg("Este driver requer Android API ${driver.minApi} (aparelho usa API ${Build.VERSION.SDK_INT}).", "This driver needs Android API ${driver.minApi} (this device has API ${Build.VERSION.SDK_INT}).")
         }
         val adreno = isAdreno()
         val mali = isMali(probe = true)
         val xclipse = isXclipse(probe = true)
         return when {
             mali && (driver.kind == DriverKind.TURNIP || driver.kind == DriverKind.QUALCOMM || driver.kind == DriverKind.RADV) ->
-                "Driver para Adreno/Xclipse não é compatível com GPU Mali."
+                msg("Driver para Adreno/Xclipse não é compatível com GPU Mali.", "An Adreno/Xclipse driver does not work on a Mali GPU.")
             xclipse && (driver.kind == DriverKind.TURNIP || driver.kind == DriverKind.QUALCOMM || driver.kind == DriverKind.PANVK) ->
-                "Driver incompatível com GPU Xclipse (use RADV)."
+                msg("Driver incompatível com GPU Xclipse (use RADV).", "This driver does not work on an Xclipse GPU (use RADV).")
             adreno && (driver.kind == DriverKind.RADV || driver.kind == DriverKind.PANVK) ->
-                "Driver para Mali/Xclipse não é compatível com GPU Adreno."
+                msg("Driver para Mali/Xclipse não é compatível com GPU Adreno.", "A Mali/Xclipse driver does not work on an Adreno GPU.")
             else -> null
         }
     }
@@ -179,7 +180,7 @@ object DriverRepository {
         val reason = runCatching { marker.readText().trim() }.getOrNull().orEmpty()
         useSystem(null)
         AppLog.w("drivers", "Driver alternativo falhou e foi revertido para o sistema: $reason")
-        return reason.ifBlank { "Driver Vulkan alternativo incompatível; revertido para o driver do sistema." }
+        return reason.ifBlank { msg("Driver Vulkan alternativo incompatível; revertido para o driver do sistema.", "The alternative Vulkan driver did not work; back to the system driver.") }
     }
 
     fun socName(): String =
@@ -331,7 +332,7 @@ object DriverRepository {
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmp).use { input.copyTo(it) }
-            } ?: error("Não foi possível ler o arquivo selecionado.")
+            } ?: error(msg("Não foi possível ler o arquivo selecionado.", "Could not read the chosen file."))
             return installFile(tmp, displayName)
         } finally {
             tmp.delete()
@@ -340,12 +341,13 @@ object DriverRepository {
 
     private fun installFile(file: File, originalName: String): InstalledDriver {
         val baseName = originalName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "driver" }
-        val dstDir = File(AppPaths.driversDir, baseName).apply {
+        // Montado a parte: um pacote ruim com o mesmo nome apagava o driver que ja funcionava.
+        val dstDir = File(AppPaths.cacheDir, "drivers/staging_$baseName").apply {
             deleteRecursively()
             mkdirs()
         }
         if (originalName.endsWith(".so", ignoreCase = true)) {
-            file.copyTo(File(dstDir, originalName), overwrite = true)
+            file.copyTo(File(dstDir, File(originalName).name), overwrite = true)
         } else {
             ZipInputStream(FileInputStream(file).buffered()).use { z ->
                 while (true) {
@@ -363,13 +365,20 @@ object DriverRepository {
         }
         val parsed = parseDir(dstDir) ?: run {
             dstDir.deleteRecursively()
-            error("Nenhuma biblioteca .so válida encontrada no pacote.")
+            error(msg("Nenhuma biblioteca .so válida encontrada no pacote.", "No valid .so library in the package."))
         }
         if (!isValidArm64Elf(parsed.library)) {
             dstDir.deleteRecursively()
-            error("Biblioteca ${parsed.library.name} não é um binário ELF ARM64 válido.")
+            error(msg("Biblioteca ${parsed.library.name} não é um binário ELF ARM64 válido.", "${parsed.library.name} is not a valid ARM64 ELF library."))
         }
-        return parsed
+        val finalDir = File(AppPaths.driversDir, baseName)
+        finalDir.deleteRecursively()
+        finalDir.parentFile?.mkdirs()
+        if (!dstDir.renameTo(finalDir)) { // cache e drivers em volumes diferentes
+            dstDir.copyRecursively(finalDir, overwrite = true)
+            dstDir.deleteRecursively()
+        }
+        return parseDir(finalDir) ?: error(finalDir.path)
     }
 
     private fun parseDir(dir: File): InstalledDriver? {

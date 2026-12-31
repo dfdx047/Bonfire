@@ -210,9 +210,9 @@ object GameFiles {
         uri: Uri,
         onProgress: (String, Float?) -> Unit = { _, _ -> },
     ): GameInstallInfo {
-        onProgress("Lendo cabeçalho da ISO…", null)
+        onProgress(context.getString(R.string.games_step_iso_header), null)
         val pfd = context.contentResolver.openFileDescriptor(uri, "r")
-            ?: error("Não foi possível abrir o arquivo ISO.")
+            ?: error(context.getString(R.string.games_err_open_iso))
         val totalSize = pfd.statSize
         pfd.use {
             FileInputStream(it.fileDescriptor).channel.use { ch ->
@@ -234,14 +234,14 @@ object GameFiles {
                     val n = Xdvdfs.readFully(ch, probe, 0x10000L)
                     val hex = probe.array().joinToString("") { b -> "%02X".format(b) }
                     AppLog.w("import", "ISO sem volume XDVDFS: ${ch.size()} B, lidos $n em 0x10000: $hex")
-                    error("Imagem não reconhecida como disco Xbox 360 (XISO/Redump).")
+                    error(context.getString(R.string.games_err_not_xbox_iso))
                 }
                 val xexEntry = disc.files.firstOrNull { f -> f.path.equals("default.xex", ignoreCase = true) }
-                    ?: error("default.xex não encontrado na raiz do disco.")
+                    ?: error(context.getString(R.string.games_err_no_xex_in_iso))
 
                 val dir = AppPaths.gameDir(game).apply { mkdirs() }
                 val tmpXex = File(dir, ".tmp_default.xex")
-                onProgress("Extraindo default.xex…", 0.15f)
+                onProgress("default.xex", 0.15f)
                 copyRange(ch, xexEntry.offset, xexEntry.size, tmpXex)
 
                 val header = ByteArray(minOf(tmpXex.length(), 65536L).toInt())
@@ -261,7 +261,7 @@ object GameFiles {
                 AppLog.i("import", "${game.id} ISO XEX2 TitleID=%08X MediaID=%08X".format(ids.first, ids.second))
 
                 if (IsoSource.save(game, uri, totalSize)) {
-                    onProgress("ISO vinculada!", 1f)
+                    onProgress("ISO", 1f)
                 } else {
                     // Fallback: copia todos os arquivos se o provedor nao deu permissao persistente
                     val totalBytes = disc.files.sumOf { f -> f.size }.coerceAtLeast(1L)
@@ -297,7 +297,7 @@ object GameFiles {
         treeUri: Uri,
         onProgress: (String, Float?) -> Unit = { _, _ -> },
     ): GameInstallInfo {
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: error("Pasta inválida.")
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: error(context.getString(R.string.games_err_bad_folder))
         val files = ArrayList<Pair<DocumentFile, String>>()
         fun walk(doc: DocumentFile, prefix: String) {
             for (child in doc.listFiles()) {
@@ -306,7 +306,7 @@ object GameFiles {
                 if (child.isDirectory) walk(child, rel) else files += child to rel
             }
         }
-        onProgress("Listando arquivos…", null)
+        onProgress(context.getString(R.string.games_step_listing), null)
         walk(root, "")
         val allRels = files.map { it.second }
         val basePrefix = if (game.isPc) {
@@ -332,7 +332,7 @@ object GameFiles {
         val filtered = files.mapNotNull { (doc, rel) ->
             if (!rel.startsWith(basePrefix)) null
             else doc to rel.substring(basePrefix.length)
-        }
+        }.sortedBy { it.second.equals("default.xex", ignoreCase = true) } // por ultimo: uma copia interrompida nao parece pronta
 
         IsoSource.clear(game)
         val dstRoot = AppPaths.gameDir(game).apply { mkdirs() }
@@ -348,7 +348,7 @@ object GameFiles {
             if (game.isPc && PcSaves.skipOnImport(AppPaths.pcGameRootDir(game), rel)) continue
             val outFile = File(dstRoot, rel)
             outFile.parentFile?.mkdirs()
-            context.contentResolver.openInputStream(doc.uri)?.use { input ->
+            (context.contentResolver.openInputStream(doc.uri) ?: error(context.getString(R.string.games_err_open_file, rel))).use { input ->
                 FileOutputStream(outFile).use { output ->
                     while (true) {
                         val n = input.read(buf)
@@ -407,9 +407,9 @@ object GameFiles {
         uri: Uri,
         onProgress: (String, Float?) -> Unit = { _, _ -> },
     ): Ds2DlcInfo {
-        onProgress("Verificando arquivo do Disco 2 / DLC…", null)
+        onProgress(context.getString(R.string.games_step_iso_header), null)
         val pfd = context.contentResolver.openFileDescriptor(uri, "r")
-            ?: error("Não foi possível abrir o arquivo selecionado.")
+            ?: error(context.getString(R.string.games_err_open_iso))
         val dlcDir = AppPaths.ds2DlcDir().apply { mkdirs() }
         pfd.use {
             FileInputStream(it.fileDescriptor).channel.use { ch ->
@@ -456,7 +456,7 @@ object GameFiles {
                 }
 
                 val disc = Xdvdfs.open(ch)
-                    ?: error("Arquivo não reconhecido como pacote STFS (CON/LIVE/PIRS) nem disco Xbox 360 (ISO).")
+                    ?: error(context.getString(R.string.games_err_not_stfs))
                 val stfsHeader = ByteBuffer.allocate(0x364)
                 val packages = disc.files.filter { entry ->
                     if (entry.size < 0x364 ||
@@ -472,7 +472,7 @@ object GameFiles {
                     tid == null || tid == SoulsGame.DS2.titleId
                 }
                 if (packages.isEmpty()) {
-                    error("Nenhum pacote STFS (Compatibility Pack / DLC) encontrado nesta ISO.")
+                    error(context.getString(R.string.games_err_no_stfs_in_iso))
                 }
 
                 val totalBytes = packages.sumOf { p -> p.size }.coerceAtLeast(1L)
@@ -628,7 +628,7 @@ object GameFiles {
                         if (imported % 8 == 1) onProgress("PT-BR: $baseName", null)
                     }
                 }
-            } ?: error("Nao foi possivel abrir o arquivo ZIP.")
+            } ?: error(ctx.getString(R.string.games_err_open_iso))
             normalizePtbrPackRoot(staging)
             validatePtbrOrThrow(ctx, game, staging)
             promoteStagingToDir(staging, finalRoot)
@@ -646,7 +646,7 @@ object GameFiles {
         onProgress: (detail: String, progress: Float?) -> Unit = { _, _ -> },
     ): PtbrPackInfo {
         val src = DocumentFile.fromTreeUri(ctx, treeUri)
-            ?: error("Nao foi possivel abrir a pasta selecionada.")
+            ?: error(ctx.getString(R.string.games_err_bad_folder))
         val finalRoot = AppPaths.ptbrPackDir(game)
         val staging = File(finalRoot.parentFile, ".ptbr_staging_${System.currentTimeMillis()}").apply {
             deleteRecursively()
@@ -744,9 +744,9 @@ object GameFiles {
         onBytesCopied: (Long) -> Unit = {},
     ) {
         dst.parentFile?.mkdirs()
+        var left = length
         FileOutputStream(dst).channel.use { out ->
             var pos = offset
-            var left = length
             var copied = 0L
             val buf = ByteBuffer.allocateDirect(4 shl 20)
             while (left > 0) {
@@ -761,6 +761,10 @@ object GameFiles {
                 copied += n
                 onBytesCopied(copied)
             }
+        }
+        if (left > 0) { // imagem cortada: antes o pedaco que faltava passava em silencio
+            dst.delete()
+            error("${dst.name}: ${length - left} / $length B")
         }
     }
 

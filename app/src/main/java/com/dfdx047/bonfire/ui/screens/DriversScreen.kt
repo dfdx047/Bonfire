@@ -167,7 +167,7 @@ fun DriversScreen(vm: LauncherViewModel) {
                 )
                 Text(vm.driverSource.label, style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(vm.driverSource.pageUrl)))
+                    vm.openLink(context, vm.driverSource.pageUrl)
                 }) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))

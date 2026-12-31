@@ -45,6 +45,9 @@ class LauncherActivity : AppCompatActivity() {
 
     // Station-Z Cloud Gate (guia/03 Caso 2: launcher proprio confere a nuvem antes de abrir o jogo)
     private var pendingCloudGame: SoulsGame? = null
+    // O resultado do StationCloudGate chega antes do onResume: marcar a volta ali gastava a marca ao abrir o jogo, e nem a
+    // copia dos saves nem o envio ao Station-Z rodavam ao sair dele. A volta so vale depois que o jogo cobriu a launcher.
+    private var gameLaunched: Boolean = false
     private var returningFromGame: Boolean = false
     private val stationCloudGateLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -56,7 +59,7 @@ class LauncherActivity : AppCompatActivity() {
                 vm.refreshSaves()
                 vm.refreshAchievements()
             }
-            returningFromGame = true
+            gameLaunched = true
             launchSelectedGame(this, game)
         }
 
@@ -68,7 +71,7 @@ class LauncherActivity : AppCompatActivity() {
             stationCloudGateLauncher.launch(StationCloudGate.intent(this))
         }.onFailure {
             pendingCloudGame = null
-            returningFromGame = true
+            gameLaunched = true
             launchSelectedGame(this, game)
         }
     }
@@ -84,6 +87,9 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // O sistema pode encerrar o processo da launcher enquanto o jogo roda (pouca RAM): sem isto a volta nao copiava
+        // os saves nem avisava o Station-Z.
+        returningFromGame = savedInstanceState?.getBoolean(STATE_IN_GAME) == true
         LauncherAudio.init(this)
         UpdateNotifier.ensureChannel(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && UpdateNotifier.shouldRequestPermission(this)) {
@@ -159,6 +165,15 @@ class LauncherActivity : AppCompatActivity() {
         layout.requestFocus()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_IN_GAME, returningFromGame)
+    }
+
+    private companion object {
+        const val STATE_IN_GAME = "in_game"
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -187,6 +202,7 @@ class LauncherActivity : AppCompatActivity() {
             // Os jogos rodam em processos separados (:game / :ds3); ao voltar a Fogueira,
             // garante que conquistas.json e saves atualizados sejam entregues ao Station-Z.
             StationZCloudBridge.exportAndSyncAsync(applicationContext)
+            vm.autoExportSaves(applicationContext)
         } else {
             StationZCloudBridge.exportAchievementsAsync(applicationContext)
         }
@@ -195,6 +211,14 @@ class LauncherActivity : AppCompatActivity() {
     override fun onPause() {
         LauncherAudio.onLauncherPause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (gameLaunched) {
+            gameLaunched = false
+            returningFromGame = true
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

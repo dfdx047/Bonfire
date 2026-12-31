@@ -51,6 +51,18 @@ import kotlinx.coroutines.withContext
 data class BusyState(@StringRes val label: Int, val detail: String = "", val progress: Float? = null)
 data class UiMessage(@StringRes val res: Int, val args: List<Any> = emptyList())
 
+/** O que a tela do DS3 mostra de um trabalho em andamento. */
+class Ds3JobState {
+    /** "pkg", "prep" ou "aot"; null = nada em andamento. */
+    var kind by mutableStateOf<String?>(null)
+    var status by mutableStateOf<String?>(null)
+    var progress by mutableStateOf<Float?>(null)
+    var note by mutableStateOf<Pair<String, com.dfdx047.bonfire.ui.components.Level>?>(null)
+    /** Sobe ao fim de cada trabalho, para a tela reler o que esta instalado. */
+    var version by mutableStateOf(0)
+    val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+}
+
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = LauncherPrefs(app)
 
@@ -75,6 +87,41 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         ds3Config = next
         configEdits++
         ConfigWriter.submit { next.save() }
+    }
+
+    /** Instalacao de .PKG, imagem do jogo e AOT: vive aqui para nao morrer quando o usuario troca de aba. */
+    val ds3Job = Ds3JobState()
+
+    fun runDs3Job(kind: String, work: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        if (ds3Job.kind != null) return
+        ds3Job.kind = kind
+        ds3Job.note = null
+        ds3Job.progress = null
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                work()
+            } catch (e: Exception) {
+                AppLog.e("ds3", "Falha em $kind", e)
+                withContext(Dispatchers.Main) {
+                    ds3Job.note = (e.message ?: e.javaClass.simpleName) to com.dfdx047.bonfire.ui.components.Level.ERROR
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    ds3Job.kind = null
+                    ds3Job.progress = null
+                    ds3Job.status = null
+                    ds3Job.version++
+                }
+                refreshInstalls()
+            }
+        }
+    }
+
+    fun postDs3Progress(status: String?, progress: Float?) {
+        if (progressDue()) viewModelScope.launch(Dispatchers.Main) {
+            ds3Job.status = status
+            ds3Job.progress = progress
+        }
     }
 
     fun reloadDs3() {
@@ -220,6 +267,20 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         alertDialog = null
     }
 
+    @Volatile private var lastProgressMs = 0L
+
+    /** As copias avisam a cada leitura (milhares por segundo); a tela so precisa de alguns avisos por segundo. */
+    private fun progressDue(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastProgressMs < 100) return false
+        lastProgressMs = now
+        return true
+    }
+
+    private fun postProgress(state: BusyState) {
+        if (progressDue()) viewModelScope.launch(Dispatchers.Main) { busy = state }
+    }
+
     private fun handleImportSuccess(ctx: Context, game: SoulsGame, info: GameInstallInfo) {
         installs = installs + (game to info)
         when {
@@ -265,9 +326,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         LauncherAudio.playGameSwitch(getApplication())
     }
 
-    fun updateConfig(transform: (GameConfig) -> GameConfig) {
-        val g = selectedGame
-        val next = transform(config)
+    /** [g] e lido na chamada: uma importacao termina minutos depois, com outro jogo ja escolhido na tela. */
+    fun updateConfig(g: SoulsGame = selectedGame, transform: (GameConfig) -> GameConfig) {
+        val next = transform(
+            when (g) {
+                SoulsGame.DS1 -> ds1Config
+                SoulsGame.DS1_PC -> ds1PcConfig
+                SoulsGame.DS2 -> ds2Config
+                SoulsGame.DS3 -> ds3GameConfig
+            },
+        )
         when (g) {
             SoulsGame.DS1 -> ds1Config = next
             SoulsGame.DS1_PC -> ds1PcConfig = next
@@ -356,9 +424,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Main) { busy = BusyState(R.string.games_busy_importing, game.displayName) }
             try {
                 val info = GameFiles.importPcZip(ctx, game, uri) { detail, prog ->
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.games_busy_importing, detail, prog)
-                    }
+                    postProgress(BusyState(R.string.games_busy_importing, detail, prog))
                 }
                 withContext(Dispatchers.Main) {
                     handleImportSuccess(ctx, game, info)
@@ -380,9 +446,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Main) { busy = BusyState(R.string.games_busy_importing, game.displayName) }
             try {
                 val info = GameFiles.importIso(ctx, game, uri) { detail, prog ->
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.games_busy_importing, detail, prog)
-                    }
+                    postProgress(BusyState(R.string.games_busy_importing, detail, prog))
                 }
                 withContext(Dispatchers.Main) {
                     handleImportSuccess(ctx, game, info)
@@ -404,9 +468,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Main) { busy = BusyState(R.string.games_busy_importing, game.displayName) }
             try {
                 val info = GameFiles.importFolder(ctx, game, treeUri) { detail, prog ->
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.games_busy_importing, detail, prog)
-                    }
+                    postProgress(BusyState(R.string.games_busy_importing, detail, prog))
                 }
                 withContext(Dispatchers.Main) {
                     handleImportSuccess(ctx, game, info)
@@ -429,9 +491,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 val dlc = GameFiles.importDs2Dlc(ctx, uri) { detail, prog ->
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.games_busy_importing, detail, prog)
-                    }
+                    postProgress(BusyState(R.string.games_busy_importing, detail, prog))
                 }
                 withContext(Dispatchers.Main) {
                     ds2Dlc = dlc
@@ -456,13 +516,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 val pack = GameFiles.importPtbrPackZip(ctx, game, uri) { detail, prog ->
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.games_busy_importing, detail, prog)
-                    }
+                    postProgress(BusyState(R.string.games_busy_importing, detail, prog))
                 }
                 withContext(Dispatchers.Main) {
                     ptbrPacks = ptbrPacks + (game to pack)
-                    if (pack.installed) updateConfig { it.copy(ptbrPackEnabled = true) }
+                    if (pack.installed) updateConfig(game) { it.copy(ptbrPackEnabled = true) }
                     message = UiMessage(
                         if (pack.wholeArchives) R.string.games_ptbr_import_ok_filtered else R.string.games_ptbr_import_ok,
                         listOf(pack.fileCount),
@@ -487,13 +545,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 val pack = GameFiles.importPtbrPackFolder(ctx, game, treeUri) { detail, prog ->
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.games_busy_importing, detail, prog)
-                    }
+                    postProgress(BusyState(R.string.games_busy_importing, detail, prog))
                 }
                 withContext(Dispatchers.Main) {
                     ptbrPacks = ptbrPacks + (game to pack)
-                    if (pack.installed) updateConfig { it.copy(ptbrPackEnabled = true) }
+                    if (pack.installed) updateConfig(game) { it.copy(ptbrPackEnabled = true) }
                     message = UiMessage(
                         if (pack.wholeArchives) R.string.games_ptbr_import_ok_filtered else R.string.games_ptbr_import_ok,
                         listOf(pack.fileCount),
@@ -517,7 +573,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val pack = GameFiles.inspectPtbrPack(game)
             withContext(Dispatchers.Main) {
                 ptbrPacks = ptbrPacks + (game to pack)
-                updateConfig { it.copy(ptbrPackEnabled = false) }
+                updateConfig(game) { it.copy(ptbrPackEnabled = false) }
                 message = UiMessage(R.string.games_ptbr_cleared)
             }
         }
@@ -527,28 +583,37 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val game = selectedGame
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { busy = BusyState(R.string.games_busy_verifying, game.displayName) }
-            val info = GameFiles.inspect(game)
-            val dlc = GameFiles.inspectDs2Dlc()
-            withContext(Dispatchers.Main) {
-                installs = installs + (game to info)
-                ds2Dlc = dlc
-                busy = null
-                message = UiMessage(if (info.ready) R.string.games_verified_ok else R.string.games_verified_missing)
+            try {
+                val info = GameFiles.inspect(game)
+                val dlc = GameFiles.inspectDs2Dlc()
+                withContext(Dispatchers.Main) {
+                    installs = installs + (game to info)
+                    ds2Dlc = dlc
+                    message = UiMessage(if (info.ready) R.string.games_verified_ok else R.string.games_verified_missing)
+                }
+            } catch (e: Exception) {
+                AppLog.e("import", "Falha ao conferir ${game.id}", e)
+                withContext(Dispatchers.Main) { handleImportFailure(getApplication(), e.message ?: e.javaClass.simpleName) }
+            } finally {
+                withContext(Dispatchers.Main) { busy = null }
             }
         }
     }
 
     fun clearCurrentGameFiles() {
         val game = selectedGame
+        if (busy != null) return
+        busy = BusyState(R.string.games_busy_clearing, game.displayName)
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 GameFiles.clearFiles(game)
+                val info = GameFiles.inspect(game)
+                withContext(Dispatchers.Main) { installs = installs + (game to info) }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { message = UiMessage(R.string.saves_error, listOf(e.message ?: "erro")) }
-            }
-            val info = GameFiles.inspect(game)
-            withContext(Dispatchers.Main) {
-                installs = installs + (game to info)
+                AppLog.e("import", "Falha ao apagar os arquivos de ${game.id}", e)
+                withContext(Dispatchers.Main) { message = UiMessage(R.string.games_clear_failed, listOf(e.message ?: e.javaClass.simpleName)) }
+            } finally {
+                withContext(Dispatchers.Main) { busy = null }
             }
         }
     }
@@ -589,12 +654,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val releases = DriverRepository.fetchReleases(source)
                 withContext(Dispatchers.Main) {
+                    if (driverSource != source) return@withContext // o usuario ja escolheu outra fonte
                     driverReleases = releases
                     driverReleasesLoading = false
                 }
             } catch (e: Exception) {
                 AppLog.w("drivers", "Falha ao listar releases de ${source.label}", e)
                 withContext(Dispatchers.Main) {
+                    if (driverSource != source) return@withContext
                     driverReleasesLoading = false
                     driverReleasesError = true
                 }
@@ -608,9 +675,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val installed = DriverRepository.download(asset) { done, total ->
                     val p = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
-                    viewModelScope.launch(Dispatchers.Main) {
-                        busy = BusyState(R.string.drivers_download, asset.name, p)
-                    }
+                    postProgress(BusyState(R.string.drivers_download, asset.name, p))
                 }
                 val list = DriverRepository.listInstalled()
                 withContext(Dispatchers.Main) {
@@ -699,33 +764,67 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Saves & Logs
-    fun exportSaves(ctx: Context, dstUri: Uri) {
-        val game = selectedGame
+    private fun saveTask(work: suspend () -> UiMessage) {
+        if (busy != null || savesBusy) return
+        savesBusy = true
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                SaveManager.exportTo(ctx, game, dstUri)
-                withContext(Dispatchers.Main) { message = UiMessage(R.string.saves_exported) }
+            val result = try {
+                work()
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.saves_error, listOf(e.message ?: "erro"))
-                }
+                AppLog.i("saves", "Falha: $e")
+                UiMessage(R.string.saves_error, listOf(e.message ?: e.javaClass.simpleName))
             }
+            withContext(Dispatchers.Main) { savesBusy = false; message = result; savesVersion++ }
+            refreshSaves()
         }
     }
 
-    fun restoreSaves(ctx: Context, srcUri: Uri) {
-        val game = selectedGame
+    var savesBusy by mutableStateOf(false)
+        private set
+    /** Sobe a cada mudanca nos saves ou na pasta deles, para a tela reler a lista. */
+    var savesVersion by mutableStateOf(0)
+        private set
+
+    fun exportSaves(ctx: Context, game: SoulsGame, dstUri: Uri) = saveTask {
+        SaveManager.exportTo(ctx, game, dstUri)
+        UiMessage(R.string.saves_exported)
+    }
+
+    fun exportSavesToFolder(ctx: Context, game: SoulsGame) = saveTask {
+        UiMessage(R.string.saves_exported_as, listOf(SaveManager.exportToFolder(ctx, game)))
+    }
+
+    fun restoreSaves(ctx: Context, game: SoulsGame, srcUri: Uri) = saveTask {
+        if (gameRunning(ctx)) UiMessage(R.string.saves_game_open)
+        else UiMessage(R.string.saves_restored, listOf(SaveManager.restoreFrom(ctx, game, srcUri)))
+    }
+
+    fun setSaveFolder(ctx: Context, game: SoulsGame, tree: Uri?) = saveTask {
+        SaveManager.setFolder(ctx, game, tree)
+        UiMessage(if (tree == null) R.string.saves_folder_cleared else R.string.saves_folder_set)
+    }
+
+    fun autoExportSaves(ctx: Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val n = SaveManager.restoreFrom(ctx, game, srcUri)
-                refreshSaves()
-                withContext(Dispatchers.Main) { message = UiMessage(R.string.saves_restored, listOf(n)) }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    message = UiMessage(R.string.saves_error, listOf(e.message ?: "erro"))
-                }
+            kotlinx.coroutines.delay(2000) // o processo do jogo ainda pode estar fechando os arquivos
+            var any = false
+            for (g in SoulsGame.entries) {
+                any = runCatching { SaveManager.autoExport(ctx, g) }
+                    .onFailure { AppLog.i("saves", "Copia automatica de ${g.id}: $it") }.getOrDefault(false) || any
             }
+            if (any) withContext(Dispatchers.Main) { savesVersion++ }
         }
+    }
+
+    /** Os jogos rodam nos processos :game e :ds3; trocar um save com o jogo aberto seria desfeito por ele. */
+    private fun gameRunning(ctx: Context): Boolean =
+        ctx.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses.orEmpty()
+            .any { it.processName.endsWith(":game") || it.processName.endsWith(":ds3") }
+
+    /** Sem navegador instalado o startActivity derruba a launcher. */
+    fun openLink(ctx: Context, url: String) {
+        runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { message = UiMessage(R.string.no_app_for_link, listOf(url)) }
     }
 
     fun shareLogs(ctx: Context) {
@@ -878,6 +977,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 if (manual) message = UiMessage(R.string.update_check_failed)
                 return@launch
             }
+            if (updateInfo?.tag != info.tag) downloadedUpdateApk = null // o APK baixado era de outra versao
             updateInfo = info
             if (info.isNewer) {
                 com.dfdx047.bonfire.data.UpdateNotifier.notifyUpdateAvailable(
@@ -922,7 +1022,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     com.dfdx047.bonfire.data.AppUpdater.downloadApk(ctx, info) { done, total ->
                         val p = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                        viewModelScope.launch(Dispatchers.Main) { updateProgress = p }
+                        if (progressDue()) viewModelScope.launch(Dispatchers.Main) { updateProgress = p }
                     }
                 }
             }

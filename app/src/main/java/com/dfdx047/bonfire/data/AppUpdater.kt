@@ -161,7 +161,10 @@ object AppUpdater {
                     }
                 }
             }
-            if (dst.length() <= 0L) error("Arquivo APK vazio.")
+            if (downloaded <= 0L || total > 0L && downloaded != total) {
+                dst.delete()
+                error(ctx.getString(com.dfdx047.bonfire.R.string.update_incomplete, downloaded, total))
+            }
             return dst
         } finally {
             conn.disconnect()

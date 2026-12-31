@@ -432,7 +432,11 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
                 false
             }
         }
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.window?.apply {
+            // No alto da tela: deitado, o teclado cobre a metade de baixo e tapava o campo e os botoes
+            setGravity(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
         dialog.setOnDismissListener {
             keyboardDialogOpen = false
             enterImmersive()
