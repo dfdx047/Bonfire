@@ -203,7 +203,12 @@ data class Ds3Config(
     }
 
     /** bionic-local.sh: o que o Bonfire forca por cima do script (lido por ultimo; vence presets e chaves). */
-    fun bionicLocal(device: Ds3Device, maliLayerPath: String?, guestMemoryDir: String? = null): String {
+    fun bionicLocal(
+        device: Ds3Device,
+        maliLayerPath: String?,
+        guestMemoryDir: String? = null,
+        maliGuardDir: String? = null,
+    ): String {
         val sb = StringBuilder("# Bonfire (Ds3Config.kt): reescrito a cada inicio. Valores aqui vencem o preset do runtime.\n")
         fun on(v: String, auto: Boolean) = if (v == "auto") auto else v == "1"
         val a8 = device.gpuClass == Ds3Device.GpuClass.ADRENO8
@@ -230,6 +235,8 @@ data class Ds3Config(
             // Camada Vulkan do Bonfire para Mali (tools/ds3/mali_layer): o runtime a carrega como driver direto e ela
             // chama o driver do sistema por baixo.
             sb.append("export BB_VULKAN_DRIVER=").append(quote(maliLayerPath)).append('\n')
+            // D2 (issue #28): onde a camada anota o pipeline em compilacao, para o proximo inicio saber qual derrubou o driver.
+            if (maliGuardDir != null) sb.append("export BONFIRE_MALI_GUARD_DIR=").append(quote(maliGuardDir)).append('\n')
         }
         return sb.toString()
     }

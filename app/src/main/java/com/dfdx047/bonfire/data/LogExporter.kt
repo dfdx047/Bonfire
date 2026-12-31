@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import com.dfdx047.bonfire.BuildConfig
 import com.dfdx047.bonfire.drivers.DriverRepository
 import com.dfdx047.bonfire.drivers.TurnipSupport
+import com.dfdx047.bonfire.ds3.Ds3Runtime
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -63,6 +64,13 @@ object LogExporter {
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
             }
+            // DS3 no Mali: pipelines que derrubaram o driver e o SPIR-V deles (tools/ds3/mali_layer)
+            File(AppPaths.internalDir, "ds3/bbport/${Ds3Runtime.MALI_GUARD_DIR}").listFiles().orEmpty()
+                .filter { it.isFile && it.length() > 0 }.sortedBy { it.name }.take(40).forEach { f ->
+                    z.putNextEntry(ZipEntry("ds3/${Ds3Runtime.MALI_GUARD_DIR}/" + f.name))
+                    f.inputStream().use { it.copyTo(z) }
+                    z.closeEntry()
+                }
             for (f in FrameCapture.files()) {
                 z.putNextEntry(ZipEntry("capture/" + f.name))
                 f.inputStream().use { it.copyTo(z) }

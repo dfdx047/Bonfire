@@ -38,6 +38,8 @@ object Ds3Runtime {
     const val TAG = "BonfireDs3"
     const val AOT_SO = "libbbaot.so"
     const val AOT_JSON = "libbbaot.json"
+    /** Em ds3/bbport: registro da camada Mali com os pipelines que derrubaram o driver (D2). */
+    const val MALI_GUARD_DIR = "mali_pipelines"
     /** O libbbaot.json que este runtime aceita (NativeCpu.java do DS3 Recomp v0.2). */
     private const val AOT_FORMAT = 1
     private const val AOT_ABI = 2
@@ -466,7 +468,8 @@ object Ds3Runtime {
         if (dev.lowRam && guestMemory == null) {
             AppLog.w("ds3", "Pouca RAM e so ${base.usableSpace shr 20} MB livres: memoria do jogo fica na zram")
         }
-        var local = cfg.bionicLocal(dev, pick.maliLayer, guestMemory?.absolutePath)
+        val maliGuard = File(base, MALI_GUARD_DIR).takeIf { pick.maliLayer != null && (it.isDirectory || it.mkdirs()) }
+        var local = cfg.bionicLocal(dev, pick.maliLayer, guestMemory?.absolutePath, maliGuard?.absolutePath)
         if (cfg.turnipSysmem == "on" && !dev.turnipSysmemByDefault) local += "export TU_DEBUG=sysmem\n"
         val envOverride = File(AppPaths.appDir, "ds3_env.txt")
         if (envOverride.isFile) {

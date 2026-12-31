@@ -29,4 +29,11 @@ class Ds3DeviceProfileTest {
         assertEquals(Ds3Profile.A8_1080P60, Ds3Profile.forDevice(adreno(830, 15000)))
         assertFalse(Ds3Config().bionicLocal(adreno(650, 7500), null, "/x").contains("BB_GUEST_MEMORY_DIR"))
     }
+
+    @Test
+    fun maliGuardOnlyGoesWithTheMaliLayer() {
+        val d = adreno(650, 7500)
+        assertFalse(Ds3Config().bionicLocal(d, null, null, "/g").contains("BONFIRE_MALI_GUARD_DIR"))
+        assertTrue(Ds3Config().bionicLocal(d, "/l.so", null, "/g").contains("export BONFIRE_MALI_GUARD_DIR='/g'"))
+    }
 }

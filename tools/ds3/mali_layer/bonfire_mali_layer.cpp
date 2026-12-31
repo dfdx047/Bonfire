@@ -39,6 +39,9 @@
 // BONFIRE_MALI_DUMP_DIR=<dir> (render pass attachments), BONFIRE_MALI_MARKS=1 (a GPU mark around each copy,
 // clear, dispatch and pass; the last one the GPU wrote is printed at VK_ERROR_DEVICE_LOST) or =2 (also after
 // each draw: passes are split), BONFIRE_MALI_BC_DECODE=0 (BC uploads dropped), BONFIRE_MALI_ROBUST=1/0,
+// BONFIRE_MALI_GUARD_DIR=<dir> (set by the launcher) keeps the record of the pipelines that killed the driver;
+// BONFIRE_MALI_SERIAL=0/1 (pipelines created one at a time; default 1 with the guard on);
+// BONFIRE_MALI_GUARD_DIE=<id prefix> aborts inside a pipeline's creation, to test the guard.
 // BONFIRE_MALI_GPUTIME=1 (GPU time per pass/dispatch/copy kind, 2 s in every 12; the order of the G-buffer
 // command buffer), BONFIRE_MALI_MAX_ANISO=<n>.
 
@@ -46,6 +49,7 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -136,6 +140,134 @@ void Log(const char* fmt, ...) {
     std::fprintf(stderr, "BonfireMali: %s\n", buf);
     std::fflush(stderr);
 }
+
+// ---- compile guard (D2, issue #28) ----
+// The Arm compiler can kill the process inside vkCreate*Pipelines and nothing can go on from there. Same idea as
+// PipelineCompileGuard of the Xbox 360 games (after patches/renut/0034 and 0055 of Zandatsu, GPL-3.0): the pipeline
+// being compiled is written to a file while it lasts, so what the next start finds there is what killed the driver.
+//  - pipelines are created one at a time;
+//  - from the 1st death on, the SPIR-V of the suspect's shaders is saved next to the record;
+//  - 2 deaths: it is compiled without optimizations; 3 or more: without the fragment shader (the object vanishes, the
+//    game goes on);
+//  - a pipeline that compiles as given leaves the record (closing the game in the middle also leaves a mark).
+uint64_t Fnv(const void* data, size_t bytes, uint64_t h = 0xCBF29CE484222325ull) {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+    return h;
+}
+
+class CompileGuard {
+public:
+    static CompileGuard& Get() {
+        static CompileGuard g;
+        return g;
+    }
+    bool On() const { return !dir_.empty(); }
+    // Text id of a pipeline: a hash of the state, then the hash of each shader.
+    uint32_t Deaths(const std::string& id) {
+        std::lock_guard l(mtx_);
+        auto it = deaths_.find(id);
+        return it == deaths_.end() ? 0 : it->second;
+    }
+    // Saves the SPIR-V when it belongs to a pipeline that killed the driver.
+    void NoteModule(uint64_t hash, const uint32_t* code, size_t bytes) {
+        if (!On() || suspects_.empty()) return;
+        char hex[24];
+        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
+        if (suspects_.find(hex) == std::string::npos) return;
+        const std::string path = dir_ + "/" + hex + ".spv";
+        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(code, 1, bytes, f);
+            std::fclose(f);
+            Log("compile guard: SPIR-V of a suspect saved: %s (%zu bytes)", path.c_str(), bytes);
+        }
+    }
+    // Runs `create` with the record written. Returns its result.
+    template <typename F>
+    VkResult Run(const std::string& id, bool asGiven, F&& create) {
+        std::unique_lock<std::mutex> turn(turn_, std::defer_lock);
+        if (serial_) turn.lock();
+        {
+            std::lock_guard l(mtx_);
+            live_.push_back(id);
+            WriteLiveLocked();
+        }
+        // Test of the guard itself: dies where the driver would, on the ids that start with the value.
+        static const char* die = std::getenv("BONFIRE_MALI_GUARD_DIE");
+        if (die && asGiven && id.compare(0, std::strlen(die), die) == 0) abort();
+        const VkResult r = create();
+        std::lock_guard l(mtx_);
+        live_.erase(std::find(live_.begin(), live_.end(), id));
+        WriteLiveLocked();
+        if (asGiven && deaths_.erase(id)) WriteDeathsLocked();
+        return r;
+    }
+
+private:
+    CompileGuard() {
+        const char* e = std::getenv("BONFIRE_MALI_GUARD_DIR");
+        if (!e || !*e) return;
+        dir_ = e;
+        const char* serial = std::getenv("BONFIRE_MALI_SERIAL");
+        serial_ = !(serial && serial[0] == '0');
+        ReadLines(dir_ + "/driver_deaths.txt", [&](const std::string& line) {
+            const size_t space = line.find(' ');
+            const uint32_t n = static_cast<uint32_t>(std::strtoul(line.c_str(), nullptr, 10));
+            if (n && space != std::string::npos) deaths_[line.substr(space + 1)] = n;
+        });
+        bool died = false;
+        ReadLines(dir_ + "/compiling.txt", [&](const std::string& id) {
+            died = true;
+            Log("compile guard: the last session ended inside the driver, compiling %s (%u)", id.c_str(), ++deaths_[id]);
+        });
+        if (died) WriteDeathsLocked();
+        for (const auto& [id, n] : deaths_) suspects_ += id + "\n";
+        live_file_ = std::fopen((dir_ + "/compiling.txt").c_str(), "wb");
+        if (!live_file_) {
+            Log("compile guard: cannot write in %s", dir_.c_str());
+            dir_.clear();
+            return;
+        }
+        Log("compile guard: pipelines %s, %zu suspect(s)", serial_ ? "one at a time" : "in parallel", deaths_.size());
+    }
+    template <typename F>
+    static void ReadLines(const std::string& path, F&& each) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return;
+        char buf[512];
+        while (std::fgets(buf, sizeof(buf), f)) {
+            std::string line(buf, std::strcspn(buf, "\r\n"));
+            if (!line.empty()) each(line);
+        }
+        std::fclose(f);
+    }
+    void WriteLiveLocked() { // the dirty page survives the death of the process: no fsync
+        std::string text;
+        for (const auto& id : live_) text += id + "\n";
+        std::rewind(live_file_);
+        if (ftruncate(fileno(live_file_), 0) != 0) return;
+        std::fwrite(text.data(), 1, text.size(), live_file_);
+        std::fflush(live_file_);
+    }
+    void WriteDeathsLocked() {
+        const std::string path = dir_ + "/driver_deaths.txt", tmp = path + ".tmp";
+        if (deaths_.empty()) {
+            std::remove(path.c_str());
+            return;
+        }
+        FILE* f = std::fopen(tmp.c_str(), "wb");
+        if (!f) return;
+        for (const auto& [id, n] : deaths_) std::fprintf(f, "%u %s\n", n, id.c_str());
+        if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
+    }
+
+    std::string dir_, suspects_;
+    bool serial_ = true;
+    std::mutex turn_, mtx_;
+    std::vector<std::string> live_;
+    std::map<std::string, uint32_t> deaths_;
+    FILE* live_file_ = nullptr;
+};
 
 int EnvMode() { // 0 off, 1 normal, 2 force
     static const int mode = [] {
@@ -510,6 +642,7 @@ struct DeviceData {
     std::unordered_map<VkPipelineLayout, std::vector<VkDescriptorSetLayout>> pipelineLayouts;
     std::unordered_map<VkShaderModule, std::vector<ReflEntry>> modules;
     std::unordered_map<VkShaderModule, uint32_t> moduleCaps; // SpirvCaps bits
+    std::unordered_map<VkShaderModule, uint64_t> moduleHash; // of the code as given (compile guard)
     // pass dump (BONFIRE_MALI_DUMP_DIR only)
     std::unordered_map<VkImage, ImgRec> imgRecs;
     std::unordered_map<VkImageView, ViewRec> viewRecs;
@@ -1082,7 +1215,13 @@ bool EnsureDecodePipelines(DeviceData* d) {
         ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT,
                     d->decodeModules[v.module], "main", v.constants ? &spec : nullptr};
         ci.layout = d->decodePl;
-        ok = d->CreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &d->decodePipes[v.kind]) == VK_SUCCESS;
+        auto create = [&] {
+            return d->CreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &d->decodePipes[v.kind]);
+        };
+        const std::string id = "bc_decoder_" + std::to_string(v.kind);
+        CompileGuard& guard = CompileGuard::Get();
+        if (guard.Deaths(id) >= 2) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        ok = (guard.On() ? guard.Run(id, guard.Deaths(id) < 2, create) : create()) == VK_SUCCESS;
     }
     if (ok) d->decodeReady = true;
     else d->decodeFailed = true;
@@ -2086,6 +2225,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
             Log("clip distance fallback: gl_ClipDistance/gl_CullDistance outputs made private (no "
                 "shaderClipDistance/shaderCullDistance on this driver: the GPU hangs on them); first shader");
     }
+    uint64_t hash = 0;
+    if (CompileGuard::Get().On()) {
+        hash = Fnv(ci->pCode, ci->codeSize);
+        CompileGuard::Get().NoteModule(hash, copy.pCode, copy.codeSize); // what the driver gets
+    }
     const VkResult r = d->CreateShaderModule(device, &copy, alloc, out);
     static const char* spvDir = std::getenv("BONFIRE_MALI_SPV_DIR"); // diagnosis: every module as given
     if (spvDir && r == VK_SUCCESS) {
@@ -2102,6 +2246,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
         std::lock_guard l(d->mtx);
         d->modules[*out] = std::move(refl);
         d->moduleCaps[*out] = caps;
+        if (CompileGuard::Get().On()) d->moduleHash[*out] = hash;
     }
     return r;
 }
@@ -2112,6 +2257,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m
         std::lock_guard l(d->mtx);
         d->modules.erase(m);
         d->moduleCaps.erase(m);
+        d->moduleHash.erase(m);
     }
     d->DestroyShaderModule(device, m, a);
 }
@@ -2138,6 +2284,57 @@ void NoteStageLocked(DeviceData* d, VkPipelineLayout layout, const VkPipelineSha
         auto li = d->layouts.find(pl->second[e.set]);
         if (li != d->layouts.end()) li->second.images.emplace(e.binding, e.info);
     }
+}
+
+// Appends the hash of a stage's shader to a compile guard id.
+void AddStageId(DeviceData* d, const VkPipelineShaderStageCreateInfo& stage, std::string& id) {
+    uint64_t h = 0;
+    if (stage.module) {
+        std::lock_guard l(d->mtx);
+        auto it = d->moduleHash.find(stage.module);
+        if (it != d->moduleHash.end()) h = it->second;
+    } else if (auto* sm = FindInChain<const VkShaderModuleCreateInfo>(stage.pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO)) {
+        h = Fnv(sm->pCode, sm->codeSize);
+        CompileGuard::Get().NoteModule(h, sm->pCode, sm->codeSize);
+    }
+    char t[40];
+    std::snprintf(t, sizeof(t), " %x:%016llx", stage.stage, static_cast<unsigned long long>(h));
+    id += t;
+}
+
+VkResult CreateGuardedGraphics(DeviceData* d, VkDevice device, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo& ci,
+                               const VkAllocationCallbacks* alloc, VkPipeline* out) {
+    const auto* pr = FindInChain<const VkPipelineRenderingCreateInfo>(ci.pNext, VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+    uint64_t state = Fnv(&ci.stageCount, sizeof(ci.stageCount));
+    if (ci.pInputAssemblyState) state = Fnv(&ci.pInputAssemblyState->topology, sizeof(VkPrimitiveTopology), state);
+    if (ci.pMultisampleState) state = Fnv(&ci.pMultisampleState->rasterizationSamples, sizeof(VkSampleCountFlagBits), state);
+    if (pr) {
+        if (pr->pColorAttachmentFormats) state = Fnv(pr->pColorAttachmentFormats, pr->colorAttachmentCount * sizeof(VkFormat), state);
+        state = Fnv(&pr->depthAttachmentFormat, sizeof(VkFormat), state);
+    }
+    char head[24];
+    std::snprintf(head, sizeof(head), "g%016llx", static_cast<unsigned long long>(state));
+    std::string id = head;
+    for (uint32_t s = 0; s < ci.stageCount; ++s) AddStageId(d, ci.pStages[s], id);
+
+    CompileGuard& guard = CompileGuard::Get();
+    const uint32_t deaths = guard.Deaths(id);
+    VkGraphicsPipelineCreateInfo safe = ci;
+    std::vector<VkPipelineShaderStageCreateInfo> stages;
+    if (deaths >= 2) {
+        // VkPipelineCreateFlags2 in the chain would replace these flags; the DS3 renderer does not use it.
+        safe.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        cache = VK_NULL_HANDLE;
+        if (deaths >= 3) {
+            for (uint32_t s = 0; s < ci.stageCount; ++s)
+                if (ci.pStages[s].stage != VK_SHADER_STAGE_FRAGMENT_BIT) stages.push_back(ci.pStages[s]);
+            safe.stageCount = static_cast<uint32_t>(stages.size());
+            safe.pStages = stages.data();
+        }
+        Log("compile guard: %s killed the driver %u times: compiled without %s", id.c_str(), deaths,
+            deaths >= 3 ? "the fragment shader" : "optimizations");
+    }
+    return guard.Run(id, deaths < 2, [&] { return d->CreateGraphicsPipelines(device, cache, 1, &safe, alloc, out); });
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
@@ -2173,7 +2370,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
         for (uint32_t i = 0; i < n; ++i)
             for (uint32_t s = 0; s < cis[i].stageCount; ++s) NoteStageLocked(d, cis[i].layout, cis[i].pStages[s]);
     }
-    const VkResult r = d->CreateGraphicsPipelines(device, cache, n, cis, alloc, out);
+    VkResult r = VK_SUCCESS;
+    if (CompileGuard::Get().On()) {
+        for (uint32_t i = 0; i < n; ++i) {
+            out[i] = VK_NULL_HANDLE;
+            const VkResult one = CreateGuardedGraphics(d, device, cache, cis[i], alloc, &out[i]);
+            if (one != VK_SUCCESS) r = one;
+        }
+    } else {
+        r = d->CreateGraphicsPipelines(device, cache, n, cis, alloc, out);
+    }
     for (uint32_t i = 0; i < n; ++i) {
         const bool failed = r != VK_SUCCESS || out[i] == VK_NULL_HANDLE;
         if (failed) d->pipelinesFailed.fetch_add(1, std::memory_order_relaxed);
@@ -2259,7 +2465,25 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, VkPipelin
         std::lock_guard l(d->mtx);
         for (uint32_t i = 0; i < n; ++i) NoteStageLocked(d, cis[i].layout, cis[i].stage);
     }
-    return d->CreateComputePipelines(device, cache, n, cis, alloc, out);
+    CompileGuard& guard = CompileGuard::Get();
+    if (!guard.On()) return d->CreateComputePipelines(device, cache, n, cis, alloc, out);
+    VkResult r = VK_SUCCESS;
+    for (uint32_t i = 0; i < n; ++i) {
+        std::string id = "c";
+        AddStageId(d, cis[i].stage, id);
+        const uint32_t deaths = guard.Deaths(id);
+        VkComputePipelineCreateInfo safe = cis[i];
+        if (deaths >= 2) {
+            safe.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+            Log("compile guard: %s killed the driver %u times: compiled without optimizations", id.c_str(), deaths);
+        }
+        out[i] = VK_NULL_HANDLE;
+        const VkResult one = guard.Run(id, deaths < 2, [&] {
+            return d->CreateComputePipelines(device, deaths >= 2 ? VK_NULL_HANDLE : cache, 1, &safe, alloc, &out[i]);
+        });
+        if (one != VK_SUCCESS) r = one;
+    }
+    return r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo* ai,
