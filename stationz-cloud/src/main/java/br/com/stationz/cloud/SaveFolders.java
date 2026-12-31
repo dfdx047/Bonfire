@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // O que do jogo vai para a nuvem (lido do AndroidManifest do jogo): a pasta base do save, os caminhos dentro
 // dela que contam (arquivos ou pastas), o que fica de fora e o arquivo (ou pasta) de conquistas. Também o hash do
 // conteúdo (para comparar com a nuvem sem depender da data do zip), o zip entregue ao Station-Z, a cópia de

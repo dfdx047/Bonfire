@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // Pacote PT-BR opcional do DS1 PC: sobreposicao nao destrutiva dos arquivos de dvdbnd0..3.bdt.
 //
 // O DARKSOULS.exe nao le arquivos soltos: cada arquivo do jogo e uma faixa de um dvdbndN.bdt, achada pelo

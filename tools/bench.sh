@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # Medicao reprodutivel do DS1 no aparelho (build de debug, com o AutoPilot).
 #
 # O que faz: repoe o save de teste (build/lab/save-ds1-2026-12-01, copia do save do aparelho),
