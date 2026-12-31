@@ -196,6 +196,16 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // A memoria do jogo e um arquivo em /dev/shm e este programa sai sem desligar o runtime: sem apagar o nome agora, cada
+  // execucao deixava dezenas de MB presos na RAM do PC. O mapeamento continua valendo.
+  {
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps, line);) {
+      const size_t at = line.find("/dev/shm/xenia_memory_");
+      if (at != std::string::npos && line.find(" (deleted)") == std::string::npos) std::remove(line.c_str() + at);
+    }
+  }
+
   runtime.kernel_state()->SetTitleIdWithoutModule(title_id);
   rex::system::ApplyTitleProfile(title_id);
 

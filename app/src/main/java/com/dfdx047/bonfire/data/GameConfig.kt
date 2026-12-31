@@ -340,7 +340,12 @@ data class GameConfig(
             // perda de alpha e do banding relatados. O ds2-sotfs-recomp desenha certo no Mali sem eles.
             "swordman_ps_fp16" to false,
             "spirv_ps_relaxed_math" to if (safeKeeps && specShaders) 9 else 0,
-            "spirv_vs_relaxed_math" to if (safeKeeps && specShaders) 9 else 0,
+            // X7: 32 fixa a ordem de bytes da leitura de vertices e gpu_native_vertex_fetch usa a leitura de vertices da
+            // propria GPU; no replay de quadro os dois dao a mesma imagem, pixel a pixel. 16 funde multiplicacao e soma, que
+            // o Turnip nao faz sozinho: muda o arredondamento de pontos isolados, entao so vale no Adreno fraco.
+            "spirv_vs_relaxed_math" to (if (safeKeeps && specShaders) 9 else 0) + (if (opt) 32 else 0) +
+                (if (opt && lowAdreno) 16 else 0),
+            "gpu_native_vertex_fetch" to opt,
             "render_target_7e3_as_r11g11b10" to (opt && lowAdreno),
             "vulkan_texture_load_to_image" to false,
             "vulkan_bounded_fence_collection" to true,
