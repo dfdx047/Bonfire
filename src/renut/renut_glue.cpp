@@ -3,11 +3,14 @@
 // src/renut/map_<jogo>.h, incluido antes de tudo, troca-os pelos enderecos do jogo.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -57,6 +60,10 @@ REXCVAR_DEFINE_INT32(souls_renut_shot_s, 0, "Souls", "Renut: segundos apos o pri
 REXCVAR_DEFINE_INT32(souls_renut_stacks_s, 0, "Souls",
                      "Renut: se o jogo passar tantos segundos sem quadro, grava no log a pilha de cada thread; 0 = nunca");
 
+REXCVAR_DEFINE_STRING(souls_renut_env, "", "Souls",
+                      "Renut, laboratorio: variaveis de ambiente antes de abrir o driver (NOME=valor;NOME=valor)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 std::atomic<uint64_t> g_sa2_game_frames{0};
 extern "C" void (*rex_vdswap_hook)(void);
 namespace rex::ui::vulkan { void RequestGpuPowerControlIfDue(); }
@@ -87,13 +94,41 @@ bool RenutLockstepOn() { return false; }
 void RenutLockstepFrame(uint64_t, const rex::ui::RawImage*) {}
 }  // namespace sa2::capture
 // GPU perdida: o mesmo aviso do modo emulado (rex/ui/gpu_loss.h); o processo nao tem como continuar.
+// Adreno: o kernel recupera a GPU de um travamento sem avisar o Vulkan, e o envio seguinte derruba o Turnip
+// (kgsl_queue_submit le uma submissao nula ao tratar a recusa). Um vigia le o contador de falhas do kgsl e segura os
+// envios antes disso. Ideia e arquivo lido: gpu_reset.cpp do Zandatsu (GPL-3.0).
+namespace swordman::gpu_markers {
+void DumpRingOnHang();  // glue/renut_gpu_markers.cpp; so escreve com swordman_renut_gpu_markers
+}
 namespace swordman::gpu_reset {
+std::atomic<bool> g_lost{false};
 void Trigger(const char* why) {
+  g_lost.store(true);
   rex::ui::ReportGpuLoss(std::string("renut: ") + why);
   _exit(1);
 }
+long FaultCount() {
+  long value = -1;
+  if (FILE* f = std::fopen("/sys/class/kgsl/kgsl-3d0/snapshot/faultcount", "r")) {
+    if (std::fscanf(f, "%ld", &value) != 1) value = -1;
+    std::fclose(f);
+  }
+  return value;
+}
+void StartWatch() {
+  const long before = FaultCount();
+  if (before < 0) return;  // outra GPU, ou o kernel nao mostra o contador
+  std::thread([before] {
+    while (FaultCount() <= before) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    g_lost.store(true);
+    swordman::gpu_markers::DumpRingOnHang();
+    Trigger("o kernel recuperou a GPU de um travamento");
+  }).detach();
+}
 }  // namespace swordman::gpu_reset
-extern "C" void zandatsu_gpu_gate() {}
+extern "C" void zandatsu_gpu_gate() {
+  while (swordman::gpu_reset::g_lost.load(std::memory_order_relaxed)) pause();
+}
 extern "C" void zandatsu_gpu_lost(const char* call) { swordman::gpu_reset::Trigger(call); }
 
 // Os interruptores de sombra e brilho do Metal Gear nao valem aqui.
@@ -399,6 +434,15 @@ extern "C" void* plume_android_vulkan_library() {
 }
 
 static void* OpenVulkanDriver() {
+  swordman::gpu_reset::StartWatch();
+  // Laboratorio: variaveis de ambiente do driver e do plume, NOME=valor separadas por ponto e virgula.
+  std::istringstream lab(REXCVAR_GET(souls_renut_env));
+  for (std::string item; std::getline(lab, item, ';');) {
+    const size_t equals = item.find('=');
+    if (equals == std::string::npos) continue;
+    setenv(item.substr(0, equals).c_str(), item.c_str() + equals + 1, 1);
+    REXLOG_INFO("Renut: ambiente {}", item);
+  }
   const char* driver_dir = std::getenv("REX_VULKAN_DRIVER_DIR");
   const char* driver_name = std::getenv("REX_VULKAN_DRIVER_NAME");
   const char* hook_dir = std::getenv("REX_NATIVE_LIB_DIR");
