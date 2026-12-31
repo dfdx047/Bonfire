@@ -88,6 +88,10 @@ enum class SoulsGame(
             DS1_PC, DS3 -> null
         }
 
+    /** Media IDs que fecham sempre ao abrir, com o mesmo ponto de entrada da revisao suportada (issues #19 e #26 e dois logs). */
+    val brokenMediaIds: Set<String>
+        get() = if (this == DS1) setOf("53830F53") else emptySet()
+
     /** Media ID (8 hex) do default.xex da revisao Xbox 360 suportada (tools/versions.env). */
     val supportedMediaIdHex: String?
         get() = when (this) {

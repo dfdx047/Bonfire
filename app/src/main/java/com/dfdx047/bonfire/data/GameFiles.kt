@@ -125,8 +125,9 @@ object GameFiles {
         val versionMismatch = !wrongTitle && validXex && known != null && shaFull != null &&
             !shaFull.equals(known, ignoreCase = true) && !sameXexCode(game, xex, shaFull)
         val entry = xexEntryPoint(header)
-        val otherRevision = versionMismatch && entry != null && game.xexEntryPoint != null && entry != game.xexEntryPoint
-        if (otherRevision) AppLog.w("import", "${game.id} ponto de entrada %08X, esperado %08X: outra revisao do disco".format(entry, game.xexEntryPoint))
+        val otherRevision = versionMismatch &&
+            (mediaHex in game.brokenMediaIds || entry != null && game.xexEntryPoint != null && entry != game.xexEntryPoint)
+        if (otherRevision) AppLog.w("import", "${game.id} outra revisao do disco: Media ID $mediaHex, ponto de entrada %08X".format(entry ?: 0L))
         return GameInstallInfo(
             game = game,
             otherRevision = otherRevision,
