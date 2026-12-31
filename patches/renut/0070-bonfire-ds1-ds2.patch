@@ -343,6 +343,21 @@ index 1da090f208db312a702c51fd415b2a398cc486da..c2fb27a4ab239b7f7b31c407fedfb7dc
  class Video {
  public:
    // UI thread. Creates the plume device, swapchain and renderer pipelines.
+diff --git a/gpu/banjo_renut_tuning.cpp b/gpu/banjo_renut_tuning.cpp
+index 2624dbb38c8e87905a47b588de5429b0da6e2009..36b4904265782dd56dcfe3727bd60a474a3eb05b 100644
+--- a/gpu/banjo_renut_tuning.cpp
++++ b/gpu/banjo_renut_tuning.cpp
+@@ -837,8 +837,8 @@ void StatsGameFrame() {
+   if (const uint64_t n = g_exp_adjust[0].exchange(0, std::memory_order_relaxed)) {
+     const uint64_t neg = g_exp_adjust[1].exchange(0, std::memory_order_relaxed);
+     const uint64_t pos = g_exp_adjust[2].exchange(0, std::memory_order_relaxed);
+-    REXLOG_WARN("[renut] exponent adjust: {} texture binds with a fetch exponent adjust ({} negative, {} positive), "
+-                "which Renut does not apply (the sampled values are 2^adjust too large or small)", n, neg, pos);
++    REXLOG_INFO("[renut] exponent adjust: {} texture binds with a fetch exponent adjust ({} negative, {} positive)",
++                n, neg, pos);
+   }
+   if (REXCVAR_GET(banjo_deko3d_skin_once)) {
+     uint64_t k[8];
 diff --git a/gpu/d3d/d3d.h b/gpu/d3d/d3d.h
 index 9eb1bf91b3837287c5029d76f1d4668c7b8cbd88..529e8ee3e2c5a4fe30a07317c4045ff985420fb0 100644
 --- a/gpu/d3d/d3d.h
@@ -673,7 +688,7 @@ index c8ef798c0addd8d9ec557842626032dd13c89e73..7035de0f67562e9c888abe9c5d554a60
      RegisterGuestDeclaration(declaration, elements);
  }
 diff --git a/gpu/render/draw.cpp b/gpu/render/draw.cpp
-index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200b2df91c0 100644
+index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54d0ab2649 100644
 --- a/gpu/render/draw.cpp
 +++ b/gpu/render/draw.cpp
 @@ -383,6 +383,9 @@ void BindConstantSet(plume::RenderCommandList *cmd, uint32_t set_index, plume::R
@@ -686,7 +701,19 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
  bool SameReference(const plume::RenderBufferReference &a, const plume::RenderBufferReference &b) {
    return a.ref == b.ref && a.offset == b.offset;
  }
-@@ -4419,7 +4422,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -2253,6 +2256,11 @@ void FillTextures(const GuestDevice &device, u32 fetch_mask, SharedConstants &sc
+     // shader_common.h), with the fetch constant's filter between layers and
+     // its Z address mode.
+     u32 index = binding.slot | binding.scale.code << kResolutionScaleShift;
++    // Bonfire: the fetch constant's exponent adjust (dword 3, bits 13-18), applied by the shader (renutFetchScale).
++    if (const u32 adjust = (fetch.dword[3] >> 13) & 0x3F) {
++      index |= adjust << kFetchExponentShift;
++      banjo::renut_gpu::CountExpAdjust(int(adjust << 26) >> 26);
++    }
+     if (binding.stacked) {
+       index |= kStackedTextureBit;
+       if (fetch.VolumeMagFilter() != TextureFilter::Point ||
+@@ -4419,7 +4427,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    const ChainHint &chain = g_chain_hint;
    Targets targets;
    bool targets_reused = false;
@@ -695,7 +722,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
        g_targets_reuse.epoch == SurfaceEpochLocked()) {
      targets_reused = true;
      for (u32 i = 0; targets_reused && i <= d3d::kMaxRenderTargets; ++i) {
-@@ -4565,7 +4568,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -4565,7 +4573,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    };
    static TexturesReuse treuse;
    bool textures_reused = targets_reuse_on && chain.seq && chain.seq == treuse.seq + 1 && treuse.mask == texture_mask &&
@@ -704,7 +731,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
                           treuse.frame == TextureFrameLocked() && treuse.epoch == g_texture_epoch &&
                           treuse.depth_epoch == g_depth_epoch && treuse.depth == targets.depth;
    for (u32 r = 0; textures_reused && r < d3d::kTextureFetchSlots; ++r) {
-@@ -5055,7 +5058,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -5055,7 +5063,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
  
    if (!g_bound.layout) {
      cmd->setGraphicsPipelineLayout(s.draw_layout.get());
@@ -715,7 +742,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
        cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
        cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
      } else {
-@@ -5219,13 +5224,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -5219,13 +5229,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the targets this draw can write.
    for (u32 i = 0; i < targets.color_count && i < key.color_count; ++i)
      if ((key.color_mask >> (4 * i)) & 0xF)
@@ -731,7 +758,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
      if (dc & 1)
        targets.depth->stencil_used = true;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
    }
-@@ -5479,7 +5484,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -5479,7 +5489,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
    for (uint32_t i = 0; i < t.color_count; ++i) {
      if (!(flags & (1u << i)))
        continue;
@@ -740,7 +767,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
      cmd->clearColor(i, clear_color, &host_rect, 1);
      ColorAliasesLocked(t.colors[i], found);
      for (HostSurface *alias : found) {
-@@ -5489,7 +5494,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -5489,7 +5499,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      }
    }
    if (t.depth && (flags & 0x30)) {
@@ -749,7 +776,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
      cmd->clearDepthStencil((flags & 0x10) != 0, (flags & 0x20) != 0, depth, stencil & 0xFF,
                             &host_rect, 1);
    }
-@@ -5505,7 +5510,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -5505,7 +5515,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
        continue;
      const plume::RenderRect alias_host = ScaleRect(alias_rect, a.scale);
@@ -758,7 +785,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
      cmd->clearColor(0, clear_color, &alias_host, 1);
    }
    swordman::gpu_markers::After(cmd, clear_marker);
-@@ -5733,10 +5738,12 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
+@@ -5733,10 +5743,12 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
  // fences with a full barrier before and after (the 3D engine idle for the whole copy); a draw is ordered by the usual
  // fragment barriers and overlaps the work around it. Same format both sides, 2D level 0, slice 0: every texel is written
  // back bit for bit. 'rect' is the source rect and (host_x, host_y) its place in the destination, in host pixels.
@@ -773,7 +800,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
        dest->dimension != TextureDimension::Tex2D || dest->stacked)
      return false;
    switch (surface->format) {  // formats a texel load gives back exactly when written as a colour
-@@ -5760,16 +5767,16 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+@@ -5760,16 +5772,16 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
    const uint32_t source_slot = SurfaceSampleSlotLocked(surface);
    if (source_slot == kInvalidDescriptor)
      return false;
@@ -793,7 +820,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
      desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
      desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
      pipeline = s.device->createGraphicsPipeline(desc);
-@@ -5819,6 +5826,25 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+@@ -5819,6 +5831,25 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
    return true;
  }
  
@@ -819,7 +846,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
  plume::RenderRect ClampRect(const ClearRect *rect, uint32_t width, uint32_t height) {
    if (!rect)
      return plume::RenderRect(0, 0, int32_t(width), int32_t(height));
-@@ -6110,7 +6136,10 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
+@@ -6110,7 +6141,10 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
        const uint32_t slice = volume ? 0 : dest_slice;
        const uint32_t z = volume ? dest_slice : 0;
        const bool fits = fit(dest, src);
@@ -831,7 +858,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200
        if (fits && banjo::renut_gpu::ResolveSkipOn() && dest->resolve_signature == sig) {
          // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the same resolve of an unchanged source is in dest already.
          banjo::renut_gpu::CountSkippedResolve(false);
-@@ -6130,7 +6159,9 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
+@@ -6130,7 +6164,9 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
                                            int32_t(host_x) + (rect.right - rect.left),
                                            int32_t(host_y) + (rect.bottom - rect.top));
          const bool multisampled = surface->samples != plume::RenderSampleCount::COUNT_1;
@@ -1075,6 +1102,19 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
    g_sampler_objects.push_back(std::move(sampler));
    g_samplers.emplace(key, slot);
    return slot;
+diff --git a/gpu/render/textures.h b/gpu/render/textures.h
+index 017e5c87e67bb96cdac20a1780f58930abb4b4af..7d7e393729edbcc6b84bbb5f09e7cec342aa5444 100644
+--- a/gpu/render/textures.h
++++ b/gpu/render/textures.h
+@@ -175,6 +175,8 @@ constexpr uint32_t kStackedLayerWrapBit = 0x20000000u;
+ // factor the shaders divide the texture's size by for texel offsets and
+ // texel coordinates (RENUT_RESOLUTION_SCALE_SHIFT in shader_common.h).
+ constexpr uint32_t kResolutionScaleShift = 26;
++// Bits 20-25: the fetch constant's exponent adjust (renutFetchScale in shader_common.h).
++constexpr uint32_t kFetchExponentShift = 20;
+ // The most host levels a resolve destination gets (ExtraLevels).
+ constexpr uint32_t kMaxExtraLevels = 3;
+ 
 diff --git a/gpu/render/vertex_format.cpp b/gpu/render/vertex_format.cpp
 index fd7209755cad5abe21cf2c73abda927b27d7b692..854f775e887c551dff574b2d740bb65be998c224 100644
 --- a/gpu/render/vertex_format.cpp

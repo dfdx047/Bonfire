@@ -1,0 +1,240 @@
+diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
+--- a/XenosRecomp/shader_common.h	2026-12-31 17:59:42.713877905 +0000
++++ b/XenosRecomp/shader_common.h	2026-12-31 17:59:42.715877885 +0000
+@@ -28,30 +28,34 @@
+ // SPIR-V vertex input locations for reNut, shared with its host input-layout
+ // builder. Covers every vertex element N&B's shaders declare. Like reblue's
+ // above, only a define: the recompiler reads it under RENUT_RECOMP.
++// Bonfire: the 16 inputs that the shaders of Dark Souls 1 and 2 read come first, below the Adreno 610's
++// maxVertexInputAttributes (after Dragon Blast's renut/0209, X360-0395).
+ #define RENUT_VERTEX_INPUT_LOCATIONS(X) \
+-    X(Position,  0,  0) \
+-    X(Position,  1,  1) \
+-    X(Position,  2,  2) \
+-    X(Position,  3,  3) \
+-    X(Position,  4,  4) \
+-    X(Normal,    0,  5) \
+-    X(Tangent,   0,  6) \
+-    X(Binormal,  0,  7) \
+-    X(TexCoord,  0,  8) \
+-    X(TexCoord,  1,  9) \
+-    X(TexCoord,  2, 10) \
+-    X(TexCoord,  3, 11) \
+-    X(Color,     0, 12) \
+-    X(Color,     1, 13) \
+-    X(BlendWeight,  0, 14) \
+-    X(BlendIndices, 0, 15) \
+-    X(TexCoord,  4, 16) \
+-    X(TexCoord,  5, 17) \
+-    X(TexCoord,  6, 18) \
+-    X(TexCoord,  7, 19) \
+-    X(TexCoord,  8, 20) \
+-    X(TexCoord,  9, 21) \
+-    X(TexCoord, 10, 22)
++    X(Position, 0, 0) \
++    X(BlendWeight, 0, 1) \
++    X(BlendIndices, 0, 2) \
++    X(Normal, 0, 3) \
++    X(Tangent, 0, 4) \
++    X(Tangent, 1, 5) \
++    X(Binormal, 0, 6) \
++    X(Color, 0, 7) \
++    X(Color, 1, 8) \
++    X(Color, 2, 9) \
++    X(TexCoord, 0, 10) \
++    X(TexCoord, 1, 11) \
++    X(TexCoord, 2, 12) \
++    X(TexCoord, 3, 13) \
++    X(TexCoord, 4, 14) \
++    X(TexCoord, 5, 15) \
++    X(Position, 1, 16) \
++    X(Position, 2, 17) \
++    X(Position, 3, 18) \
++    X(Position, 4, 19) \
++    X(TexCoord, 6, 20) \
++    X(TexCoord, 7, 21) \
++    X(TexCoord, 8, 22) \
++    X(TexCoord, 9, 23) \
++    X(TexCoord, 10, 24)
+ 
+ // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
+ #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)
+@@ -239,7 +243,7 @@
+ // host renders at a ratio of the guest resolution, and the textures resolved from its render
+ // targets are that ratio of their guest size (rounded); texel offsets and texel coordinates are in
+ // guest texels, so the sizes the fetches use are the guest's.
+-#define RENUT_DESCRIPTOR_INDEX_MASK 0x03FFFFFFu
++#define RENUT_DESCRIPTOR_INDEX_MASK 0x000FFFFFu
+ #define RENUT_RESOLUTION_SCALE_SHIFT 26u
+ 
+ uint renutDescriptor(uint resourceDescriptorIndex)
+@@ -247,6 +251,14 @@
+     return resourceDescriptorIndex & RENUT_DESCRIPTOR_INDEX_MASK;
+ }
+ 
++// Bonfire: bits 20-25 carry the fetch constant's exponent adjust (signed 6 bits). The Xenos multiplies every
++// sampled value by 2^adjust; Dark Souls II keeps its HDR scene in a scaled 2_10_10_10 texture and depends on it.
++float renutFetchScale(uint resourceDescriptorIndex)
++{
++    const int adjust = int(resourceDescriptorIndex << 6u) >> 26;
++    return asfloat(uint(adjust + 127) << 23u);
++}
++
+ // Host texels per guest texel, by the host's RenderScale code (render_scale.h): 1x, 2/3 (480p),
+ // 1.5 (1080p), 2 (1440p), 3 (4K), 4, 0.5 (MGR 360p) and 4/3 (finer shadow/AO maps).
+ float renutTextureScale(uint resourceDescriptorIndex)
+@@ -281,7 +293,7 @@
+ 
+ float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+ {
+-    return getTexture2D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
++    return renutFetchScale(resourceDescriptorIndex) * getTexture2D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+         texCoord + offset / getTexture2DSize(resourceDescriptorIndex));
+ }
+ 
+@@ -416,9 +428,12 @@
+ float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
+ {
+ #ifdef RENUT_RECOMP
++    const float fetchScale = renutFetchScale(resourceDescriptorIndex);
+     resourceDescriptorIndex = renutDescriptor(resourceDescriptorIndex);
++#else
++    const float fetchScale = 1.0;
+ #endif
+-    return g_TextureCubeDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
++    return fetchScale * g_TextureCubeDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
+ }
+ 
+ #ifdef RENUT_RECOMP
+@@ -426,7 +441,7 @@
+ // fetches in pixel shaders sample the register LOD.
+ float4 tfetch2DLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod)
+ {
+-    return getTexture2D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
++    return renutFetchScale(resourceDescriptorIndex) * getTexture2D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+         texCoord + offset / getTexture2DSize(resourceDescriptorIndex), lod);
+ }
+ 
+@@ -519,7 +534,7 @@
+     Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
+     SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+     StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
+-    return lerp(texture.Sample(samplerState, coords.coord0), texture.Sample(samplerState, coords.coord1), coords.weight);
++    return renutFetchScale(resourceDescriptorIndex) * lerp(texture.Sample(samplerState, coords.coord0), texture.Sample(samplerState, coords.coord1), coords.weight);
+ }
+ 
+ float4 tfetchStackedLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset, float lod)
+@@ -527,7 +542,7 @@
+     Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
+     SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+     StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
+-    return lerp(texture.SampleLevel(samplerState, coords.coord0, lod), texture.SampleLevel(samplerState, coords.coord1, lod),
++    return renutFetchScale(resourceDescriptorIndex) * lerp(texture.SampleLevel(samplerState, coords.coord0, lod), texture.SampleLevel(samplerState, coords.coord1, lod),
+         coords.weight);
+ }
+ 
+@@ -536,7 +551,7 @@
+ {
+     if (isStackedTexture(resourceDescriptorIndex))
+         return tfetchStacked(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset);
+-    return getTexture3D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
++    return renutFetchScale(resourceDescriptorIndex) * getTexture3D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+         texCoord + offset / getTexture3DSize(resourceDescriptorIndex));
+ }
+ 
+@@ -544,7 +559,7 @@
+ {
+     if (isStackedTexture(resourceDescriptorIndex))
+         return tfetchStackedLevel(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset, lod);
+-    return getTexture3D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
++    return renutFetchScale(resourceDescriptorIndex) * getTexture3D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+         texCoord + offset / getTexture3DSize(resourceDescriptorIndex), lod);
+ }
+ 
+@@ -594,7 +609,7 @@
+ 
+ float4 tfetchCubeLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData, float lod)
+ {
+-    return g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z], lod);
++    return renutFetchScale(resourceDescriptorIndex) * g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z], lod);
+ }
+ 
+ // Xenos rcpf / rsqf: infinities become 0 rather than clamping to FLT_MAX.
+@@ -815,8 +830,23 @@
+ {
+     int index = int(roundIndex ? floor(indexValue + 0.5) : floor(indexValue));
+     uint address = (slot & ~0x3u) + uint(index * int(strideDwords) + offsetDwords) * 4u;
++#if defined(__spirv__) && defined(RENUT_RECOMP)
++    // Dragon Fury (renut/0207, 2026-11-13): every fetch (vfetchMemory, vfetchBound, vfetchMemoryClamped) stays inside
++    // the draw's fetch data. A negative index (the console reads the memory before the buffer) wrapped the 32-bit byte
++    // offset, and the load went 4 GB past the copy: on the Mali-G615 at 1080p the upload ring sits near the top of the
++    // driver's mapped addresses (0x5fe2800000), nothing is mapped 4 GB past it, and the GPU was lost (VK_EXT_device_fault:
++    // TRANSLATION_FAULT, read at 0x60e47e45c0) at the end of most Budokai 3 fights. At 720p the ring sits lower and the
++    // load read garbage silently. Only an address outside the copy moves (in range, the same bits as before), and a
++    // draw without a copy (size 0) is left as it was.
++    const uint renutFetchBytes = g_VertexFetchBytes;
++    if (renutFetchBytes != 0u && address >= renutFetchBytes)
++        address = max(renutFetchBytes, 16u) - 16u;
++    else if (clampAddress)
++        address = min(address, max(fetchBytes, 16u) - 16u);
++#else
+     if (clampAddress)
+         address = min(address, max(fetchBytes, 16u) - 16u);
++#endif
+     uint endian = slot & 0x3u;
+ 
+     uint4 w;
+diff --color -ru a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
+--- a/XenosRecomp/shader_recompiler.cpp	2026-12-31 17:59:42.714877895 +0000
++++ b/XenosRecomp/shader_recompiler.cpp	2026-12-31 17:59:42.715877885 +0000
+@@ -150,6 +150,7 @@
+     { DeclUsage::TexCoord, 7 },
+     { DeclUsage::TexCoord, 8 },
+     { DeclUsage::TexCoord, 9 },
++    { DeclUsage::TexCoord, 10 },
+     { DeclUsage::Color, 0 },
+     { DeclUsage::Color, 1 },
+ };
+@@ -161,7 +162,6 @@
+ // these slots, so keep them as local variables inside main() (dead-eliminated by DXC).
+ static constexpr std::pair<DeclUsage, size_t> UNUSED_INTERPOLATORS[] =
+ {
+-    { DeclUsage::TexCoord, 10 },
+     { DeclUsage::TexCoord, 11 },
+     { DeclUsage::TexCoord, 12 },
+     { DeclUsage::TexCoord, 13 },
+@@ -571,6 +571,26 @@
+         )
+         return;
+ 
++    // Bonfire (Dark Souls II): a fetch that writes only constants, or nothing.
++    {
++        bool sampled = false;
++        for (uint32_t i = 0; i < 4; i++)
++            sampled |= getDestSwizzle(instr.dstSwizzle, i) <= FetchDestinationSwizzle::W;
++        if (!sampled)
++        {
++            indent();
++            println("if ({})", instr.isPredicated ? (instr.predCondition ? "p0" : "!p0") : "true");
++            indent();
++            out += "{\n";
++            ++indentation;
++            printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
++            --indentation;
++            indent();
++            out += "}\n";
++            return;
++        }
++    }
++
+     if (instr.isPredicated)
+     {
+         indent();
+@@ -637,6 +657,7 @@
+     }
+ #endif
+ 
++
+     indent();
+     print("r{}.", instr.dstRegister);
+     printDstSwizzle(instr.dstSwizzle, false);
