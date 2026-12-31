@@ -26,6 +26,17 @@ object SoulsMeta {
     @JvmStatic
     private external fun nativeReadAchievements(path: String, langId: Int, iconDir: String?): String?
 
+    @JvmStatic
+    private external fun nativeReleaseGpuClock(): Boolean
+
+    /**
+     * Devolve o relogio da GPU Adreno ao governador do kernel (R8). O pedido de relogio maximo do motor 360 vale para o
+     * aparelho inteiro e sobra ligado se o processo do jogo morre; a GPU entao fica presa no nivel mais baixo.
+     */
+    fun releaseGpuClock() {
+        if (File("/dev/kgsl-3d0").exists() && ensureLoaded()) runCatching { nativeReleaseGpuClock() }
+    }
+
     fun readAchievementsJson(xex: File, langId: Int, iconDir: File?): String? {
         if (!xex.isFile || !ensureLoaded()) return null
         return runCatching {

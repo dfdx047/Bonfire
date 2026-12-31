@@ -115,6 +115,6 @@ add_library(souls_meta SHARED
     "${CMAKE_CURRENT_LIST_DIR}/souls_meta_jni.cpp"
     "${DS_ROOT}/src/xex_image.cpp"
 )
-target_include_directories(souls_meta PRIVATE "${DS_ROOT}/src" "${REXSDK_ROOT}/thirdparty")
+target_include_directories(souls_meta PRIVATE "${DS_ROOT}/src" "${REXSDK_ROOT}/thirdparty" "${ADRENO_ROOT}/src")
 target_link_libraries(souls_meta PRIVATE mspack log)
 target_compile_options(souls_meta PRIVATE -march=armv8-a)

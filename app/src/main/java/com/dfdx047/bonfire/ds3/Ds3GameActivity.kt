@@ -29,6 +29,7 @@ import com.dfdx047.bonfire.data.AppPaths
 import com.dfdx047.bonfire.data.GameOrientation
 import com.dfdx047.bonfire.data.LauncherPrefs
 import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.data.SoulsMeta
 import com.dfdx047.bonfire.game.GameOverlay
 import org.libsdl.app.SoulsPad
 import java.io.File
@@ -76,6 +77,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppPaths.init(this)
+        SoulsMeta.releaseGpuClock()
         current = this
         val prefs = LauncherPrefs(this)
         val params = if (isInMultiWindowMode) {

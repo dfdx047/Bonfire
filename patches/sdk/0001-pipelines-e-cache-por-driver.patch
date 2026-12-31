@@ -1,3 +1,32 @@
+diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
+index 8ab3f2f0d879d42f294292f542a33e961d0e5362..ad0ebff3f44ca7d64b04b3d250b0329f5a62821d 100644
+--- a/include/rex/graphics/command_processor.h
++++ b/include/rex/graphics/command_processor.h
+@@ -310,6 +310,11 @@ class CommandProcessor {
+ 
+   uint64_t bin_select_ = 0xFFFFFFFFull;
+   uint64_t bin_mask_ = 0xFFFFFFFFull;
++  // Bonfire (R5): com as tiles do Dark Souls unificadas, conta os pacotes que a predicacao descartou durante a Tile 0.
++  bool souls_count_predicated_skips_ = false;
++  uint32_t souls_predicated_skips_ = 0;
++  uint32_t souls_predicated_draw_skips_ = 0;
++  uint64_t souls_predicated_skip_mask_ = 0;
+ 
+   Shader* active_vertex_shader_ = nullptr;
+   Shader* active_pixel_shader_ = nullptr;
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+index 10c26f97def075092aaec6f9c8b472837d23b392..42936bf47fe232b211f3c46d16df9dd87a6b1cc5 100644
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -904,6 +904,8 @@ class VulkanCommandProcessor : public CommandProcessor {
+   // Dark Souls Android (souls_unify_predicated_tiles): 0=normal, 1=Tile 0 unified, 2=skip Tiles 1..2.
+   uint32_t souls_tile_state_ = 0;
+   uint32_t souls_tile0_resolves_ = 0;
++  uint32_t souls_tile_log_passes_ = 0;
++  bool souls_tile_counting_ = false;
+ 
+   // Pipeline layout of the current guest graphics pipeline.
+   const PipelineLayout* current_guest_graphics_pipeline_layout_;
 diff --git a/include/rex/graphics/vulkan/compile_guard.h b/include/rex/graphics/vulkan/compile_guard.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..ac6520b59141b286dac10231ac2cf8b1d5dc40bb
@@ -253,6 +282,20 @@ index 3f5bb5c14f64bdee372b4586d35fba8549b068c8..174cce86b9a827764d9aabd15ee1073c
  // DarkSoulsAndroid (0199): time spent around the Vulkan queue (one VkQueue shared, guarded by a
  // mutex, by the command processor's submissions and the presenter's paint and present). Per
  // kind: calls, total and maximum microseconds waiting for the queue mutex ("wait") and inside the
+diff --git a/include/rex/ui/vulkan/instance.h b/include/rex/ui/vulkan/instance.h
+index ee2de931cb3b6c96dfe8f8bf251134f0a04e18c1..c8bc52402360b10bf730ad8df23b7eef8bdbe78a 100644
+--- a/include/rex/ui/vulkan/instance.h
++++ b/include/rex/ui/vulkan/instance.h
+@@ -144,6 +144,9 @@ class VulkanInstance {
+ // the KGSL GPU power control state when due - at the first call, after a pause and periodically.
+ // To be called once per frame.
+ void RequestGpuPowerControlIfDue();
++// Bonfire (R8): false gives the GPU clock back to the kernel governor at once and stops the requests (game paused or
++// closing); true lets the next frame request it again. Any thread.
++void AllowGpuPowerControl(bool allow);
+ 
+ }  // namespace vulkan
+ }  // namespace ui
 diff --git a/src/core/perf/frame_rate.cpp b/src/core/perf/frame_rate.cpp
 index 6060ebfceaadc489aefdd1cbc939d1b21b5b9fe8..15e2d0c9bdb30e79ca4392a52d5d78947b3b0481 100644
 --- a/src/core/perf/frame_rate.cpp
@@ -281,11 +324,42 @@ index 33af331b61fca77e2d4ef059107199c9c86f8d0c..c4069b7ebc2232c96ad5f6b491957a60
      vulkan/pipeline_cache.cpp
      vulkan/primitive_processor.cpp
      vulkan/render_target_cache.cpp
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index 89c12894a10f3e07725970ba4eb0ae685f7d0b70..6d1182f6c18b18581688f2f3640f0548667884be 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -1042,6 +1042,11 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
+   // We also skip predicated swaps, as they are never valid (probably?).
+   if (packet & 1) {
+     bool any_pass = (bin_select_ & bin_mask_) != 0;
++    if (!any_pass && souls_count_predicated_skips_) {
++      ++souls_predicated_skips_;
++      souls_predicated_draw_skips_ += opcode == PM4_DRAW_INDX || opcode == PM4_DRAW_INDX_2;
++      souls_predicated_skip_mask_ |= bin_mask_;
++    }
+     if (!any_pass || opcode == PM4_XE_SWAP) {
+       reader->AdvanceRead(count * sizeof(uint32_t));
+       return true;
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 1820c56ff2271e9e237191412c28cd1085d60f99..9a2be7ba2a488cf3edaabace820b62ae9bb33d82 100644
+index 1820c56ff2271e9e237191412c28cd1085d60f99..8a9796fd9f1600e92ca9e532375851b4b234f1b8 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
-@@ -3805,13 +3805,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
+@@ -398,6 +398,14 @@ REXCVAR_DEFINE_BOOL(souls_unify_predicated_tiles, true, "GPU/Vulkan",
+                     "into a single full-width pass (512x360), cutting 2/3 of vertex shading, "
+                     "binning, draw calls, and tile resolves with identical output")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_BOOL(souls_unify_without_host_2x, false, "GPU/Vulkan",
++                    "Bonfire (R5): unifica as tiles do Dark Souls sem exigir souls_host_2x_as_1x. So o passe unificado "
++                    "fica em 1x; os outros alvos 2x do jogo continuam como estao")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++REXCVAR_DEFINE_BOOL(souls_tile_log, false, "GPU/Vulkan",
++                    "Bonfire (R5): registra bin_select, bin_mask e os pacotes que a predicacao descartou na Tile 0 "
++                    "unificada, uma linha a cada 300 passes")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
+ namespace rex::graphics::draw_util {
+ extern thread_local uint32_t g_souls_expand_resolve_x1;
+@@ -3805,13 +3813,16 @@ static void Dbz3LogGuestPerformanceVulkan() {
          double(qo_max[3][1]) / 1000.0);
      REXGPU_INFO(
          "dbz3: perf fps={:.1f} frames={} window={:.2f}s max_frame_ms={:.1f} backend=vulkan "
@@ -303,7 +377,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..9a2be7ba2a488cf3edaabace820b62ae
          dbz3_gputime::TakeWindowSummary());
    }
    cp_last_window = cp_now;
-@@ -5743,19 +5746,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5743,19 +5754,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      // plano (souls_async_no_placeholder). Um ERROR por draw chegava a 9 mil linhas/s de I/O na
      // thread da GPU; agora sai no maximo um resumo por segundo com a contagem.
      if (std::strcmp(stage, "configure_pipeline") == 0) {
@@ -331,6 +405,76 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..9a2be7ba2a488cf3edaabace820b62ae
                      uint32_t(regs.Get<reg::RB_MODECONTROL>().edram_mode));
        }
        DBZ3_DRAW_RET(false);
+@@ -6306,7 +6320,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+   // full-width 1024x720 (pitch=1040, 2x MSAA) pass on Tile 0 and skip duplicate Tiles 1 and 2.
+   bool souls_tile_clear_handled = false;
+   if (REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
+-      render_target_cache_->msaa_2x_as_1x_host()) {
++      (render_target_cache_->msaa_2x_as_1x_host() || REXCVAR_GET(souls_unify_without_host_2x))) {
+     auto si = regs.Get<reg::RB_SURFACE_INFO>();
+     const auto depth_info = regs.Get<reg::RB_DEPTH_INFO>();
+     const auto color_info = regs.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[0]);
+@@ -6325,10 +6339,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+     } else if (souls_tile_state_ == 1) {
+       if (is_tile_480 && (wo.window_x_offset == -288 || wo.window_x_offset == -768)) {
+         souls_tile_state_ = 2;
++        souls_count_predicated_skips_ = false;
+         DBZ3_DRAW_RET(true);
+       } else if ((is_tile_480 || is_tile_240) && dbz3_clear_vs && souls_tile0_resolves_ >= 2) {
+         // Tile 1 clear starting right after Tile 0 resolved!
+         souls_tile_state_ = 2;
++        souls_count_predicated_skips_ = false;
+         DBZ3_DRAW_RET(true);
+       } else if (!is_tile_480 && !is_tile_240) {
+         souls_tile_state_ = 0;
+@@ -6342,6 +6358,21 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+         souls_tile0_resolves_ = 0;
+       }
+     }
++    const bool count_skips = souls_tile_state_ == 1 && REXCVAR_GET(souls_tile_log);
++    if (count_skips != souls_tile_counting_) {
++      souls_tile_counting_ = count_skips;
++      souls_count_predicated_skips_ = count_skips;
++      if (count_skips) {
++        souls_predicated_skips_ = 0;
++        souls_predicated_draw_skips_ = 0;
++        souls_predicated_skip_mask_ = 0;
++      } else if (++souls_tile_log_passes_ % 300 == 1) {
++        REXGPU_INFO("souls tiles: Tile 0 unificada com {} pacotes descartados pela predicacao ({} draws); "
++                    "bin_select={:016X} bin_mask={:016X} mascara dos descartados={:016X}",
++                    souls_predicated_skips_, souls_predicated_draw_skips_, bin_select_, bin_mask_,
++                    souls_predicated_skip_mask_);
++      }
++    }
+     if (souls_tile_state_ == 1) {
+       auto di = regs.Get<reg::RB_DEPTH_INFO>();
+       if (di.depth_base == 552) {
+@@ -7654,7 +7685,8 @@ bool VulkanCommandProcessor::IssueCopy() {
+     }
+   } souls_copy_restore{*register_file_};
+   if (REXCVAR_GET(souls_unify_predicated_tiles) && REXCVAR_GET(dbz3_rt_direct) &&
+-      render_target_cache_->msaa_2x_as_1x_host() && souls_tile_state_ != 0) {
++      (render_target_cache_->msaa_2x_as_1x_host() || REXCVAR_GET(souls_unify_without_host_2x)) &&
++      souls_tile_state_ != 0) {
+     auto si = register_file_->Get<reg::RB_SURFACE_INFO>();
+     const auto dp = register_file_->Get<reg::RB_COPY_DEST_PITCH>();
+     const auto wo = register_file_->Get<reg::PA_SC_WINDOW_OFFSET>();
+@@ -7673,6 +7705,7 @@ bool VulkanCommandProcessor::IssueCopy() {
+         souls_tile0_resolves_ = 0;
+       } else if (wo.window_x_offset != 0) {
+         souls_tile_state_ = 2;
++        souls_count_predicated_skips_ = false;
+         return true;
+       } else {
+         // Unified Tile 0 resolve: 1x MSAA, pitch 480 -> 1040, width 288 -> 1024, depth_base 552 -> 600.
+@@ -7702,6 +7735,7 @@ bool VulkanCommandProcessor::IssueCopy() {
+         ++souls_tile0_resolves_;
+         if (souls_tile0_resolves_ >= 4) {
+           souls_tile_state_ = 2;
++          souls_count_predicated_skips_ = false;
+         }
+       }
+     }
 diff --git a/src/graphics/vulkan/compile_guard.cpp b/src/graphics/vulkan/compile_guard.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..ac4c8fca78ab4914ffe555bffa647a6ac624e8a5
@@ -1249,3 +1393,61 @@ index 309702d10c214843b15da1c2212f8eef1cb0e5fa..0f708c0176cc0639532b2ec3def9cadc
  
    // Layout, in 1080p units scaled to the display. Drawn behind all windows and
    // without one, so it never takes the mouse from the game or the menus.
+diff --git a/src/ui/vulkan/vulkan_instance.cpp b/src/ui/vulkan/vulkan_instance.cpp
+index 590f01070d9edc9f1e7f23fb08c4a848f7933790..2a0b433f3e9ab1998b7425fbc0fda31c1b3fa143 100644
+--- a/src/ui/vulkan/vulkan_instance.cpp
++++ b/src/ui/vulkan/vulkan_instance.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <sstream>
++#include <mutex>
+ #include <string>
+ #include <unordered_map>
+ #include <utility>
+@@ -101,14 +102,33 @@ static void* Dbz3OpenCustomVulkanDriver() {
+ }
+ #endif
+ 
++#if REX_PLATFORM_ANDROID && defined(REX_HAS_ADRENOTOOLS)
++static std::mutex gpu_power_mutex;
++static bool gpu_power_allowed = true;
++static bool gpu_power_forced = false;
++#endif
++
++void AllowGpuPowerControl([[maybe_unused]] bool allow) {
++#if REX_PLATFORM_ANDROID && defined(REX_HAS_ADRENOTOOLS)
++  std::lock_guard<std::mutex> lock(gpu_power_mutex);
++  gpu_power_allowed = allow;
++  if (!allow && gpu_power_forced) {
++    gpu_power_forced = false;
++    adrenotools_set_turbo(false);
++    REXLOG_INFO("GPU clocks: KGSL power control returned to the kernel governor (paused)");
++  }
++#endif
++}
++
+ void RequestGpuPowerControlIfDue() {
+ #if REX_PLATFORM_ANDROID && defined(REX_HAS_ADRENOTOOLS)
+   // Called once per frame by the GPU thread.
+   static bool unavailable = false;
+-  static bool turbo_on = false;
++  std::lock_guard<std::mutex> lock(gpu_power_mutex);
++  bool& turbo_on = gpu_power_forced;
+   static uint64_t last_call_ms = 0;
+   static uint64_t last_request_ms = 0;
+-  if (unavailable) {
++  if (unavailable || !gpu_power_allowed) {
+     return;
+   }
+   const uint64_t now_ms =
+@@ -133,6 +153,9 @@ void RequestGpuPowerControlIfDue() {
+     return;
+   }
+   last_request_ms = now_ms;
++  // Bonfire (R8): the request only raises the clock while the governor is on. Once forced, a GPU that slept wakes up at
++  // the default level (the lowest one on the Adreno 650) and stays there, so return the control before asking again.
++  adrenotools_set_turbo(false);
+   // SwordMan 0164: void in the pinned libadrenotools - judge success by errno.
+   errno = 0;
+   adrenotools_set_turbo(true);

@@ -1,7 +1,10 @@
 // libsouls_meta.so: lightweight metadata library loaded by the launcher (and game overlay) to read
 // Xbox 360 XDBF achievements (XACH + localized XSTR + section 0x0002 PNG icons) from default.xex
 // without loading the full game runtime.
+#include <fcntl.h>
 #include <jni.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <cstring>
@@ -10,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "hook/kgsl.h"
 #include "xex_image.h"
 
 namespace {
@@ -251,4 +255,20 @@ Java_com_dfdx047_bonfire_data_SoulsMeta_nativeReadAchievements(JNIEnv* env, jcla
   }
   json.push_back(']');
   return env->NewStringUTF(json.c_str());
+}
+
+// R8: devolve o relogio da GPU Adreno ao governador do kernel. O adrenotools_set_turbo(true) do motor 360 vale para o
+// aparelho inteiro e sobrevive ao processo que pediu.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dfdx047_bonfire_data_SoulsMeta_nativeReleaseGpuClock(JNIEnv*, jclass) {
+  const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+  if (fd < 0) return JNI_FALSE;
+  uint32_t enable = 1;
+  kgsl_device_getproperty prop{};
+  prop.type = KGSL_PROP_PWRCTRL;
+  prop.value = &enable;
+  prop.sizebytes = sizeof(enable);
+  const int result = ioctl(fd, IOCTL_KGSL_SETPROPERTY, &prop);
+  close(fd);
+  return result == 0 ? JNI_TRUE : JNI_FALSE;
 }

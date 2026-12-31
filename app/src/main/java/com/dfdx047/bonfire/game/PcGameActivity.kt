@@ -22,6 +22,7 @@ import com.dfdx047.bonfire.data.GameConfig
 import com.dfdx047.bonfire.data.GameOrientation
 import com.dfdx047.bonfire.data.LauncherPrefs
 import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.data.SoulsMeta
 import com.dfdx047.bonfire.drivers.DriverKind
 import com.dfdx047.bonfire.drivers.DriverRepository
 import com.dfdx047.bonfire.drivers.TurnipSupport
@@ -142,6 +143,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SoulsMeta.releaseGpuClock()
         val id = intent?.getStringExtra(SoulsGame.EXTRA)
         game = SoulsGame.byId(id ?: SoulsGame.DS1_PC.id)
         val prefs = LauncherPrefs(this)

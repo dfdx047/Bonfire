@@ -9,6 +9,7 @@ build/lab/bench/jogos.tsv e uma captura <nome>_rN.png. Tempo por quadro: 360 pel
 SurfaceFlinger (--latency). O "chegou ao mundo" vem do estado do jogo (gstate), e nao da imagem: o tools/bench.sh le a tela e
 so reconhece os menus em ingles no Mi A3.
 """
+import hashlib
 import argparse, io, os, re, subprocess, sys, tarfile, time
 
 APP = "com.dfdx047.bonfire"
@@ -60,6 +61,18 @@ def press(button, wait):
     time.sleep(wait)
 
 
+def as_app(script):
+    """Comando de shell com o usuario do app, ou com o shell onde o run-as nao enxerga a pasta (Mi A3)."""
+    ok = sh(f"run-as {APP} ls {EXT} >/dev/null 2>&1 && echo ok").strip() == "ok"
+    return f"run-as {APP} sh -c '{script}'" if ok else f"sh -c '{script}'"
+
+
+def app_write(script, data):
+    """Grava na pasta do app com o usuario do app (o adb push deixa dono shell e o jogo recebe EACCES). No Mi A3 o
+    run-as nao enxerga /sdcard/Android/data, mas la o dono e sempre o do app, ate para o que o shell grava."""
+    adb("exec-in", as_app(script), data=data)
+
+
 def put_save():
     src = a.save or SAVES[a.game]
     dst = f"{EXT}/{a.game}/B13EBABEBABEBABE" if X360 else pc_root() + "/saves"
@@ -67,8 +80,15 @@ def put_save():
     with tarfile.open(fileobj=buf, mode="w") as t:
         for name in sorted(os.listdir(src)):
             t.add(os.path.join(src, name), arcname=name)
-    # Pelo run-as os arquivos nascem do app (o adb push deixa dono shell).
-    adb("exec-in", f"run-as {APP} sh -c 'mkdir -p {dst} && cd {dst} && tar xf -'", data=buf.getvalue())
+    app_write(f"mkdir -p {dst} && cd {dst} && tar xf -", buf.getvalue())
+    want = sorted(hashlib.md5(open(os.path.join(d, f), "rb").read()).hexdigest() for d, _, fs in os.walk(src) for f in fs)
+    for _ in range(20):
+        found = re.findall(r"^[0-9a-f]{32}", sh(as_app(f"find {dst} -type f -exec md5sum {{}} +")), re.M)
+        if set(want) <= set(found):
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit(f"save nao chegou inteiro em {dst}")
     log(f"save reposto de {os.path.relpath(src, ROOT)}")
 
 
@@ -150,8 +170,15 @@ def summary(name, ft, perf, extra):
         f.write(line + "\n")
 
 
+KGSL = "/sys/class/kgsl/kgsl-3d0/gpuclk"
+KGSLCTL = "/data/local/tmp/kgslctl"  # tools/kgslctl.c; so nos Adreno
+
+
 def measure(name):
     process = pid()
+    clock = subprocess.Popen(["adb", "-s", a.serial, "shell",
+                              f"i=0; while [ $i -lt {a.secs // 2} ] && [ -r {KGSL} ]; do cat {KGSL}; sleep 2; i=$((i+1)); done"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     top = subprocess.Popen(["adb", "-s", a.serial, "shell", f"top -H -b -d {max(8, a.secs - 12)} -n 2 -p {process} -o TID,%CPU,CMD"],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if X360:
@@ -161,6 +188,8 @@ def measure(name):
         ft = sf_frames(a.secs)
     rows = [r.split(None, 2) for r in top.communicate(timeout=30)[0].decode("utf-8", "replace").split("TID")[-1].splitlines()[1:]]
     rows = sorted((r for r in rows if len(r) == 3 and re.fullmatch(r"[\d.]+", r[1])), key=lambda r: -float(r[1]))
+    mhz = sorted(int(x) // 1000000 for x in clock.communicate(timeout=30)[0].split())
+    mhz = f"{mhz[0]}/{sum(mhz) // len(mhz)}/{mhz[-1]}" if mhz else "-"
     cpu = ",".join(f"{r[2].strip()[:15]}={r[1]}" for r in rows[:6])
     with open(os.path.join(OUT, name + ".png"), "wb") as f:
         f.write(adb("exec-out", "screencap", "-p", binary=True))
@@ -170,14 +199,26 @@ def measure(name):
     if not ft:
         sys.exit(f"{name}: sem quadros")
     summary(name, ft, perf_lines(a.secs // (5 if X360 else 1)),
-            [f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"cpu:{cpu}"])
+            [f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"gpu_mhz={mhz}", f"cpu:{cpu}"])
+
+
+def governor():
+    """O "turbo" da v0.6.2 sobra ligado no aparelho quando o jogo morre e contamina a rodada seguinte."""
+    sh(f"[ -x {KGSLCTL} ] && {KGSLCTL} 1")
 
 
 sh(f"am force-stop {APP}"); time.sleep(1)
+governor()
 put_save()
 if X360:
     cv = "\n".join(["dbz3_perf_logging = true"] + ([f"game_data_root = {a.data}"] if a.data else []) + a.set) + "\n"
-    adb("exec-in", f"run-as {APP} sh -c 'cat > {EXT}/cvars.txt'", data=cv.encode())
+    app_write(f"cat > {EXT}/cvars.txt", cv.encode())
+    for _ in range(10):  # o exec-in volta antes de o aparelho terminar de gravar
+        if sh(f"cat {EXT}/cvars.txt").strip() == cv.strip():
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit("cvars.txt nao foi gravado")
     sh(f"am start -n {APP}/.game.GameActivity -e {APP}.GAME {a.game}")
 else:
     sh(f"am start -n {APP}/.game.PcGameActivity -e {APP}.GAME ds1_pc" + (f" -e {APP}.ENV '{a.env}'" if a.env else ""))
@@ -203,5 +244,6 @@ with open(os.path.join(OUT, a.name + ".log"), "wb") as f:  # para conferir ou re
     f.write(adb("exec-out", f"cat {EXT}/logs/" + (f"{a.game}_last.log" if X360 else "ds1_pc_last.log"), binary=True))
 if not a.keep:
     sh(f"am force-stop {APP}")
+    governor()
 if X360:
     sh(f"rm -f {EXT}/cvars.txt")

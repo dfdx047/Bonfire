@@ -17,6 +17,11 @@
 #include <rex/perf/frame_rate.h>
 #include <rex/runtime.h>
 
+// rex/ui/vulkan/instance.h (librexruntime.so); o cabecalho inteiro puxa o RenderDoc.
+namespace rex::ui::vulkan {
+void AllowGpuPowerControl(bool allow);
+}
+
 extern std::atomic<bool> g_souls_pause;
 extern std::mutex g_souls_pause_mu;
 extern std::condition_variable g_souls_pause_cv;
@@ -40,6 +45,7 @@ Java_com_dfdx047_bonfire_game_NativeGameState_nativeSetPaused(JNIEnv*, jclass, j
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - paused_at).count();
     REXLOG_INFO("bonfire: jogo retomado apos {:.1f}s de pausa (menu lateral)", s);
   }
+  rex::ui::vulkan::AllowGpuPowerControl(!want);
   auto* rt = rex::Runtime::instance();
   auto* audio = rt ? static_cast<rex::audio::AudioSystem*>(rt->audio_system()) : nullptr;
   {

@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import br.com.stationz.cloud.StationCloudGate
 import com.dfdx047.bonfire.data.LauncherAudio
 import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.data.SoulsMeta
 import com.dfdx047.bonfire.data.StationZCloudBridge
 import com.dfdx047.bonfire.data.UpdateNotifier
 import com.dfdx047.bonfire.ui.GamepadAction
@@ -175,6 +176,7 @@ class LauncherActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         LauncherAudio.onLauncherResume(this)
+        SoulsMeta.releaseGpuClock()
         vm.refreshInstalls()
         vm.refreshSaves()
         vm.refreshAchievements()
