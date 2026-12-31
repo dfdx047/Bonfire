@@ -100,10 +100,18 @@ index e10734d3b671adfdfb32a3d946c617286e95487f..5735bbc0945256f057ca8a566190f8f1
  // Queues the device's Begin*Vertices draw with its vertices as they are now,
  // and copies those of one it recorded into a command buffer. Every hook calls
 diff --git a/gpu/backend/video.cpp b/gpu/backend/video.cpp
-index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d529a82706 100644
+index e1f4fed406622fc94f666643bd1e8df419d682e7..19da1e81bab1cfc14b35e6de3290558401e5697b 100644
 --- a/gpu/backend/video.cpp
 +++ b/gpu/backend/video.cpp
-@@ -53,6 +53,7 @@
+@@ -38,6 +38,7 @@
+ #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (package 28b): banjo_renut_record_worker
+ #include <rex/frame_latency.h>  // banjo-nx (2026-10-20): the latency probe's "input -> GPU done"
+ #include <rex/cvar.h>  // sa2-nx (2026-10-20): sa2_renut_double_buffer
++#include <rex/perf/frame_rate.h>  // Bonfire: RecordPresentWait
+ #if defined(PLUME_DEKO3D)
+ #include <plume_deko3d.h>  // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): fence copies
+ #endif
+@@ -53,6 +54,7 @@
  #include "host_shaders/target_readback_cs.spirv.h"
  #include "host_shaders/texture_mip_ps.spirv.h"
  #include "host_shaders/resolve_copy_ps.spirv.h"
@@ -111,7 +119,19 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
  #if defined(PLUME_DEKO3D)  // banjo-nx (2026-10-17): the deko3d back end's (tools/deko3d_host_shader.py)
  #include "host_shaders/depth_resolve_ms_ps.deko3d.h"
  #include "host_shaders/depth_resolve_ps.deko3d.h"
-@@ -122,6 +123,20 @@ REXCVAR_DEFINE_BOOL(sa2_renut_double_buffer, false, "SA2/Renderer",
+@@ -86,6 +88,11 @@ REXCVAR_DEFINE_STRING(swordman_renut_compact_sets, "auto", "SwordMan",
+     .allowed({"auto", "on", "off"})
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ 
++REXCVAR_DEFINE_BOOL(souls_renut_point_gs, false, "Souls",
++                    "Renut: point sprites through a geometry shader; off, the vertex shader makes the four corners (the "
++                    "Adreno 610 hangs and the Mali compiler crashes on the geometry shader)")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++
+ REXCVAR_DEFINE_BOOL(swordman_renut_no_gs, false, "SwordMan",
+                     "Renut (diagnostic): no geometry shaders (rectangle lists as triangle lists, point sprites as "
+                     "points)")
+@@ -122,6 +129,20 @@ REXCVAR_DEFINE_BOOL(sa2_renut_double_buffer, false, "SA2/Renderer",
  
  namespace renut::gpu {
  
@@ -132,7 +152,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
  // banjo-nx (2026-10-19, CPU proposal 5): State() is inline (video.h): a load of this pointer, set by the first call.
  VideoState *g_state = nullptr;
  
-@@ -131,6 +146,12 @@ VideoState &StateSlow() {
+@@ -131,6 +152,12 @@ VideoState &StateSlow() {
    return s;
  }
  
@@ -145,7 +165,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
  namespace {
  
  #if defined(__ANDROID__)
-@@ -142,10 +163,11 @@ constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_U
+@@ -142,10 +169,11 @@ constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_U
  #endif
  
  bool BuildUtilityLayout(VideoState &s) {
@@ -159,7 +179,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
  
    plume::RenderDescriptorSetBuilder samplers;
    samplers.begin();
-@@ -160,7 +182,16 @@ bool BuildUtilityLayout(VideoState &s) {
+@@ -160,7 +188,16 @@ bool BuildUtilityLayout(VideoState &s) {
      RGPU_ERROR("Bindless descriptor set creation failed");
      return false;
    }
@@ -177,7 +197,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
    s.sampler_slot_used.assign(kSamplerDescriptorCount, false);
    s.texture_slot_used[kNullTextureSlot] = true;
    s.sampler_slot_used[kLinearClampSamplerSlot] = true;
-@@ -202,8 +233,8 @@ bool BuildSamplers(VideoState &s) {
+@@ -202,8 +239,8 @@ bool BuildSamplers(VideoState &s) {
      RGPU_ERROR("Sampler creation failed");
      return false;
    }
@@ -188,7 +208,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
    return true;
  }
  
-@@ -232,7 +263,8 @@ bool BuildNullTexture(VideoState &s) {
+@@ -232,7 +269,8 @@ bool BuildNullTexture(VideoState &s) {
      return false;
    // Every slot starts pointing at the 2D one, so a stale index still reads a
    // live (zero) descriptor. Contents are uploaded on the first command list.
@@ -198,7 +218,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
      s.texture_set->setTexture(i, s.null_texture.get(), plume::RenderTextureLayout::SHADER_READ,
                                s.null_texture_view.get());
    }
-@@ -328,6 +360,10 @@ bool BuildPresentPipeline(VideoState &s) {
+@@ -328,6 +366,10 @@ bool BuildPresentPipeline(VideoState &s) {
  bool BuildDepthResolvePipelines(VideoState &s) {
    // banjo-nx (2026-10-18): the colour resolves drawn on deko3d (DrawResolveCopy); optional.
    s.resolve_copy_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_copy_ps), "resolve_copy_ps");
@@ -209,7 +229,16 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
    s.depth_resolve_ps[0] =
        CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ps), "depth_resolve_ps");
    s.depth_resolve_ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ms_ps),
-@@ -475,10 +511,11 @@ plume::RenderDescriptorSetBuilder TargetReadbackSetBuilder() {
+@@ -382,6 +424,8 @@ void BuildRectangleListShader(VideoState &s) {
+     return;
+   }
+ #endif
++  if (!REXCVAR_GET(souls_renut_point_gs))
++    return;
+   s.point_sprite_gs =
+       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(point_sprite_gs), "point_sprite_gs");
+   if (DrawSetsCompact() && IsVulkan()) {
+@@ -475,10 +519,11 @@ plume::RenderDescriptorSetBuilder TargetReadbackSetBuilder() {
  // Optional: without it, render targets the game reads back on the CPU (photo
  // mode's photos, guest/photo_capture.cpp) are not read back.
  void BuildTargetReadbackPipeline(VideoState &s) {
@@ -223,7 +252,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
  
    plume::RenderPipelineLayoutBuilder layout;
    layout.begin(false, false);
-@@ -581,8 +618,9 @@ void DrainSlot(VideoState &s, uint32_t slot) {
+@@ -581,8 +626,9 @@ void DrainSlot(VideoState &s, uint32_t slot) {
    s.exported_streams_used[slot] = 0;
    s.gpu_fetch_data_used[slot] = 0;
    s.memexport_scratch_used[slot] = 0;
@@ -234,7 +263,17 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
        // banjo-nx: banjo_renut_diag_poison_slots points it at magenta instead.
        const bool poison = s.poison_texture != nullptr;
        s.texture_set->setTexture(index, poison ? s.poison_texture.get() : s.null_texture.get(),
-@@ -1102,9 +1140,18 @@ bool Video::CreateHostDevice() {
+@@ -745,6 +791,9 @@ void CollectGpuTime(VideoState &s, uint32_t slot) {
+       total += ns[2 * i + 1] - ns[2 * i];
+   }
+   frame_stats::OnGpuFrame(double(total) / 1e6);
++  // Bonfire: Dark Souls' alternation of drawn and skipped steps holds while the GPU cannot draw every step
++  // (ds1_frame_skip.cpp, which reads the emulated presenter's wait for the frame before): what a frame takes over 30 ms.
++  rex::perf::RecordPresentWait(total > 30000000ull ? (total - 30000000ull) / 1000ull : 0);
+ }
+ 
+ } // namespace
+@@ -1102,9 +1151,18 @@ bool Video::CreateHostDevice() {
    const bool adreno = uint32_t(s.device->getDescription().vendor) == 0x5143;
    // Zandatsu (renut/0028): the Qualcomm driver on Adreno 7xx Gen 3 / 8xx binds 7 too and crashes inside
    // vkCreatePipelineLayout (fault 0x100000019) with 8; src/renut_glue.cpp asks for the compact layout there.
@@ -256,7 +295,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
      RGPU_INFO("Draw layout: compact descriptor sets ({} bound at most)", s.device->getCapabilities().maxBoundDescriptorSets);
    if (!BuildUtilityLayout(s) || !BuildSamplers(s) || !BuildNullTexture(s) ||
        !BuildPresentPipeline(s) || !BuildDepthResolvePipelines(s) || !BuildDrawLayout(s)) {
-@@ -1336,22 +1383,25 @@ UploadRing &Video::UploadsLocked() {
+@@ -1336,22 +1394,25 @@ UploadRing &Video::UploadsLocked() {
  
  uint32_t Video::AllocateTextureSlotLocked() {
    auto &s = State();
@@ -285,7 +324,7 @@ index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d5
  }
  
  uint32_t Video::TextureSlotsInUseLocked() {
-@@ -1360,7 +1410,7 @@ uint32_t Video::TextureSlotsInUseLocked() {
+@@ -1360,7 +1421,7 @@ uint32_t Video::TextureSlotsInUseLocked() {
  
  void Video::FreeTextureSlotLocked(uint32_t slot) {
    auto &s = State();
@@ -504,7 +543,7 @@ index e9a3dcc97ab99207263d1403f30c50a51da7cbfd..363c08c560005e678e15d219d79566be
  
  // Flags (11068; N&B 0x2ABC) bits: 0x01 the draws that follow run in each tile's pass,
 diff --git a/gpu/d3d/hooks/device.cpp b/gpu/d3d/hooks/device.cpp
-index c21d60575316d1e0578c729d8037aae40807660f..919d1c22e0772cb0f5b38d19726393002091f627 100644
+index c21d60575316d1e0578c729d8037aae40807660f..cdd04c54cd879d0d1f5fb0b074d62918ddef2133 100644
 --- a/gpu/d3d/hooks/device.cpp
 +++ b/gpu/d3d/hooks/device.cpp
 @@ -108,25 +108,25 @@ constexpr u8 kDeviceFlagImmediateFences = 0x02;
@@ -551,7 +590,35 @@ index c21d60575316d1e0578c729d8037aae40807660f..919d1c22e0772cb0f5b38d1972639300
  
  // sa2-nx (2026-10-20): the SDK's core layout (system/xthread.cpp).
  REXCVAR_DEFINE_BOOL(sa2_renut_core_layout, true, "SA2/Renderer",
-@@ -988,7 +988,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
+@@ -966,10 +966,18 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
+       shown_2d = frame_2d;
+     }
+     PresentImage image;
++    // Bonfire: a step Dark Souls did not draw shows the image already on screen. Presenting it again only waited: Android
++    // lets one frame be pending and holds the next present until the GPU has finished it, so the render thread stood
++    // still for the whole of the drawn frame. Never two in a row, so a new window or an overlay is still followed.
++    static bool repeated_before = false;
++    bool repeated = false;
+     {
+       std::lock_guard lock(State().mutex);
+       renut::gpu::SetFrame2D(frame_2d);
+       image = FrontBufferImageLocked(front_buffer);
++      const HostTexture *own_buffer = FindHostTextureLocked(front_buffer);
++      repeated = !repeated_before && image.texture && own_buffer && FindFrontBufferLocked(front_buffer) != own_buffer;
++      repeated_before = repeated;
+       if (image.texture)
+         State().last_front_buffer = front_buffer;
+       AdvanceTextureFrameLocked();
+@@ -979,7 +987,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
+     MaybeReportMemory();
+     // The front buffer is the texture the game resolved the frame into.
+     Video::NotePresentingSwap(swap_ordinal);  // banjo-nx (2026-10-20): the probe's "input -> GPU done"
+-    if (!skipped) {
++    if (!skipped && !repeated) {
+       Video::Present(image.texture ? &image : nullptr);
+       // SwordMan (2026-10-27): the SDK's FPS overlay ("Display": the frames that reach the screen).
+       rex::perf::GetPresentStats().shown.fetch_add(1, std::memory_order_relaxed);
+@@ -988,7 +996,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
      // The Xbox vblank handler advanced the latter. With no GPU interrupt, publish
      // completion here, after this frame has consumed its buffers and presented.
      if (completed_swap) {
@@ -560,7 +627,7 @@ index c21d60575316d1e0578c729d8037aae40807660f..919d1c22e0772cb0f5b38d1972639300
          *displayed = completed_swap;
      }
      {
-@@ -1348,6 +1348,8 @@ REX_EXTERN(__imp__sub_826B2418);  // Direct3D_CreateDevice, the original
+@@ -1348,6 +1356,8 @@ REX_EXTERN(__imp__sub_826B2418);  // Direct3D_CreateDevice, the original
  REX_EXTERN(__imp__sub_826C0C48);  // D3D::InitializePresentationParameters (CDevice*, D3DPRESENT_PARAMETERS*)
  REX_EXTERN(__imp__sub_826C0278);  // D3D::InitializeApiState (CDevice*)
  
@@ -569,7 +636,7 @@ index c21d60575316d1e0578c729d8037aae40807660f..919d1c22e0772cb0f5b38d1972639300
  namespace {
  
  // HRESULT Direct3D_CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, void*, DWORD BehaviorFlags,
-@@ -1355,20 +1357,8 @@ namespace {
+@@ -1355,20 +1365,8 @@ namespace {
  void Sa2CreateDevice(PPCContext &ctx, uint8_t *base) {
    // Hook addresses and layouts are specific to the user's MGR executable.
    // Refuse a different binary before substituting any device/GPU behavior.
@@ -592,7 +659,7 @@ index c21d60575316d1e0578c729d8037aae40807660f..919d1c22e0772cb0f5b38d1972639300
    if (!guest_code_matches) {
      ctx.r3.u64 = 0x80004005u;
      return;
-@@ -1444,6 +1434,7 @@ void Sa2CreateDevice(PPCContext &ctx, uint8_t *base) {
+@@ -1444,6 +1442,7 @@ void Sa2CreateDevice(PPCContext &ctx, uint8_t *base) {
      // From here the title device's fences complete on the render thread (KickFence).
      bytes[kDeviceOffsetFlags2] &= u8(~kDeviceFlagImmediateFences);
      Video::SetGuestDevice(device_va);
@@ -688,7 +755,7 @@ index c8ef798c0addd8d9ec557842626032dd13c89e73..7035de0f67562e9c888abe9c5d554a60
      RegisterGuestDeclaration(declaration, elements);
  }
 diff --git a/gpu/render/draw.cpp b/gpu/render/draw.cpp
-index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54d0ab2649 100644
+index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..aafd35b111f079c30c981035d15495f2747f5600 100644
 --- a/gpu/render/draw.cpp
 +++ b/gpu/render/draw.cpp
 @@ -383,6 +383,9 @@ void BindConstantSet(plume::RenderCommandList *cmd, uint32_t set_index, plume::R
@@ -713,7 +780,17 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
      if (binding.stacked) {
        index |= kStackedTextureBit;
        if (fetch.VolumeMagFilter() != TextureFilter::Point ||
-@@ -4419,7 +4427,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -3257,7 +3265,8 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
+   key.vertex_shader = vs->entry;
+   key.pixel_shader = ps ? ps->entry : nullptr;
+   key.layout_hash = declaration->layout_hash;
+-  key.topology = Topology(primitive);
++  key.topology = primitive == kPointList && per_instance ? plume::RenderPrimitiveTopology::TRIANGLE_STRIP
++                                                         : Topology(primitive);
+   key.color_count = t.color_count;
+   for (uint32_t i = 0; i < t.color_count; ++i)
+     key.color_formats[i] = t.colors[i]->format;
+@@ -4419,7 +4428,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    const ChainHint &chain = g_chain_hint;
    Targets targets;
    bool targets_reused = false;
@@ -722,7 +799,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
        g_targets_reuse.epoch == SurfaceEpochLocked()) {
      targets_reused = true;
      for (u32 i = 0; targets_reused && i <= d3d::kMaxRenderTargets; ++i) {
-@@ -4565,7 +4573,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -4565,7 +4574,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    };
    static TexturesReuse treuse;
    bool textures_reused = targets_reuse_on && chain.seq && chain.seq == treuse.seq + 1 && treuse.mask == texture_mask &&
@@ -731,7 +808,27 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
                           treuse.frame == TextureFrameLocked() && treuse.epoch == g_texture_epoch &&
                           treuse.depth_epoch == g_depth_epoch && treuse.depth == targets.depth;
    for (u32 r = 0; textures_reused && r < d3d::kTextureFetchSlots; ++r) {
-@@ -5055,7 +5063,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -4769,6 +4778,19 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+   // it in PrepareGeometry); the guest's r0.x is the vertex index itself.
+   if (!call.tessellation)
+     sc.tessellation[3] = geometry.first_vertex;
++  // Bonfire: point sprites as instances of a four-vertex strip, no geometry shader (renutPointQuad, shader_common.h).
++  if (call.primitive == kPointList && !State().point_sprite_gs) {
++    if (!geometry.indexed) {
++      geometry.instance_count = geometry.vertex_count;
++      geometry.vertex_count = 4;
++      geometry.per_instance = true;
++      sc.tessellation[0] = 5;
++    } else {
++      static uint32_t indexed_logged = 0;
++      if (LogLimited(indexed_logged, 1))
++        RGPU_WARN("Indexed point sprites are drawn as single pixels");
++    }
++  }
+   GpuStreams gpu_streams;
+   if (!ConvertExportedStreamsLocked(s, device, call, *vs, shader_strides, *declaration, geometry,
+                                     gpu_streams)) {
+@@ -5055,7 +5077,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
  
    if (!g_bound.layout) {
      cmd->setGraphicsPipelineLayout(s.draw_layout.get());
@@ -742,7 +839,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
        cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
        cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
      } else {
-@@ -5219,13 +5229,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -5219,13 +5243,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the targets this draw can write.
    for (u32 i = 0; i < targets.color_count && i < key.color_count; ++i)
      if ((key.color_mask >> (4 * i)) & 0xF)
@@ -758,7 +855,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
      if (dc & 1)
        targets.depth->stencil_used = true;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
    }
-@@ -5479,7 +5489,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -5479,7 +5503,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
    for (uint32_t i = 0; i < t.color_count; ++i) {
      if (!(flags & (1u << i)))
        continue;
@@ -767,7 +864,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
      cmd->clearColor(i, clear_color, &host_rect, 1);
      ColorAliasesLocked(t.colors[i], found);
      for (HostSurface *alias : found) {
-@@ -5489,7 +5499,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -5489,7 +5513,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      }
    }
    if (t.depth && (flags & 0x30)) {
@@ -776,7 +873,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
      cmd->clearDepthStencil((flags & 0x10) != 0, (flags & 0x20) != 0, depth, stencil & 0xFF,
                             &host_rect, 1);
    }
-@@ -5505,7 +5515,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -5505,7 +5529,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
        continue;
      const plume::RenderRect alias_host = ScaleRect(alias_rect, a.scale);
@@ -785,7 +882,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
      cmd->clearColor(0, clear_color, &alias_host, 1);
    }
    swordman::gpu_markers::After(cmd, clear_marker);
-@@ -5733,10 +5743,12 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
+@@ -5733,10 +5757,12 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
  // fences with a full barrier before and after (the 3D engine idle for the whole copy); a draw is ordered by the usual
  // fragment barriers and overlaps the work around it. Same format both sides, 2D level 0, slice 0: every texel is written
  // back bit for bit. 'rect' is the source rect and (host_x, host_y) its place in the destination, in host pixels.
@@ -800,7 +897,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
        dest->dimension != TextureDimension::Tex2D || dest->stacked)
      return false;
    switch (surface->format) {  // formats a texel load gives back exactly when written as a colour
-@@ -5760,16 +5772,16 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+@@ -5760,16 +5786,16 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
    const uint32_t source_slot = SurfaceSampleSlotLocked(surface);
    if (source_slot == kInvalidDescriptor)
      return false;
@@ -820,7 +917,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
      desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
      desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
      pipeline = s.device->createGraphicsPipeline(desc);
-@@ -5819,6 +5831,25 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+@@ -5819,6 +5845,25 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
    return true;
  }
  
@@ -846,7 +943,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
  plume::RenderRect ClampRect(const ClearRect *rect, uint32_t width, uint32_t height) {
    if (!rect)
      return plume::RenderRect(0, 0, int32_t(width), int32_t(height));
-@@ -6110,7 +6141,10 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
+@@ -6110,7 +6155,10 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
        const uint32_t slice = volume ? 0 : dest_slice;
        const uint32_t z = volume ? dest_slice : 0;
        const bool fits = fit(dest, src);
@@ -858,7 +955,7 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
        if (fits && banjo::renut_gpu::ResolveSkipOn() && dest->resolve_signature == sig) {
          // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the same resolve of an unchanged source is in dest already.
          banjo::renut_gpu::CountSkippedResolve(false);
-@@ -6130,7 +6164,9 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
+@@ -6130,7 +6178,9 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
                                            int32_t(host_x) + (rect.right - rect.left),
                                            int32_t(host_y) + (rect.bottom - rect.top));
          const bool multisampled = surface->samples != plume::RenderSampleCount::COUNT_1;
@@ -869,6 +966,22 @@ index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..7b6482ddc832bc0bf9ca3d680154cb54
            // A destination with host levels takes it through a single-level
            // target (ResolveStagingLocked): plume's Vulkan resolve writes every
            // level of its destination (D3D12's writes level 0 only, and
+@@ -6297,13 +6347,13 @@ bool ReadRenderTargetLocked(const u8 *device_state, u32 source, u32 &width, u32
+ }
+ 
+ bool FrontBufferWrittenLocked(u32 texture_va) {
+-  const HostTexture *texture = FindHostTextureLocked(texture_va);
++  const HostTexture *texture = FindFrontBufferLocked(texture_va);
+   return texture && texture->texture && texture->gpu_written;
+ }
+ 
+ PresentImage FrontBufferImageLocked(u32 texture_va) {
+   PresentImage image;
+-  HostTexture *texture = FindHostTextureLocked(texture_va);
++  HostTexture *texture = FindFrontBufferLocked(texture_va);
+   if (!texture || !texture->texture || texture->slot == UINT32_MAX)
+     return image;
+   image.texture = texture->texture.get();
 diff --git a/gpu/render/format.cpp b/gpu/render/format.cpp
 index dd495f6778caede419698e44ac2b178a9e7b5591..a2a35d0c300132749a6ac12e4c381157c2c5c132 100644
 --- a/gpu/render/format.cpp
@@ -1036,7 +1149,7 @@ index 88e2548fb3e9bb745af83bef9bd6cdf2e328553a..8ac240b1eea7933b63f26a2377a6d955
  // Everything a pipeline is built from. Compared and hashed as raw bytes, so
  // it is always zero-initialised before filling.
 diff --git a/gpu/render/textures.cpp b/gpu/render/textures.cpp
-index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa0b0515b2 100644
+index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..41e8fb8d6f4861e78ca119122427ea332ca0c646 100644
 --- a/gpu/render/textures.cpp
 +++ b/gpu/render/textures.cpp
 @@ -52,7 +52,7 @@ namespace {
@@ -1057,7 +1170,16 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
  constexpr double kEvictMemoryShare = 0.85;
  
  // Linear textures (see BindTextureLocked): how often a lock-driven texture
-@@ -1022,7 +1022,7 @@ void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
+@@ -915,6 +915,8 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
+   slot->gpu_written = true;
+   slot->uploaded = true;
+   slot->used_frame = g_frame;
++  static uint64_t resolve_serial = 0;
++  slot->last_resolve = ++resolve_serial;  // Bonfire: FindFrontBufferLocked
+   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
+   if (entry != slot.get()) {
+     entry = slot.get();
+@@ -1022,7 +1024,7 @@ void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
  // table filling up or video memory near its budget, the host textures idle
  // for a while go.
  void EvictIdleTexturesLocked() {
@@ -1066,7 +1188,7 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
    GpuMemoryUsage memory;
    if (!slots) {
      memory = QueryGpuMemory(State().device.get());
-@@ -1045,7 +1045,7 @@ void EvictIdleTexturesLocked() {
+@@ -1045,7 +1047,7 @@ void EvictIdleTexturesLocked() {
    if (slots) {
      RGPU_WARN("Textures: bindless table nearly full; {} idle host textures released ({} of {} "
                "slots in use)",
@@ -1075,7 +1197,7 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
    } else if (!idle.empty()) {
      RGPU_WARN("Textures: video memory near its budget ({} of {} MB); {} idle host textures "
                "released",
-@@ -1065,7 +1065,7 @@ constexpr uint64_t kColdCheckFrames = 32;
+@@ -1065,7 +1067,7 @@ constexpr uint64_t kColdCheckFrames = 32;
  constexpr uint64_t kColdFrames = 120;
  
  void EvictColdTexturesLocked(uint64_t reserve) {
@@ -1084,7 +1206,7 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
    uint64_t left = 0, used = 0, budget = 0;
    if (!slots) {
      const GpuMemoryUsage memory = QueryGpuMemory(State().device.get());
-@@ -1098,7 +1098,7 @@ void EvictColdTexturesLocked(uint64_t reserve) {
+@@ -1098,7 +1100,7 @@ void EvictColdTexturesLocked(uint64_t reserve) {
      if (slots) {
        RGPU_WARN("Textures: bindless table three quarters full (banjo_renut_memory_policy); {} cold host textures "
                  "released ({} of {} slots in use)",
@@ -1093,7 +1215,49 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
      } else {
        RGPU_WARN("Textures: {} MB of the GPU memory budget left ({} of {} MB used), under the {} MB reserve "
                  "(banjo_renut_memory_policy); {} cold host textures released",
-@@ -1966,7 +1966,7 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
+@@ -1162,6 +1164,22 @@ HostTexture *FindHostTextureLocked(u32 texture_va) {
+   return it != g_textures.end() ? it->second.get() : nullptr;
+ }
+ 
++// Bonfire: on a step it does not draw, Dark Souls swaps a front buffer it filled by memory export with the mix of the last
++// two images. The renderer's texture of that buffer never gets it and kept an older picture (the loading screen, seen
++// between the frames wherever the GPU was late). A front buffer nothing was resolved into since the image on screen shows
++// that image again.
++HostTexture *FindFrontBufferLocked(u32 texture_va) {
++  static u32 shown_va = 0;
++  HostTexture *own = FindHostTextureLocked(texture_va);
++  HostTexture *shown = shown_va && shown_va != texture_va ? FindHostTextureLocked(shown_va) : nullptr;
++  if (own && shown && shown->texture && shown->last_resolve > own->last_resolve && shown->width == own->width &&
++      shown->height == own->height)
++    return shown;
++  if (own)
++    shown_va = texture_va;
++  return own;
++}
++
+ void ReleaseHostTextureLocked(u32 texture_va) {
+   auto it = g_textures.find(texture_va);
+   if (it == g_textures.end())
+@@ -1905,6 +1923,18 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
+     desc.anisotropyEnabled = true;
+     desc.maxAnisotropy = min_anisotropy;
+   }
++  // Bonfire: o filtro escolhido no app (anisotropic_override, o mesmo do renderizador emulado: 0 e 1 desligam, 2 a 5 sao
++  // 2x a 16x, -1 deixa o do jogo) vale para as mesmas texturas: com mips e filtro linear. Lido uma vez, no arranque.
++  static const int app_anisotropy = [] {
++    const std::string value = rex::cvar::GetFlagByName("anisotropic_override");
++    return value.empty() ? -1 : std::atoi(value.c_str());
++  }();
++  if (app_anisotropy >= 0 && app_anisotropy <= 5 && lod_scale.code == 0 &&
++      desc.minFilter == plume::RenderFilter::LINEAR && desc.magFilter == plume::RenderFilter::LINEAR &&
++      fetch.MipFilter() != TextureFilter::BaseMap && fetch.MaxMipLevel() > fetch.MinMipLevel()) {
++    desc.anisotropyEnabled = app_anisotropy > 1;
++    desc.maxAnisotropy = app_anisotropy > 1 ? (1u << (app_anisotropy - 1)) : 1;
++  }
+   desc.minLOD = float(fetch.MinMipLevel());
+   desc.maxLOD = fetch.MipFilter() == TextureFilter::BaseMap ? float(fetch.MinMipLevel())
+                                                             : float(fetch.MaxMipLevel());
+@@ -1966,7 +1996,7 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
    if (!sampler)
      return kLinearClampSamplerSlot;
    s.sampler_slot_used[slot] = true;
@@ -1103,10 +1267,18 @@ index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa
    g_samplers.emplace(key, slot);
    return slot;
 diff --git a/gpu/render/textures.h b/gpu/render/textures.h
-index 017e5c87e67bb96cdac20a1780f58930abb4b4af..7d7e393729edbcc6b84bbb5f09e7cec342aa5444 100644
+index 017e5c87e67bb96cdac20a1780f58930abb4b4af..f1c9814404da64db12c71d309be1c3536fe9b4a5 100644
 --- a/gpu/render/textures.h
 +++ b/gpu/render/textures.h
-@@ -175,6 +175,8 @@ constexpr uint32_t kStackedLayerWrapBit = 0x20000000u;
+@@ -118,6 +118,7 @@ struct HostTexture {
+   // banjo-nx (2026-10-18): a resolve destination as the target of DrawResolveCopy (draw.cpp), made at its first one.
+   std::unique_ptr<plume::RenderFramebuffer> copy_framebuffer;
+   uint64_t resolves = 0;
++  uint64_t last_resolve = 0;  // Bonfire: when, among the resolves into any texture (FindFrontBufferLocked)
+   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the signature of the last resolve into it (render/draw.cpp), 0 once
+   // anything else wrote it (an upload, a words copy).
+   uint64_t resolve_signature = 0;
+@@ -175,6 +176,8 @@ constexpr uint32_t kStackedLayerWrapBit = 0x20000000u;
  // factor the shaders divide the texture's size by for texel offsets and
  // texel coordinates (RENUT_RESOLUTION_SCALE_SHIFT in shader_common.h).
  constexpr uint32_t kResolutionScaleShift = 26;
@@ -1114,6 +1286,15 @@ index 017e5c87e67bb96cdac20a1780f58930abb4b4af..7d7e393729edbcc6b84bbb5f09e7cec3
 +constexpr uint32_t kFetchExponentShift = 20;
  // The most host levels a resolve destination gets (ExtraLevels).
  constexpr uint32_t kMaxExtraLevels = 3;
+ 
+@@ -247,6 +250,8 @@ HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
+ 
+ // Existing host texture for a guest texture VA, or nullptr.
+ HostTexture *FindHostTextureLocked(u32 texture_va);
++// Bonfire: the host texture to show for a front buffer (the image on screen again when nothing newer is in it).
++HostTexture *FindFrontBufferLocked(u32 texture_va);
+ 
+ void ReleaseHostTextureLocked(u32 texture_va);
  
 diff --git a/gpu/render/vertex_format.cpp b/gpu/render/vertex_format.cpp
 index fd7209755cad5abe21cf2c73abda927b27d7b692..854f775e887c551dff574b2d740bb65be998c224 100644

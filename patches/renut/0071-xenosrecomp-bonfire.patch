@@ -1,6 +1,6 @@
-diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
---- a/XenosRecomp/shader_common.h	2026-12-31 17:59:42.713877905 +0000
-+++ b/XenosRecomp/shader_common.h	2026-12-31 17:59:42.715877885 +0000
+diff -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
+--- a/XenosRecomp/shader_common.h	2026-12-31 19:59:36.277990524 +0000
++++ b/XenosRecomp/shader_common.h	2026-12-31 19:59:36.278990514 +0000
 @@ -28,30 +28,34 @@
  // SPIR-V vertex input locations for reNut, shared with its host input-layout
  // builder. Covers every vertex element N&B's shaders declare. Like reblue's
@@ -83,16 +83,29 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
  // Host texels per guest texel, by the host's RenderScale code (render_scale.h): 1x, 2/3 (480p),
  // 1.5 (1080p), 2 (1440p), 3 (4K), 4, 0.5 (MGR 360p) and 4/3 (finer shadow/AO maps).
  float renutTextureScale(uint resourceDescriptorIndex)
-@@ -281,7 +293,7 @@
+@@ -279,10 +291,19 @@
+     return renutGuestSize(getTexture2DDimensions(getTexture2D(resourceDescriptorIndex)), resourceDescriptorIndex);
+ }
  
++// Bonfire: the offset is a literal of the fetch instruction and nearly always zero. The compiler may not drop 0 / size
++// (the size is not known to be nonzero), so every fetch asked for the texture's size; here the test folds away.
++float2 renutOffsetCoord(uint resourceDescriptorIndex, float2 texCoord, float2 offset)
++{
++    if (offset.x == 0.0 && offset.y == 0.0)
++        return texCoord;
++    return texCoord + offset / getTexture2DSize(resourceDescriptorIndex);
++}
++
  float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
  {
 -    return getTexture2D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+-        texCoord + offset / getTexture2DSize(resourceDescriptorIndex));
 +    return renutFetchScale(resourceDescriptorIndex) * getTexture2D(resourceDescriptorIndex).Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
-         texCoord + offset / getTexture2DSize(resourceDescriptorIndex));
++        renutOffsetCoord(resourceDescriptorIndex, texCoord, offset));
  }
  
-@@ -416,9 +428,12 @@
+ float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+@@ -416,9 +437,12 @@
  float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
  {
  #ifdef RENUT_RECOMP
@@ -106,16 +119,18 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
  }
  
  #ifdef RENUT_RECOMP
-@@ -426,7 +441,7 @@
+@@ -426,8 +450,8 @@
  // fetches in pixel shaders sample the register LOD.
  float4 tfetch2DLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod)
  {
 -    return getTexture2D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+-        texCoord + offset / getTexture2DSize(resourceDescriptorIndex), lod);
 +    return renutFetchScale(resourceDescriptorIndex) * getTexture2D(resourceDescriptorIndex).SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
-         texCoord + offset / getTexture2DSize(resourceDescriptorIndex), lod);
++        renutOffsetCoord(resourceDescriptorIndex, texCoord, offset), lod);
  }
  
-@@ -519,7 +534,7 @@
+ uint3 getTexture3DDimensions(Texture3D<float4> texture)
+@@ -519,7 +543,7 @@
      Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
      SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
      StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
@@ -124,7 +139,7 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
  }
  
  float4 tfetchStackedLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset, float lod)
-@@ -527,7 +542,7 @@
+@@ -527,7 +551,7 @@
      Texture2DArray<float4> texture = getStackedTexture(resourceDescriptorIndex);
      SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
      StackedCoords coords = getStackedCoords(resourceDescriptorIndex, texCoord, offset);
@@ -133,7 +148,7 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
          coords.weight);
  }
  
-@@ -536,7 +551,7 @@
+@@ -536,7 +560,7 @@
  {
      if (isStackedTexture(resourceDescriptorIndex))
          return tfetchStacked(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset);
@@ -142,7 +157,7 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
          texCoord + offset / getTexture3DSize(resourceDescriptorIndex));
  }
  
-@@ -544,7 +559,7 @@
+@@ -544,7 +568,7 @@
  {
      if (isStackedTexture(resourceDescriptorIndex))
          return tfetchStackedLevel(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset, lod);
@@ -151,7 +166,16 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
          texCoord + offset / getTexture3DSize(resourceDescriptorIndex), lod);
  }
  
-@@ -594,7 +609,7 @@
+@@ -571,7 +595,7 @@
+ float4 getCompTexLod2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+ {
+     return float4(getTexture2D(resourceDescriptorIndex).CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerDescriptorIndex],
+-        texCoord + offset / getTexture2DSize(resourceDescriptorIndex)), 0.0, 0.0, 0.0);
++        renutOffsetCoord(resourceDescriptorIndex, texCoord, offset)), 0.0, 0.0, 0.0);
+ }
+ 
+ float4 getCompTexLod3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)
+@@ -594,7 +618,7 @@
  
  float4 tfetchCubeLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData, float lod)
  {
@@ -160,7 +184,7 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
  }
  
  // Xenos rcpf / rsqf: infinities become 0 rather than clamping to FLT_MAX.
-@@ -815,8 +830,23 @@
+@@ -815,8 +839,23 @@
  {
      int index = int(roundIndex ? floor(indexValue + 0.5) : floor(indexValue));
      uint address = (slot & ~0x3u) + uint(index * int(strideDwords) + offsetDwords) * 4u;
@@ -184,9 +208,50 @@ diff --color -ru a/XenosRecomp/shader_common.h b/XenosRecomp/shader_common.h
      uint endian = slot & 0x3u;
  
      uint4 w;
-diff --color -ru a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
---- a/XenosRecomp/shader_recompiler.cpp	2026-12-31 17:59:42.714877895 +0000
-+++ b/XenosRecomp/shader_recompiler.cpp	2026-12-31 17:59:42.715877885 +0000
+@@ -951,12 +990,40 @@
+ // there), and in r1.y a corner permutation, 0 the identity. Quad patches (vs_b2740b93db9023c2,
+ // vs_c1cb11c6c0f59fb8): the patch index in r0.x, the domain (u, v) in r0.yz, and in r1.x a corner
+ // rotation, 0 the identity.
++#ifdef __spirv__
++// Bonfire: point sprites without a geometry shader. The Adreno 610 hangs on point_sprite_gs (Turnip) and the Mali
++// compiler crashes on it; here each point is an instance of a four-vertex strip and its vertex shader makes the corner.
++// Same size rules and coordinates as point_sprite_gs.hlsl: the exported size or the render state's, clamped to the
++// state's minimum and maximum; a negative size is a killed vertex. SharedConstants 1312: width, height, minimum, maximum.
++void renutPointQuad(uint vertexId, inout float4 position, inout float2 pointCoord, float pointSize)
++{
++    if (g_Tessellation.x != 5u)
++        return;
++    const float2 state = RENUT_SHARED_FLOAT2(1312);
++    const float2 limits = RENUT_SHARED_FLOAT2(1320);
++    float2 size = pointSize > 0.0 ? pointSize.xx : state;
++    if (limits.y > 0.0)
++        size = min(size, limits.y);
++    size = max(size, limits.x);
++    pointCoord = float2(vertexId & 1u, vertexId >> 1u);
++    position.xy += float2(pointCoord.x * 2.0 - 1.0, 1.0 - pointCoord.y * 2.0) * size / g_ViewportSize * position.w;
++    if (pointSize < 0.0)
++        position = asfloat(0x7FC00000u).xxxx;
++}
++#endif
++
+ void renutVertexRegisters(uint vertexId, uint instanceId, uint4 tessellation, out float4 r0, out float4 r1)
+ {
+     r0 = float4(vertexId + tessellation.w, 0.0, 0.0, 0.0);
+     r1 = 0.0;
+     if (tessellation.x == 0u)
+         return;
++    // Bonfire: a point sprite drawn as an instance of four vertices (renutPointQuad): the point is the instance.
++    if (tessellation.x == 5u)
++    {
++        r0.x = float(instanceId + tessellation.w);
++        return;
++    }
+ 
+     uint level = max(tessellation.y, 1u);
+     float patchIndex = float(tessellation.z + instanceId);
+diff -ru a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
+--- a/XenosRecomp/shader_recompiler.cpp	2026-12-31 19:59:36.278990514 +0000
++++ b/XenosRecomp/shader_recompiler.cpp	2026-12-31 19:59:36.279990504 +0000
 @@ -150,6 +150,7 @@
      { DeclUsage::TexCoord, 7 },
      { DeclUsage::TexCoord, 8 },
@@ -238,3 +303,14 @@ diff --color -ru a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recomp
      indent();
      print("r{}.", instr.dstRegister);
      printDstSwizzle(instr.dstSwizzle, false);
+@@ -3352,6 +3373,10 @@
+                             out += "\toKill = oPts.z != 0.0 ? -1.0 : 0.0;\n";
+                             out += "#endif\n";
+                         }
++                        // Bonfire: point sprites without a geometry shader (shader_common.h).
++                        out += "#ifdef __spirv__\n";
++                        out += "\trenutPointQuad(iVertexId, oPos, oPointCoord, oPointSize);\n";
++                        out += "#endif\n";
+                     #else
+                         out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
+                     #endif
