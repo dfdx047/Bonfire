@@ -38,7 +38,7 @@ object ShaderSeed {
             val dir = File(AppPaths.appDir, "${game.id}/cache/shaders/shareable")
             val stamp = File(dir, "$title.seed.id")
             val iso = IsoSource.current(game)
-            val origin = iso?.toString() ?: AppPaths.xexFile(game).let { "${it.length()} ${it.lastModified()}" }
+            val origin = iso?.toString() ?: gameRoot(game).let { r -> File(r, "Default.xex").takeIf { it.isFile } ?: File(r, "default.xex") }.let { "${it.length()} ${it.lastModified()}" }
             val id = "${CRC32().apply { update(recipe) }.value} $origin"
             val shaders = File(dir, "$title.seed.xsh")
             val pipelines = File(dir, "$title.seed.vk.xpso")
@@ -47,6 +47,13 @@ object ShaderSeed {
             val result = withSource(context, game) { assemble(recipe, it) } ?: return
             dir.mkdirs()
             stamp.delete()
+            if (result.built == 0) {
+                // Sem carimbo: a proxima abertura tenta de novo.
+                shaders.delete()
+                pipelines.delete()
+                AppLog.w("game", "X10: nenhum shader da receita foi achado em ${iso?.toString() ?: gameRoot(game).path}", null)
+                return
+            }
             shaders.writeBytes(result.shaders)
             pipelines.writeBytes(result.pipelines)
             stamp.writeText(id)
@@ -56,10 +63,14 @@ object ShaderSeed {
         }
     }
 
+    /** A pasta que o renderizador vai usar: a do app, ou a que o cvars.txt do usuario indicar. */
+    private fun gameRoot(game: SoulsGame): File =
+        System.getenv("REX_GAME_DATA_ROOT")?.takeIf { it.isNotBlank() }?.let(::File) ?: AppPaths.gameDir(game)
+
     private fun <T> withSource(context: Context, game: SoulsGame, use: (Source) -> T): T? {
         val iso = IsoSource.current(game)
         if (iso == null) {
-            val root = AppPaths.gameDir(game)
+            val root = gameRoot(game)
             return use(Source { path, offset, size ->
                 val file = File(root, path)
                 if (!file.isFile) null else RandomAccessFile(file, "r").use { read(it.channel, offset, size, file.length()) }
@@ -84,12 +95,13 @@ object ShaderSeed {
 
     fun assemble(recipe: ByteArray, source: Source): Result {
         val r = ByteBuffer.wrap(recipe).order(ByteOrder.LITTLE_ENDIAN)
-        require(r.int == 0x31445342) { "receita desconhecida" }
+        require(r.int == 0x32445342) { "receita desconhecida" }
         val sourceCount = r.int
         val shaderCount = r.int
         val pipelineCount = r.int
         val recordSize = r.int
         val version = r.int
+        val armCount = r.int
         val names = List(sourceCount) { ByteArray(r.short.toInt() and 0xFFFF).also(r::get).toString(Charsets.UTF_8) }
         val open = Opener(source)
         val out = ByteArrayOutputStream()
@@ -116,7 +128,7 @@ object ShaderSeed {
                 built++
             }
         }
-        val list = le(12 + pipelineCount * recordSize).putInt(0x53504558).putInt(0).putInt(version)
+        val list = le(12 + pipelineCount * recordSize).putInt(0x53504558).putInt(armCount).putInt(version)
         list.put(recipe, r.position(), pipelineCount * recordSize)
         return Result(out.toByteArray(), list.array(), built, shaderCount)
     }

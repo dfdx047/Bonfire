@@ -30,8 +30,8 @@ class ShaderSeedTest {
     private fun recipe(vararg names: String): ByteArray {
         val o = ByteArrayOutputStream()
         fun le(n: Int, f: ByteBuffer.() -> Unit) = o.write(ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN).apply(f).array())
-        o.write("BSD1".toByteArray())
-        le(20) { putInt(names.size); putInt(names.size); putInt(1); putInt(3); putInt(0x30112620) }
+        o.write("BSD2".toByteArray())
+        le(24) { putInt(names.size); putInt(names.size); putInt(1); putInt(3); putInt(0x30112620); putInt(1) }
         for (n in names) { le(2) { putShort(n.length.toShort()) }; o.write(n.toByteArray()) }
         for (i in names.indices) {
             le(20) { putLong(77L + i); putShort(i.toShort()); put(1); put(0); putInt(4); putShort(2); putShort(1) }
@@ -54,6 +54,8 @@ class ShaderSeedTest {
         assertArrayEquals(patched, r.shaders.copyOfRange(20, 28))
         assertArrayEquals(patched, r.shaders.copyOfRange(40, 48))
         assertEquals(2 or (1 shl 31), ByteBuffer.wrap(r.shaders).order(ByteOrder.LITTLE_ENDIAN).getInt(16))
+        // Quantos pipelines, do comeco da lista, valem no driver da Arm.
+        assertEquals(1, ByteBuffer.wrap(r.pipelines).order(ByteOrder.LITTLE_ENDIAN).getInt(4))
         assertArrayEquals(byteArrayOf(9, 8, 7), r.pipelines.copyOfRange(12, 15))
     }
 }

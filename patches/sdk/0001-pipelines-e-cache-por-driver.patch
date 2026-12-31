@@ -1379,7 +1379,7 @@ index 0000000000000000000000000000000000000000..ac4c8fca78ab4914ffe555bffa647a6a
 +
 +}  // namespace rex::graphics::vulkan
 diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
-index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb9451dda1376 100644
+index 9a65314b149f93e81f2917badf1f3a5fdf850a45..aa577dcb3ab0662e622394c8cbb13464a0f754f4 100644
 --- a/src/graphics/vulkan/pipeline_cache.cpp
 +++ b/src/graphics/vulkan/pipeline_cache.cpp
 @@ -45,6 +45,7 @@
@@ -1611,7 +1611,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      PipelineCreationArguments creation_arguments;
      if (!TryGetPipelineCreationArgumentsForDescription(pipeline_description, &pipeline,
                                                         creation_arguments)) {
-@@ -1055,6 +1098,146 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+@@ -1055,6 +1098,167 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
    storage_write_thread_ = rex::thread::Thread::Create({}, [this]() { StorageWriteThread(); });
    assert_not_null(storage_write_thread_);
    storage_write_thread_->set_name("Vulkan Storage writer");
@@ -1644,10 +1644,32 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
 +  std::memcpy(shaders_header, shaders.data(), sizeof(shaders_header));
 +  const uint32_t version =
 +      std::max(PipelineDescription::kVersion, SpirvShaderTranslator::Modification::kVersion);
-+  if (list_header[0] != 0x53504558 || list_header[1] != 0 ||
++  if (list_header[0] != 0x53504558 ||
 +      rex::byte_swap(list_header[2]) != version || shaders_header[0] != 0x48534558 ||
 +      rex::byte_swap(shaders_header[1]) != ShaderStoredHeader::kVersion) {
 +    REXGPU_WARN("X10: a lista semeada e de outra versao do renderizador e foi ignorada");
++    return;
++  }
++
++  // The Arm compiler crashed on a state recorded on Adreno, which the game never asks for on Mali. The second word of the
++  // header is how many of the first pipelines the game used on the Arm driver; Mali only prepares those. A driver where the
++  // list was never measured prepares nothing.
++  const size_t listed = (list.size() - sizeof(list_header)) / sizeof(PipelineStoredDescription);
++  size_t allowed = 0;
++  switch (command_processor_.GetVulkanDevice()->properties().driverID) {
++    case VK_DRIVER_ID_QUALCOMM_PROPRIETARY:
++    case VK_DRIVER_ID_MESA_TURNIP:
++      allowed = listed;
++      break;
++    case VK_DRIVER_ID_ARM_PROPRIETARY:
++    case VK_DRIVER_ID_MESA_PANVK:
++      allowed = std::min(size_t(list_header[1]), listed);
++      break;
++    default:
++      break;
++  }
++  if (!allowed) {
++    REXGPU_INFO("X10: a lista nao foi medida neste driver e nao sera adiantada");
 +    return;
 +  }
 +
@@ -1672,10 +1694,9 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
 +  }
 +
 +  uint32_t queued = 0, known = 0, unusable = 0;
-+  for (size_t at = sizeof(list_header); at + sizeof(PipelineStoredDescription) <= list.size();
-+       at += sizeof(PipelineStoredDescription)) {
++  for (size_t i = 0; i < allowed; ++i) {
 +    PipelineStoredDescription stored;
-+    std::memcpy(&stored, list.data() + at, sizeof(stored));
++    std::memcpy(&stored, list.data() + sizeof(list_header) + i * sizeof(stored), sizeof(stored));
 +    const PipelineDescription& description = stored.description;
 +    if (description.GetHash() != stored.description_hash) {
 +      break;
@@ -1717,8 +1738,8 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
 +    ++queued;
 +  }
 +  creation_request_cond_.notify_all();
-+  REXGPU_INFO("X10: {} pipelines da lista na fila, {} ja prontos, {} sem uso neste aparelho", queued,
-+              known, unusable);
++  REXGPU_INFO("X10: {} pipelines da lista na fila, {} ja prontos, {} sem uso neste aparelho, {} de outra GPU",
++              queued, known, unusable, listed - allowed);
 +}
 +
 +void VulkanPipelineCache::SeededPipelineUsed(
@@ -1758,7 +1779,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
  }
  
  void VulkanPipelineCache::ShutdownShaderStorage() {
-@@ -1067,6 +1250,8 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+@@ -1067,6 +1271,8 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
      rex::thread::Wait(storage_write_thread_.get(), false);
      storage_write_thread_.reset();
    }
@@ -1767,7 +1788,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    storage_write_shader_queue_.clear();
    storage_write_pipeline_queue_.clear();
  
-@@ -1249,6 +1434,7 @@ void VulkanPipelineCache::Shutdown() {
+@@ -1249,6 +1455,7 @@ void VulkanPipelineCache::Shutdown() {
    geometry_shaders_.clear();
  
    // Destroy all translated shaders.
@@ -1775,7 +1796,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    for (auto it : shaders_) {
      delete it.second;
    }
-@@ -1258,8 +1444,10 @@ void VulkanPipelineCache::Shutdown() {
+@@ -1258,8 +1465,10 @@ void VulkanPipelineCache::Shutdown() {
    texture_binding_layouts_.clear();
  
    // Shut down shader translation.
@@ -1786,7 +1807,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
  }
  
  VulkanShader* VulkanPipelineCache::LoadShader(xenos::ShaderType shader_type,
-@@ -1446,6 +1634,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -1446,6 +1655,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
  
@@ -1795,7 +1816,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    // Bonfire 0217: com a criacao assincrona sem placeholder, a traducao vai para as threads de
    // criacao (vulkan_async_shader_translation); a descricao do estado so precisa da analise do ucode.
    const bool async_no_placeholder = REXCVAR_GET(async_shader_compilation) &&
-@@ -1539,13 +1729,25 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -1539,13 +1750,25 @@ bool VulkanPipelineCache::ConfigurePipeline(
  
    auto it = pipelines_.find(description);
    if (it != pipelines_.end()) {
@@ -1824,7 +1845,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
          return false;
        }
        dbz3_hitch::Scope dbz3_scope(dbz3_hitch::kPipelineSync);
-@@ -1568,7 +1770,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -1568,7 +1791,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
    }
  
    // Create the pipeline if not already existing.
@@ -1833,7 +1854,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    PipelineCreationArguments creation_arguments_real;
    if (!TryGetPipelineCreationArgumentsForDescription(description, &pipeline,
                                                       creation_arguments_real, false,
-@@ -1577,6 +1779,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -1577,6 +1800,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
      return false;
    }
  
@@ -1842,7 +1863,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    bool queued_async_creation = false;
    if (use_async) {
      creation_arguments_real.priority = async_priority;
-@@ -1620,32 +1824,22 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -1620,32 +1845,22 @@ bool VulkanPipelineCache::ConfigurePipeline(
        dbz3_created = EnsurePipelineCreated(creation_arguments_real);
      }
      if (!dbz3_created) {
@@ -1881,7 +1902,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    return pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr;
  }
  
-@@ -1675,10 +1869,13 @@ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
+@@ -1675,10 +1890,13 @@ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
      return;
    }
    const auto* pipeline = reinterpret_cast<const Pipeline*>(handle);
@@ -1896,7 +1917,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    }
  }
  
-@@ -3569,17 +3766,115 @@ bool VulkanPipelineCache::TranslateShadersForCreation(
+@@ -3569,17 +3787,115 @@ bool VulkanPipelineCache::TranslateShadersForCreation(
    return true;
  }
  
@@ -2019,7 +2040,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    }
  
    // This function preferably should validate the description to prevent
-@@ -3606,6 +3901,23 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3606,6 +3922,23 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
  
    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
  
@@ -2043,7 +2064,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    bool edram_fragment_shader_interlock =
        render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
  
-@@ -3620,7 +3932,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3620,7 +3953,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    std::array<uint32_t, 32> dbz3_spec_data;
    VkSpecializationInfo dbz3_spec_info = {};
    const VkSpecializationInfo* dbz3_spec = nullptr;
@@ -2052,7 +2073,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      for (uint32_t i = 0; i < 32; ++i) {
        dbz3_spec_entries[i].constantID = SpirvShaderTranslator::kDbz3TextureSignsSpecIdBase + i;
        dbz3_spec_entries[i].offset = uint32_t(sizeof(uint32_t) * i);
-@@ -3640,7 +3952,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3640,7 +3973,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    std::array<uint32_t, 33> fragment_spec_data;
    VkSpecializationInfo fragment_spec_info = {};
    const VkSpecializationInfo* fragment_spec = dbz3_spec;
@@ -2061,7 +2082,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      uint32_t fragment_spec_count = 0;
      if (dbz3_spec) {
        std::copy(dbz3_spec_entries.begin(), dbz3_spec_entries.end(),
-@@ -3661,8 +3973,8 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3661,8 +3994,8 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    }
  
    // Vertex or tessellation evaluation shader (plus helper stages for tessellation).
@@ -2072,7 +2093,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      return false;
    }
    if (tessellated) {
-@@ -3696,7 +4008,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3696,7 +4029,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
      shader_stage_tess_eval.pNext = nullptr;
      shader_stage_tess_eval.flags = 0;
      shader_stage_tess_eval.stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
@@ -2081,7 +2102,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      assert_true(shader_stage_tess_eval.module != VK_NULL_HANDLE);
      shader_stage_tess_eval.pName = "main";
      shader_stage_tess_eval.pSpecializationInfo = dbz3_spec;
-@@ -3706,7 +4018,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3706,7 +4039,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
      shader_stage_vertex.pNext = nullptr;
      shader_stage_vertex.flags = 0;
      shader_stage_vertex.stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -2090,7 +2111,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      assert_true(shader_stage_vertex.module != VK_NULL_HANDLE);
      shader_stage_vertex.pName = "main";
      shader_stage_vertex.pSpecializationInfo = dbz3_spec;
-@@ -3736,12 +4048,12 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -3736,12 +4069,12 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    shader_stage_fragment.pSpecializationInfo = nullptr;
    if (fragment_shader_override != VK_NULL_HANDLE) {
      shader_stage_fragment.module = fragment_shader_override;
@@ -2107,7 +2128,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
      assert_true(shader_stage_fragment.module != VK_NULL_HANDLE);
      shader_stage_fragment.pSpecializationInfo = fragment_spec;
    } else {
-@@ -4102,10 +4414,26 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -4102,10 +4435,26 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
  
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
@@ -2138,7 +2159,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
    if (create_result == VK_SUCCESS) {
      g_dbz3_driver_cache.dirty.fetch_add(1, std::memory_order_relaxed);
    }
-@@ -4114,10 +4442,11 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -4114,10 +4463,11 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
                             ? creation_arguments.pixel_shader->shader().ucode_data_hash()
                             : 0;
      REXGPU_ERROR(
@@ -2152,7 +2173,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
          ps_hash, uint32_t(description.primitive_topology), uint32_t(description.geometry_shader),
          uint32_t(description.tessellation_mode),
          creation_arguments.tessellation_patch_control_points, description.render_pass_key.key,
-@@ -4144,6 +4473,17 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+@@ -4144,6 +4494,17 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
    return true;
  }
  
@@ -2170,7 +2191,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
  void VulkanPipelineCache::CreationThread(size_t thread_index) {
  #if defined(__ANDROID__)
    // Bonfire 0212 (como o gow3, que deixa os compiladores em prioridade baixa): a compilacao assincrona de
-@@ -4172,21 +4512,7 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+@@ -4172,21 +4533,7 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
        ++creation_threads_busy_;
      }
  
@@ -2193,7 +2214,7 @@ index 9a65314b149f93e81f2917badf1f3a5fdf850a45..0706cc7528b0e17a4b05a498b4fcb945
  
      {
        std::lock_guard<std::mutex> lock(creation_request_lock_);
-@@ -4207,20 +4533,7 @@ void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
+@@ -4207,20 +4554,7 @@ void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
        creation_arguments = creation_queue_.top();
        creation_queue_.pop();
      }

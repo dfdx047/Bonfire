@@ -46,6 +46,10 @@ cache (`ShaderSeed.kt`) e o SDK compila os pipelines em segundo plano (`souls_sh
 Gere de novo quando a versão da lista de pipelines do SDK mudar: `PipelineDescription::kVersion` em `pipeline_cache.h`. Uma
 receita de outra versão é ignorada, com aviso no log. Para um jogo novo, junte caches de uma GPU Adreno e uma Mali.
 
+Em Mali só se adianta o que o jogo usou em Mali. O compilador da Arm (Mali-G57) cai num estado que veio de uma Adreno e que o jogo
+nunca pede ali; a queda era na primeira abertura. A receita põe esses pipelines na frente e diz quantos são. Num driver em que a
+lista nunca foi medida (Samsung, Imagination), nada é adiantado.
+
 ## O que ainda falta
 
 - O SDK continua a ser distribuído como série de patches (`patches/sdk/`). Um repositório só, com branches e tags, depende da
