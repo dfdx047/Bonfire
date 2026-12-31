@@ -40,6 +40,8 @@ val uiOnly = when (project.findProperty("ds.uiOnly") as String?) {
     "false" -> false
     else -> !hasNativeReady
 }
+// Direct3D nativo nos dois jogos de Xbox 360, em estudo (cmake/renut.cmake). Leva shaders traduzidos do jogo.
+val withRenut = project.findProperty("ds.renut") == "true"
 val ds1Sources = rootProject.file("generated/ds1/sources.cmake")
 val ds2Sources = rootProject.file("generated/ds2/sources.cmake")
 val ds1PcSources = rootProject.file("pc/generated/dfd_gen_table.cpp")
@@ -81,6 +83,7 @@ val ds3JniDir = layout.buildDirectory.dir("generated/ds3-jniLibs")
 val ds3AssetsDir = layout.buildDirectory.dir("generated/ds3-assets")
 
 if (isReleaseTask) {
+    check(!withRenut) { "Release nao pode levar ds.renut: os shaders traduzidos sao dados do jogo." }
     check(buildDs1) { "Release exige DS1 Xbox (generated/ds1/sources.cmake ausente ou desativado)." }
     check(buildDs2) { "Release exige DS2 Xbox (generated/ds2/sources.cmake ausente ou desativado)." }
     check(buildDs1Pc) { "Release exige DS1 PC (pc/generated/dfd_gen_table.cpp ausente ou desativado)." }
@@ -127,6 +130,7 @@ android {
                         "-DDS_BUILD_DS1=" + (if (buildDs1) "ON" else "OFF"),
                         "-DDS_BUILD_DS2=" + (if (buildDs2) "ON" else "OFF"),
                     )
+                    if (withRenut) arguments += "-DDS_RENUT=ON"
                     cFlags += "-fno-omit-frame-pointer"
                     cppFlags += "-fno-omit-frame-pointer"
                     val t = mutableListOf(

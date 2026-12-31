@@ -23,6 +23,12 @@ void SoulsNotifyAchievementUnlocked(uint32_t id, uint32_t image_id, uint32_t sco
                                     const std::string& label, const std::string& desc);
 #endif
 
+#if defined(SOULS_RENUT)
+#include "renut_engine/gpu/banjo_renut_select.h"
+#include "renut_engine/gpu/overlay/app_integration.h"
+bool SwordManRenutDeviceSupported(std::string* why = nullptr);  // src/renut/renut_glue.cpp
+#endif
+
 // Base comum para Dark Souls 1 (ds1) e Dark Souls II (ds2) no ReXGlue Android.
 REXCVAR_DEFINE_BOOL(souls_ptbr_pack, false, "Souls",
                     "Monta o pacote opcional de traducao/dublagem PT-BR sobre game: sem "
@@ -67,10 +73,40 @@ class SoulsApp : public rex::ReXApp {
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
+#if defined(SOULS_RENUT)
+    if (banjo::renut_gpu::Active() && !SwordManRenutDeviceSupported()) banjo::renut_gpu::detail::g_active = -1;
+    if (banjo::renut_gpu::Active()) {
+      renut::gpu::ConfigureRuntime(config);
+      REXLOG_INFO("graficos: Direct3D nativo (renut), sem GPU emulada");
+      return;
+    }
+#endif
     if (config.gpu_plugin.empty()) {
       config.gpu_plugin = "xenos";
     }
   }
+
+#if defined(SOULS_RENUT)
+  std::optional<rex::PathConfig> OnFinalizePaths(const rex::PathConfig& defaults,
+                                                 std::function<void(rex::PathConfig)> resume) override {
+    if (banjo::renut_gpu::Active() &&
+        !renut::gpu::StartRenderer(app_context(), [this] { return imgui_drawer(); })) {
+      throw std::runtime_error("renut: o renderizador nao arrancou");
+    }
+    return ReXApp::OnFinalizePaths(defaults, std::move(resume));
+  }
+  std::unique_ptr<rex::ui::ImmediateDrawer> OnCreateImmediateDrawer() override {
+    if (banjo::renut_gpu::Active()) return renut::gpu::CreateOverlayDrawer();
+    return ReXApp::OnCreateImmediateDrawer();
+  }
+  void OnWindowPixelSizeChanged(uint32_t width, uint32_t height) override {
+    ReXApp::OnWindowPixelSizeChanged(width, height);
+    if (banjo::renut_gpu::Active()) renut::gpu::OnWindowResized();
+  }
+  void OnShutdown() override {
+    if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();
+  }
+#endif
 
   std::unique_ptr<rex::ui::AchievementNotificationDialog>
   CreateAchievementNotificationDialog() override {

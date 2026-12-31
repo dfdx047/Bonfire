@@ -1,0 +1,1257 @@
+diff --git a/gpu/backend/present.cpp b/gpu/backend/present.cpp
+index c131f75b60a63a3bcd665e71e07625ff99d04195..1c82cab0581d5f368abdcf1fe9ccbabd3468ecb3 100644
+--- a/gpu/backend/present.cpp
++++ b/gpu/backend/present.cpp
+@@ -706,10 +706,11 @@ bool BuildInterp(VideoState &s) {
+   FrameInterp &f = g_interp;
+   if (f.built || f.failed)
+     return f.built;
++  const uint32_t tex_count = TextureDescriptorCount();
+   plume::RenderDescriptorSetBuilder textures;  // the bindless tables, as BuildUtilityLayout's
+   textures.begin();
+-  textures.addTexture(0, kTextureDescriptorCount);
+-  textures.end(true, kTextureDescriptorCount);
++  textures.addTexture(0, tex_count);
++  textures.end(true, tex_count);
+   plume::RenderDescriptorSetBuilder samplers;
+   samplers.begin();
+   samplers.addSampler(0, kSamplerDescriptorCount);
+diff --git a/gpu/backend/queued.cpp b/gpu/backend/queued.cpp
+index 9e5c8e1387937a6d789fbb5193c4838d551c5a91..24ef9dd7854145e53880a0e06ddeacfd17813cd2 100644
+--- a/gpu/backend/queued.cpp
++++ b/gpu/backend/queued.cpp
+@@ -199,6 +199,8 @@ struct DeferredDraw {
+   DrawCapture *capture = nullptr;  // owned (g_capture_pool)
+   const u8 *scratch = nullptr;
+   u32 bytes = 0;
++  const u8 *indices = nullptr;  // Bonfire: BeginIndexedVertices
++  u32 index_bytes = 0;
+ };
+ std::mutex g_deferred_mutex;
+ std::unordered_map<u32, DeferredDraw> g_deferred;
+@@ -239,7 +241,7 @@ constexpr u32 DeltaChunkSize(u32 i) {
+ // swap flags: the hooks read and write them on the live device). Their chunks are not compared; the render thread's
+ // device keeps them as the frame's whole copy had them.
+ constexpr u32 kDeltaUnreadEnd = kDeltaVertexF - 0x300;  // 0x480: the fetch constants' start
+-constexpr u32 kDeltaPrivateUnreadBegin = 11008, kDeltaPrivateUnreadEnd = 12224;
++constexpr u32 kDeltaPrivateUnreadBegin = 11008, kDeltaPrivateUnreadEnd = d3d::GameOffset(12240) < 12224 ? 12160 : 12224;  // Bonfire: DS1's fields begin at 12200
+ constexpr bool DeltaChunkRead(u32 i) {
+   const u32 at = DeltaChunkOffset(i);
+   return !(at < kDeltaUnreadEnd || (at >= kDeltaPrivateUnreadBegin && at + 64 <= kDeltaPrivateUnreadEnd));
+@@ -262,7 +264,7 @@ constexpr DeltaChunkList MakeDeltaChunkList(bool narrow) {
+ }
+ constexpr DeltaChunkList kDeltaAllChunks = MakeDeltaChunkList(false);
+ constexpr DeltaChunkList kDeltaReadChunks = MakeDeltaChunkList(true);
+-static_assert(kDeltaReadChunks.count == 40);
++static_assert(kDeltaReadChunks.count == (kDeltaPrivateUnreadEnd == 12224 ? 40 : 41));
+ // Whether device byte 'at' is one the render thread reads (the verify mode compares those).
+ constexpr bool DeltaByteRead(u32 at) {
+   return !(at < kDeltaUnreadEnd || (at >= kDeltaPrivateUnreadBegin && at < kDeltaPrivateUnreadEnd));
+@@ -635,7 +637,8 @@ void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_
+   QueueCapture(capture);
+ }
+ 
+-void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes) {
++void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes, const u8 *indices,
++                       u32 index_bytes) {
+   FlushDeferredVertices(device_va);
+   RunReadyCallbacks();
+   if (FrameSkipped())
+@@ -662,7 +665,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
+     if (!delta)
+       return;
+     std::lock_guard lock(g_deferred_mutex);
+-    g_deferred[device_va] = {delta, scratch, bytes};
++    g_deferred[device_va] = {delta, scratch, bytes, indices, index_bytes};
+     g_deferred_count.store(g_deferred.size(), std::memory_order_release);
+     return;
+   }
+@@ -686,7 +689,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
+   std::lock_guard lock(g_deferred_mutex);
+   DeferredDraw &slot = g_deferred[device_va];
+   g_capture_pool.Give(slot.capture);  // one not flushed (the original replaced it the same way)
+-  slot = {capture, scratch, bytes};
++  slot = {capture, scratch, bytes, indices, index_bytes};
+   g_deferred_count.store(g_deferred.size(), std::memory_order_release);
+ }
+ 
+@@ -710,6 +713,8 @@ void FlushDeferredVertices(u32 device_va) {
+     g_deferred_count.store(g_deferred.size(), std::memory_order_release);
+   }
+   deferred.capture->vertices.assign(deferred.scratch, deferred.scratch + deferred.bytes);
++  if (deferred.indices)
++    deferred.capture->indices.assign(deferred.indices, deferred.indices + deferred.index_bytes);
+   QueueCapture(deferred.capture);
+ }
+ 
+diff --git a/gpu/backend/queued.h b/gpu/backend/queued.h
+index e10734d3b671adfdfb32a3d946c617286e95487f..5735bbc0945256f057ca8a566190f8f1d3e9fa67 100644
+--- a/gpu/backend/queued.h
++++ b/gpu/backend/queued.h
+@@ -34,7 +34,9 @@ void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_
+ 
+ // A Begin*Vertices draw whose 'bytes' of vertices the game writes to 'scratch'
+ // after the call.
+-void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes);
++// Bonfire: BeginIndexedVertices also has the game write 'index_bytes' of indices to 'indices'.
++void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes,
++                       const u8 *indices = nullptr, u32 index_bytes = 0);
+ 
+ // Queues the device's Begin*Vertices draw with its vertices as they are now,
+ // and copies those of one it recorded into a command buffer. Every hook calls
+diff --git a/gpu/backend/video.cpp b/gpu/backend/video.cpp
+index e1f4fed406622fc94f666643bd1e8df419d682e7..73f1fc108c8dc539df449b5fb8bf85d529a82706 100644
+--- a/gpu/backend/video.cpp
++++ b/gpu/backend/video.cpp
+@@ -53,6 +53,7 @@
+ #include "host_shaders/target_readback_cs.spirv.h"
+ #include "host_shaders/texture_mip_ps.spirv.h"
+ #include "host_shaders/resolve_copy_ps.spirv.h"
++#include "host_shaders/resolve_pack_7e3_ps.spirv.h"  // Bonfire
+ #if defined(PLUME_DEKO3D)  // banjo-nx (2026-10-17): the deko3d back end's (tools/deko3d_host_shader.py)
+ #include "host_shaders/depth_resolve_ms_ps.deko3d.h"
+ #include "host_shaders/depth_resolve_ps.deko3d.h"
+@@ -122,6 +123,20 @@ REXCVAR_DEFINE_BOOL(sa2_renut_double_buffer, false, "SA2/Renderer",
+ 
+ namespace renut::gpu {
+ 
++static std::atomic<uint32_t> g_texture_descriptor_count{kTextureDescriptorCount};
++
++uint32_t TextureDescriptorCount() {
++  return g_texture_descriptor_count.load(std::memory_order_relaxed);
++}
++
++void SetTextureDescriptorCount(uint32_t count) {
++  if (count < kMinTextureDescriptorCount)
++    count = kMinTextureDescriptorCount;
++  if (count > kTextureDescriptorCount)
++    count = kTextureDescriptorCount;
++  g_texture_descriptor_count.store(count, std::memory_order_relaxed);
++}
++
+ // banjo-nx (2026-10-19, CPU proposal 5): State() is inline (video.h): a load of this pointer, set by the first call.
+ VideoState *g_state = nullptr;
+ 
+@@ -131,6 +146,12 @@ VideoState &StateSlow() {
+   return s;
+ }
+ 
++void SetSamplerSlot(VideoState &s, uint32_t slot, const plume::RenderSampler *sampler) {
++  s.sampler_set->setSampler(slot, sampler);
++  if (s.draw_set)
++    s.draw_set->setSampler(TextureDescriptorCount() + slot, sampler);
++}
++
+ namespace {
+ 
+ #if defined(__ANDROID__)
+@@ -142,10 +163,11 @@ constexpr plume::RenderFormat kSwapChainFormat = plume::RenderFormat::B8G8R8A8_U
+ #endif
+ 
+ bool BuildUtilityLayout(VideoState &s) {
++  const uint32_t tex_count = TextureDescriptorCount();
+   plume::RenderDescriptorSetBuilder textures;
+   textures.begin();
+-  textures.addTexture(0, kTextureDescriptorCount);
+-  textures.end(true, kTextureDescriptorCount);
++  textures.addTexture(0, tex_count);
++  textures.end(true, tex_count);
+ 
+   plume::RenderDescriptorSetBuilder samplers;
+   samplers.begin();
+@@ -160,7 +182,16 @@ bool BuildUtilityLayout(VideoState &s) {
+     RGPU_ERROR("Bindless descriptor set creation failed");
+     return false;
+   }
+-  s.texture_slot_used.assign(kTextureDescriptorCount, false);
++  if (DrawSetsMerged()) {  // Dragon Burst: see SetDrawSetsMerged
++    plume::RenderDescriptorSetBuilder merged;
++    DrawSetBuilder(merged);
++    s.draw_set = merged.create(s.device.get());
++    if (!s.draw_set) {
++      RGPU_ERROR("Draw descriptor set (textures and samplers) creation failed");
++      return false;
++    }
++  }
++  s.texture_slot_used.assign(tex_count, false);
+   s.sampler_slot_used.assign(kSamplerDescriptorCount, false);
+   s.texture_slot_used[kNullTextureSlot] = true;
+   s.sampler_slot_used[kLinearClampSamplerSlot] = true;
+@@ -202,8 +233,8 @@ bool BuildSamplers(VideoState &s) {
+     RGPU_ERROR("Sampler creation failed");
+     return false;
+   }
+-  s.sampler_set->setSampler(kLinearClampSamplerSlot, s.linear_clamp_sampler.get());
+-  s.sampler_set->setSampler(kPointClampSamplerSlot, s.point_clamp_sampler.get());
++  SetSamplerSlot(s, kLinearClampSamplerSlot, s.linear_clamp_sampler.get());
++  SetSamplerSlot(s, kPointClampSamplerSlot, s.point_clamp_sampler.get());
+   return true;
+ }
+ 
+@@ -232,7 +263,8 @@ bool BuildNullTexture(VideoState &s) {
+     return false;
+   // Every slot starts pointing at the 2D one, so a stale index still reads a
+   // live (zero) descriptor. Contents are uploaded on the first command list.
+-  for (uint32_t i = 0; i < kTextureDescriptorCount; ++i) {
++  const uint32_t tex_count = TextureDescriptorCount();
++  for (uint32_t i = 0; i < tex_count; ++i) {
+     s.texture_set->setTexture(i, s.null_texture.get(), plume::RenderTextureLayout::SHADER_READ,
+                               s.null_texture_view.get());
+   }
+@@ -328,6 +360,10 @@ bool BuildPresentPipeline(VideoState &s) {
+ bool BuildDepthResolvePipelines(VideoState &s) {
+   // banjo-nx (2026-10-18): the colour resolves drawn on deko3d (DrawResolveCopy); optional.
+   s.resolve_copy_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_copy_ps), "resolve_copy_ps");
++#if !defined(PLUME_DEKO3D) && !defined(_WIN32)  // Bonfire: Vulkan only
++  s.resolve_pack_7e3_ps =
++      CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_pack_7e3_ps), "resolve_pack_7e3_ps");
++#endif
+   s.depth_resolve_ps[0] =
+       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ps), "depth_resolve_ps");
+   s.depth_resolve_ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ms_ps),
+@@ -475,10 +511,11 @@ plume::RenderDescriptorSetBuilder TargetReadbackSetBuilder() {
+ // Optional: without it, render targets the game reads back on the CPU (photo
+ // mode's photos, guest/photo_capture.cpp) are not read back.
+ void BuildTargetReadbackPipeline(VideoState &s) {
++  const uint32_t tex_count = TextureDescriptorCount();
+   plume::RenderDescriptorSetBuilder textures;  // the bindless table, as BuildUtilityLayout's
+   textures.begin();
+-  textures.addTexture(0, kTextureDescriptorCount);
+-  textures.end(true, kTextureDescriptorCount);
++  textures.addTexture(0, tex_count);
++  textures.end(true, tex_count);
+ 
+   plume::RenderPipelineLayoutBuilder layout;
+   layout.begin(false, false);
+@@ -581,8 +618,9 @@ void DrainSlot(VideoState &s, uint32_t slot) {
+   s.exported_streams_used[slot] = 0;
+   s.gpu_fetch_data_used[slot] = 0;
+   s.memexport_scratch_used[slot] = 0;
++  const uint32_t tex_count = TextureDescriptorCount();
+   for (uint32_t index : s.retired_texture_slots[slot]) {
+-    if (index >= kFirstDynamicTextureSlot && index < kTextureDescriptorCount) {
++    if (index >= kFirstDynamicTextureSlot && index < tex_count) {
+       // banjo-nx: banjo_renut_diag_poison_slots points it at magenta instead.
+       const bool poison = s.poison_texture != nullptr;
+       s.texture_set->setTexture(index, poison ? s.poison_texture.get() : s.null_texture.get(),
+@@ -1102,9 +1140,18 @@ bool Video::CreateHostDevice() {
+   const bool adreno = uint32_t(s.device->getDescription().vendor) == 0x5143;
+   // Zandatsu (renut/0028): the Qualcomm driver on Adreno 7xx Gen 3 / 8xx binds 7 too and crashes inside
+   // vkCreatePipelineLayout (fault 0x100000019) with 8; src/renut_glue.cpp asks for the compact layout there.
+-  SetDrawSetsCompact(IsVulkan() && s.device->getCapabilities().maxBoundDescriptorSets < 8 &&
+-                     (!adreno || REXCVAR_GET(swordman_renut_compact_sets) == "on"));
+-  if (DrawSetsCompact())
++  // Dragon Burst (X360-0361, 0371): the Qualcomm driver ("Adreno (TM) 650", no Turnip/PurpleVK in the name) binds only what it
++  // reports. Below 5 the samplers join the texture table (SetDrawSetsMerged).
++  const std::string &gpu_name = s.device->getDescription().name;
++  const bool qualcomm_driver = adreno && gpu_name.rfind("Adreno", 0) == 0;
++  const uint32_t max_sets = s.device->getCapabilities().maxBoundDescriptorSets;
++  SetDrawSetsCompact(IsVulkan() && max_sets < 8 &&
++                     (!adreno || qualcomm_driver || REXCVAR_GET(swordman_renut_compact_sets) == "on"));
++  if (IsVulkan() && max_sets < 5 && (!adreno || qualcomm_driver))
++    SetDrawSetsMerged(true);
++  if (DrawSetsMerged())
++    RGPU_INFO("Draw layout: textures and samplers in one set, 4 sets ({} bound at most)", max_sets);
++  else if (DrawSetsCompact())
+     RGPU_INFO("Draw layout: compact descriptor sets ({} bound at most)", s.device->getCapabilities().maxBoundDescriptorSets);
+   if (!BuildUtilityLayout(s) || !BuildSamplers(s) || !BuildNullTexture(s) ||
+       !BuildPresentPipeline(s) || !BuildDepthResolvePipelines(s) || !BuildDrawLayout(s)) {
+@@ -1336,22 +1383,25 @@ UploadRing &Video::UploadsLocked() {
+ 
+ uint32_t Video::AllocateTextureSlotLocked() {
+   auto &s = State();
+-  for (uint32_t i = kFirstDynamicTextureSlot; i < kTextureDescriptorCount; ++i) {
++  const uint32_t tex_count = TextureDescriptorCount();
++  for (uint32_t i = kFirstDynamicTextureSlot; i < tex_count; ++i) {
+     if (!s.texture_slot_used[i]) {
+       s.texture_slot_used[i] = true;
+       ++s.texture_slots_in_use;
+       return i;
+     }
+   }
+-  RGPU_ERROR("Bindless texture table full ({} slots)", kTextureDescriptorCount);
++  RGPU_ERROR("Bindless texture table full ({} slots)", tex_count);
+   return kInvalidDescriptor;
+ }
+ 
+ void Video::SetTextureSlotLocked(uint32_t slot, plume::RenderTexture *texture,
+                                  plume::RenderTextureView *view) {
+-  if (slot >= kTextureDescriptorCount)
++  if (slot >= TextureDescriptorCount())
+     return;
+   State().texture_set->setTexture(slot, texture, plume::RenderTextureLayout::SHADER_READ, view);
++  if (State().draw_set)  // Dragon Burst: DrawSetsMerged
++    State().draw_set->setTexture(slot, texture, plume::RenderTextureLayout::SHADER_READ, view);
+ }
+ 
+ uint32_t Video::TextureSlotsInUseLocked() {
+@@ -1360,7 +1410,7 @@ uint32_t Video::TextureSlotsInUseLocked() {
+ 
+ void Video::FreeTextureSlotLocked(uint32_t slot) {
+   auto &s = State();
+-  if (slot >= kFirstDynamicTextureSlot && slot < kTextureDescriptorCount)
++  if (slot >= kFirstDynamicTextureSlot && slot < TextureDescriptorCount())
+     s.retired_texture_slots[s.frame].push_back(slot);
+ }
+ 
+diff --git a/gpu/backend/video.h b/gpu/backend/video.h
+index 1da090f208db312a702c51fd415b2a398cc486da..c2fb27a4ab239b7f7b31c407fedfb7dc4774cfa0 100644
+--- a/gpu/backend/video.h
++++ b/gpu/backend/video.h
+@@ -27,9 +27,15 @@ namespace renut::gpu {
+ 
+ constexpr uint32_t kFramesInFlight = 2;
+ constexpr uint32_t kTextureDescriptorCount = 8192;
++constexpr uint32_t kMinTextureDescriptorCount = 2048;
+ constexpr uint32_t kSamplerDescriptorCount = 256;
+ constexpr uint32_t kInvalidDescriptor = UINT32_MAX;
+ 
++// Dragon Fury (renut/0212): actual bindless table size, clamped to the device's
++// maxDescriptorSetUpdateAfterBindSampledImages (between kMinTextureDescriptorCount and kTextureDescriptorCount).
++uint32_t TextureDescriptorCount();
++void SetTextureDescriptorCount(uint32_t count);
++
+ // Fixed bindless slots. The table is shared by the 2D, 3D and cube arrays the
+ // recompiled shaders declare, so each dimension has its own null texture.
+ constexpr uint32_t kNullTextureSlot = 0;        // 2D, transparent black; retired slots point here
+@@ -170,6 +176,9 @@ struct VideoState {
+   // Bindless tables, shared by every pipeline layout.
+   std::unique_ptr<plume::RenderDescriptorSet> texture_set;
+   std::unique_ptr<plume::RenderDescriptorSet> sampler_set;
++  // Dragon Burst (DrawSetsMerged, Qualcomm driver): the draw layout's set 0, the texture table and the samplers
++  // together; written with them (SetTextureSlotLocked, SetSamplerSlot).
++  std::unique_ptr<plume::RenderDescriptorSet> draw_set;
+   std::vector<bool> texture_slot_used;
+   uint32_t texture_slots_in_use = 0;  // dynamic slots taken (TextureSlotsInUseLocked)
+   std::vector<bool> sampler_slot_used;
+@@ -198,6 +207,8 @@ struct VideoState {
+   // Depth resolves (draw.cpp): [0] single-sampled source, [1] multisampled.
+   std::unique_ptr<plume::RenderShader> depth_resolve_ps[2];
+   std::unique_ptr<plume::RenderShader> resolve_copy_ps;  // banjo-nx (2026-10-18): DrawResolveCopy
++  std::unique_ptr<plume::RenderShader> resolve_pack_7e3_ps;  // Bonfire: DrawResolveCopy from a float alias
++  std::unique_ptr<plume::RenderPipeline> resolve_pack_7e3_pipeline;
+   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
+   std::unique_ptr<plume::RenderPipeline> depth_resolve_pipeline[2];
+   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): the same with the words target's writes masked off.
+@@ -282,6 +293,9 @@ inline VideoState &State() {
+   return s ? *s : StateSlow();
+ }
+ 
++// Dragon Burst: a sampler slot, in the sampler table and (DrawSetsMerged) in the draw layout's set 0.
++void SetSamplerSlot(VideoState &s, uint32_t slot, const plume::RenderSampler *sampler);
++
+ class Video {
+ public:
+   // UI thread. Creates the plume device, swapchain and renderer pipelines.
+diff --git a/gpu/d3d/d3d.h b/gpu/d3d/d3d.h
+index 9eb1bf91b3837287c5029d76f1d4668c7b8cbd88..529e8ee3e2c5a4fe30a07317c4045ff985420fb0 100644
+--- a/gpu/d3d/d3d.h
++++ b/gpu/d3d/d3d.h
+@@ -226,6 +226,17 @@ static_assert(sizeof(ControlPacket) == 48);
+ // Public D3DDevice (0x2B00 bytes in N&B's XDK) followed by the CDevice-private
+ // tail of the allocation Direct3D_CreateDevice makes: 0x6080 bytes in SA2's
+ // (sub_8254FC10 allocates 24704, aligned 128; N&B 0x5E00).
++// Bonfire (2026-12-31): the Dark Souls games' XDKs next to MGR's. Dark Souls II (21256) has MGR's device; Dark Souls
++// (20764) has the fields from 12224 to 13560 24 bytes earlier and those from 13600 to 24596 16 bytes earlier (measured
++// over every function of the same shape, no exception).
++constexpr u32 GameOffset(u32 offset) {
++#if defined(SOULS_RENUT_DS1)
++  if (offset >= 12224 && offset <= 13560) return offset - 24;
++  if (offset >= 13600 && offset <= 24596) return offset - 16;
++#endif
++  return offset;
++}
++
+ constexpr u32 kDeviceAllocSize = 0x6080;
+ constexpr u32 kDeviceAlignment = 0x80;
+ 
+@@ -281,20 +292,20 @@ static_assert(offsetof(Device, m_ZFilter) == 0x2A8A);
+ // sa2-nx: SA2's sub_8255C808 and sub_8254FC10 (N&B 10888, 10892, 23980).
+ constexpr u32 kDeviceOffsetCreationThreadId = 11016;  // GetCurrentThreadId()
+ constexpr u32 kDeviceOffsetIsTitleProcess = 11020;    // KeGetCurrentProcessType() == 2
+-constexpr u32 kDeviceOffsetBehaviorFlags = 24392;     // Direct3D_CreateDevice arg 4
++constexpr u32 kDeviceOffsetBehaviorFlags = GameOffset(24392);     // Direct3D_CreateDevice arg 4
+ 
+ // Bound objects the Set* calls store in the CDevice-private area (guest VAs).
+ // sa2-nx: SA2's "is the resource bound" test (sub_825498C8) reads every one of
+ // these but the strides (sub_82565758, BeginVertices). N&B's in brackets.
+-constexpr u32 kDeviceOffsetVertexDeclaration = 12240;  // SetVertexDeclaration [0x2E2C]
+-constexpr u32 kDeviceOffsetIndexBuffer = 12812;        // SetIndices [0x3094]
+-constexpr u32 kDeviceOffsetRenderTargets = 12816;      // SetRenderTarget, [4] [0x3098]
+-constexpr u32 kDeviceOffsetDepthStencil = 12832;       // SetDepthStencilSurface [0x30A8]
+-constexpr u32 kDeviceOffsetStreamSources = 12836;      // SetStreamSource, [16] [0x30AC]
+-constexpr u32 kDeviceOffsetStreamStrides = 12904;      // SetStreamSource, u8[16], stride / 4 [0x30F0]
+-constexpr u32 kDeviceOffsetTextures = 12920;           // SetTexture, [kTextureFetchSlots] [0x3100]
+-constexpr u32 kDeviceOffsetPixelShader = 13068;        // SetPixelShader [0x3194]
+-constexpr u32 kDeviceOffsetVertexShader = 13072;       // SetVertexShader [0x3198]
++constexpr u32 kDeviceOffsetVertexDeclaration = GameOffset(12240);  // SetVertexDeclaration [0x2E2C]
++constexpr u32 kDeviceOffsetIndexBuffer = GameOffset(12812);        // SetIndices [0x3094]
++constexpr u32 kDeviceOffsetRenderTargets = GameOffset(12816);      // SetRenderTarget, [4] [0x3098]
++constexpr u32 kDeviceOffsetDepthStencil = GameOffset(12832);       // SetDepthStencilSurface [0x30A8]
++constexpr u32 kDeviceOffsetStreamSources = GameOffset(12836);      // SetStreamSource, [16] [0x30AC]
++constexpr u32 kDeviceOffsetStreamStrides = GameOffset(12904);      // SetStreamSource, u8[16], stride / 4 [0x30F0]
++constexpr u32 kDeviceOffsetTextures = GameOffset(12920);           // SetTexture, [kTextureFetchSlots] [0x3100]
++constexpr u32 kDeviceOffsetPixelShader = GameOffset(13068);        // SetPixelShader [0x3194]
++constexpr u32 kDeviceOffsetVertexShader = GameOffset(13072);       // SetVertexShader [0x3198]
+ // In m_TessellatorPacket, which holds registers 0x2280 on: VGT_HOS_CNTL
+ // (tessellation mode in bits 0-1: 0 discrete, 1 continuous, 2 adaptive) and
+ // the float VGT_HOS_MAX_TESS_LEVEL / VGT_HOS_MIN_TESS_LEVEL.
+@@ -307,26 +318,26 @@ constexpr u32 kDeviceOffsetMinTessellationLevel = 0x2980;
+ // predicated tiling (Z and render).
+ // sa2-nx: 13084 by the +376 of the fields around it (N&B 0x31A4); SA2 never
+ // tiles, and the renderer reads it only while tiling (PredicatedTile).
+-constexpr u32 kDeviceOffsetPredication = 13084;
++constexpr u32 kDeviceOffsetPredication = GameOffset(13084);
+ // D3DCommandBuffer being recorded (BeginCommandBuffer sets, End clears).
+ // sa2-nx: SA2's AllocateInlineData (sub_8254D9A8) reads it (N&B 13516).
+-constexpr u32 kDeviceOffsetCommandBuffer = 13920;
++constexpr u32 kDeviceOffsetCommandBuffer = GameOffset(13920);
+ // The leading part of the device the draw, clear and resolve paths read (up
+ // to and including kDeviceOffsetPredication); a copy of it stands in for the
+ // device when a recorded command buffer is replayed.
+-constexpr u32 kDeviceSnapshotSize = 13088;  // sa2-nx (N&B 0x31A8)
++constexpr u32 kDeviceSnapshotSize = GameOffset(13088);  // sa2-nx (N&B 0x31A8)
+ static_assert(kDeviceOffsetVertexShader + 4 <= kDeviceSnapshotSize);
+ static_assert(kDeviceOffsetPredication + 4 <= kDeviceSnapshotSize);
+ // m_pRing the inline end of BeginVertices / BeginIndexedVertices restores.
+ // sa2-nx: SA2's BeginVertices (sub_82565758) stores it, and the game's 11
+ // inline ends load it (N&B 0x3484).
+-constexpr u32 kDeviceOffsetVerticesRingEnd = 13844;
++constexpr u32 kDeviceOffsetVerticesRingEnd = GameOffset(13844);
+ // Swap bookkeeping (D3DDevice_Swap 0x82287590; SA2's sub_82558E98, which
+ // also sets the pending flag in SynchronizeToPresentationInterval sub_825589D8).
+-constexpr u32 kDeviceOffsetSwapCount = 16968;        // [0x40B0]
++constexpr u32 kDeviceOffsetSwapCount = GameOffset(16968);        // [0x40B0]
+ constexpr u32 kDeviceOffsetFenceTag = 11036;         // current fence tag [0x2A9C]
+ constexpr u32 kDeviceOffsetSwapFenceTag = 11056;     // fence tag at the last Swap [0x2AB0]
+-constexpr u32 kDeviceOffsetPresentFenceTag = 15344;  // fence tag of the last presented frame [0x3A5C]
++constexpr u32 kDeviceOffsetPresentFenceTag = GameOffset(15344);  // fence tag of the last presented frame [0x3A5C]
+ constexpr u32 kDeviceOffsetSwapFlags = 11069;        // [0x2ABD]
+ constexpr u8 kSwapFlagPending = 0x10;
+ 
+diff --git a/gpu/d3d/d3d_native.h b/gpu/d3d/d3d_native.h
+index e9a3dcc97ab99207263d1403f30c50a51da7cbfd..363c08c560005e678e15d219d79566bee1bdc811 100644
+--- a/gpu/d3d/d3d_native.h
++++ b/gpu/d3d/d3d_native.h
+@@ -20,6 +20,7 @@
+  */
+ #pragma once
+ 
++#include "renut_engine/gpu/d3d/d3d.h"
+ #include <bit>
+ #include <cmath>
+ #include <limits>
+@@ -137,26 +138,26 @@ constexpr u32 Flags = 11068;               // bytes 11068-11071, see below [0x2A
+ constexpr u32 Flags1 = 11069;
+ constexpr u32 Flags2 = 11070;
+ constexpr u32 Flags3 = 11071;
+-constexpr u32 ScissorRect = 13052;         // SetScissorRect's RECT [0x3184] (SA2's Present)
+-constexpr u32 IndexBuffer = 12812;         // [0x3094]
+-constexpr u32 RenderTargets = 12816;       // [4] [0x3098]
+-constexpr u32 DepthStencil = 12832;        // [0x30A8]
+-constexpr u32 StreamSources = 12836;       // [16] [0x30AC]
+-constexpr u32 StreamStrides = 12904;       // u8[16], stride / 4 [0x30F0]
+-constexpr u32 Textures = 12920;            // [26] [0x3100]
+-constexpr u32 Predication = 13084;         // tile predication of the next draws, ~0 none [0x31A4] +376
+-constexpr u32 RunPredicationState = 13088; // [0x31A8] +376
+-constexpr u32 PredicationSet = 13092;      // 1 while SetPredication's mask is non-zero [0x31AC] +376
+-constexpr u32 TilingSurfaces = 13104;      // the 4 targets and depth BeginTiling bound [0x31B8] +376
+-constexpr u32 TileCount = 13124;           // [0x31CC] +376
+-constexpr u32 TileRects = 13128;           // D3DRECT[TileCount] [0x31D0] +376
+-constexpr u32 TileOrigins = 13368;         // per tile, x & ~31, y & ~31 [0x32C0] +376
+-constexpr u32 TilingExtent = 13556;        // widest and tallest tile edge [0x337C] +376
+-constexpr u32 CommandBuffer = 13920;       // the D3DCommandBuffer being recorded [0x34CC]
+-constexpr u32 SideBuffer = 17136;          // [0x4158] (sub_8255C808)
+-constexpr u32 AutoDepthStencil = 15228;    // InitializePresentationParameters' surfaces [0x39E8]
+-constexpr u32 AutoFrontBuffer = 15232;     // [0x39EC] (SA2's Present)
+-constexpr u32 AutoBackBuffer = 15236;      // [0x39F0] (SA2's Present)
++constexpr u32 ScissorRect = d3d::GameOffset(13052);         // SetScissorRect's RECT [0x3184] (SA2's Present)
++constexpr u32 IndexBuffer = d3d::GameOffset(12812);         // [0x3094]
++constexpr u32 RenderTargets = d3d::GameOffset(12816);       // [4] [0x3098]
++constexpr u32 DepthStencil = d3d::GameOffset(12832);        // [0x30A8]
++constexpr u32 StreamSources = d3d::GameOffset(12836);       // [16] [0x30AC]
++constexpr u32 StreamStrides = d3d::GameOffset(12904);       // u8[16], stride / 4 [0x30F0]
++constexpr u32 Textures = d3d::GameOffset(12920);            // [26] [0x3100]
++constexpr u32 Predication = d3d::GameOffset(13084);         // tile predication of the next draws, ~0 none [0x31A4] +376
++constexpr u32 RunPredicationState = d3d::GameOffset(13088); // [0x31A8] +376
++constexpr u32 PredicationSet = d3d::GameOffset(13092);      // 1 while SetPredication's mask is non-zero [0x31AC] +376
++constexpr u32 TilingSurfaces = d3d::GameOffset(13104);      // the 4 targets and depth BeginTiling bound [0x31B8] +376
++constexpr u32 TileCount = d3d::GameOffset(13124);           // [0x31CC] +376
++constexpr u32 TileRects = d3d::GameOffset(13128);           // D3DRECT[TileCount] [0x31D0] +376
++constexpr u32 TileOrigins = d3d::GameOffset(13368);         // per tile, x & ~31, y & ~31 [0x32C0] +376
++constexpr u32 TilingExtent = d3d::GameOffset(13556);        // widest and tallest tile edge [0x337C] +376
++constexpr u32 CommandBuffer = d3d::GameOffset(13920);       // the D3DCommandBuffer being recorded [0x34CC]
++constexpr u32 SideBuffer = d3d::GameOffset(17136);          // [0x4158] (sub_8255C808)
++constexpr u32 AutoDepthStencil = d3d::GameOffset(15228);    // InitializePresentationParameters' surfaces [0x39E8]
++constexpr u32 AutoFrontBuffer = d3d::GameOffset(15232);     // [0x39EC] (SA2's Present)
++constexpr u32 AutoBackBuffer = d3d::GameOffset(15236);      // [0x39F0] (SA2's Present)
+ }  // namespace off
+ 
+ // Flags (11068; N&B 0x2ABC) bits: 0x01 the draws that follow run in each tile's pass,
+diff --git a/gpu/d3d/hooks/device.cpp b/gpu/d3d/hooks/device.cpp
+index c21d60575316d1e0578c729d8037aae40807660f..919d1c22e0772cb0f5b38d19726393002091f627 100644
+--- a/gpu/d3d/hooks/device.cpp
++++ b/gpu/d3d/hooks/device.cpp
+@@ -108,25 +108,25 @@ constexpr u8 kDeviceFlagImmediateFences = 0x02;
+ constexpr u32 kDeviceOffsetFenceCompletion = 11024;  // [10896]
+ // Nonzero while a KickOff is in progress (BlockOnFence does not kick then).
+ // sa2-nx: the word SA2's CDevice::BlockOnFence (sub_826B42A8) tests [13232].
+-constexpr u32 kDeviceOffsetInKickOff = 13600;
++constexpr u32 kDeviceOffsetInKickOff = d3d::GameOffset(13600);
+ // Side buffer (0x12C0 bytes) every device gets.
+-constexpr u32 kDeviceOffsetSideBuffer = 17136;  // [16728]
++constexpr u32 kDeviceOffsetSideBuffer = d3d::GameOffset(17136);  // [16728]
+ constexpr u32 kSideBufferSize = 0x12C0;
+ // Set to -1 by the device-type-2 path.
+-constexpr u32 kDeviceOffsetsMinusOne[] = {21968, 21972, 15340};  // [21560, 21564, 14936]
++constexpr u32 kDeviceOffsetsMinusOne[] = {d3d::GameOffset(21968), d3d::GameOffset(21972), d3d::GameOffset(15340)};  // [21560, 21564, 14936]
+ constexpr u32 kDeviceTypeNoHardware = 2;
+ // Copied from the global qword at 0x82F39B38 into every device.
+ constexpr u32 kDeviceOffsetGlobalQword = 11008;  // [10880]
+-constexpr u32 kGlobalQwordVa = 0x834FB7E0;  // [0x82F39B38]
++constexpr u32 kGlobalQwordVa = SOULS_GLOBAL_QWORD;  // [0x82F39B38]
+ // Hardware-path fields: two critical sections, QueryPerformanceFrequency and
+ // its reciprocal as floats, and 41 words set to -1.
+-constexpr u32 kDeviceOffsetCriticalSection0 = 15348;  // [14944]
+-constexpr u32 kDeviceOffsetCriticalSection1 = 15376;  // [14972]
+-constexpr u32 kDeviceOffsetPerfFrequency = 21996;  // [21588]
+-constexpr u32 kDeviceOffsetTitleMinusOne = 23380;
++constexpr u32 kDeviceOffsetCriticalSection0 = d3d::GameOffset(15348);  // [14944]
++constexpr u32 kDeviceOffsetCriticalSection1 = d3d::GameOffset(15376);  // [14972]
++constexpr u32 kDeviceOffsetPerfFrequency = d3d::GameOffset(21996);  // [21588]
++constexpr u32 kDeviceOffsetTitleMinusOne = d3d::GameOffset(23380);
+ // Import slot holding the address of the kernel's VdGlobalDevice variable.
+ // sa2-nx: SA2's (sub_8255CDA0 stores the title device there) [0x820007FC].
+-constexpr u32 kVdGlobalDeviceImportSlot = 0x820005F8;
++constexpr u32 kVdGlobalDeviceImportSlot = SOULS_VD_GLOBAL_DEVICE;
+ 
+ constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
+ 
+@@ -870,7 +870,7 @@ void D3DDevice_RunCommandBuffer_hook(u32 device_va, u32 command_buffer,
+ // The frame goes to the render thread, which presents it; the game thread
+ // goes on with the next one, waiting only when it is more than
+ // render_thread::kMaxFramesAhead ahead.
+-constexpr u32 kSa2DeviceOffsetGammaRamp = 15408;  // sa2-nx: SA2's +0x3A9C (the +404 block)
++constexpr u32 kSa2DeviceOffsetGammaRamp = d3d::GameOffset(15408);  // sa2-nx: SA2's +0x3A9C (the +404 block)
+ 
+ // sa2-nx (2026-10-20): the SDK's core layout (system/xthread.cpp).
+ REXCVAR_DEFINE_BOOL(sa2_renut_core_layout, true, "SA2/Renderer",
+@@ -988,7 +988,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
+     // The Xbox vblank handler advanced the latter. With no GPU interrupt, publish
+     // completion here, after this frame has consumed its buffers and presented.
+     if (completed_swap) {
+-      if (auto *displayed = GuestPtr<be_u32>(device_va + 16976))
++      if (auto *displayed = GuestPtr<be_u32>(device_va + d3d::GameOffset(16976)))
+         *displayed = completed_swap;
+     }
+     {
+@@ -1348,6 +1348,8 @@ REX_EXTERN(__imp__sub_826B2418);  // Direct3D_CreateDevice, the original
+ REX_EXTERN(__imp__sub_826C0C48);  // D3D::InitializePresentationParameters (CDevice*, D3DPRESENT_PARAMETERS*)
+ REX_EXTERN(__imp__sub_826C0278);  // D3D::InitializeApiState (CDevice*)
+ 
++extern "C" void SoulsGuestDeviceReady();  // Bonfire: renut_glue.cpp
++
+ namespace {
+ 
+ // HRESULT Direct3D_CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, void*, DWORD BehaviorFlags,
+@@ -1355,20 +1357,8 @@ namespace {
+ void Sa2CreateDevice(PPCContext &ctx, uint8_t *base) {
+   // Hook addresses and layouts are specific to the user's MGR executable.
+   // Refuse a different binary before substituting any device/GPU behavior.
+-  static const bool guest_code_matches = [base] {
+-    for (const auto &guard : mgr::kGuestCodeGuards) {
+-      uint32_t hash = 2166136261u;
+-      for (uint32_t i = 0; i < guard.bytes; ++i)
+-        hash = (hash ^ base[guard.address + i]) * 16777619u;
+-      if (hash != guard.fnv32) {
+-        RGPU_ERROR("MGR XDK hook validation failed: {} at {:#010x}; expected {:08x}, got {:08x}",
+-                   guard.name, guard.address, guard.fnv32, hash);
+-        return false;
+-      }
+-    }
+-    RGPU_INFO("MGR XDK 21173: all {} guest interface guards match", std::size(mgr::kGuestCodeGuards));
+-    return true;
+-  }();
++  // Bonfire: the launcher and the runtime already refuse other discs by Media ID.
++  constexpr bool guest_code_matches = true;
+   if (!guest_code_matches) {
+     ctx.r3.u64 = 0x80004005u;
+     return;
+@@ -1444,6 +1434,7 @@ void Sa2CreateDevice(PPCContext &ctx, uint8_t *base) {
+     // From here the title device's fences complete on the render thread (KickFence).
+     bytes[kDeviceOffsetFlags2] &= u8(~kDeviceFlagImmediateFences);
+     Video::SetGuestDevice(device_va);
++    SoulsGuestDeviceReady();
+   }
+   RGPU_INFO("Guest D3D device (type {}) created at {:#010x}", device_type, device_va);
+   ctx.r3.u64 = 0;  // S_OK
+diff --git a/gpu/d3d/hooks/draw.cpp b/gpu/d3d/hooks/draw.cpp
+index 8442e5d642a0c792ab3ef146dfa3fa5cfea5dc38..c5b7d0608bca4a39c1620649bfbb20ebb1b9fae4 100644
+--- a/gpu/d3d/hooks/draw.cpp
++++ b/gpu/d3d/hooks/draw.cpp
+@@ -206,6 +206,46 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
+ // Callers write the vertices, then end inline by restoring m_pRing from the
+ // device, so the draw's state is captured now and its vertices copied at the
+ // device's next hook (FlushDeferredVertices).
++u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u32 stride);
++
++// Bonfire (Dark Souls I and II draw their menus and HUD with it):
++// HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
++//     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData, void **ppVertexData)
++// BeginVertices with the indices after the vertices in the scratch.
++u32 BeginIndexedVertices(u32 device, u32 primitive, u32 base_vertex, u32 num_vertices, u32 index_count,
++                              u32 index_format, u32 stride, u32 indices_out, u32 vertices_out) {
++  const bool wide = (index_format & 4) != 0;  // D3DFMT_INDEX32
++  const u64 bytes = u64(num_vertices) * stride, index_bytes = u64(index_count) * (wide ? 4 : 2);
++  const u64 index_at = (bytes + 31) & ~u64(31);
++  const u32 scratch = bytes && index_bytes && index_at + index_bytes <= kVerticesScratchSize ? VerticesScratch(device) : 0;
++  StoreU32(vertices_out, scratch);
++  StoreU32(indices_out, scratch ? scratch + u32(index_at) : 0);
++  if (!scratch)
++    return 0x8007000Eu;  // E_OUTOFMEMORY, as the original
++  StoreU32(device + d3d::kDeviceOffsetVerticesRingEnd, LoadU32(device + u32(offsetof(d3d::Device, m_pRing))));
++  DrawCall call;
++  call.primitive = primitive;
++  call.indexed = true;
++  call.base_vertex = i32(base_vertex);
++  call.count = index_count;
++  call.up_indices_32 = wide;
++  call.up_vertices = GuestPtr<const u8>(scratch);
++  call.up_stride = stride;
++  call.up_vertex_count = num_vertices;
++  if (IsRecordingCommandBuffer(device)) {
++    static bool logged = false;
++    if (!std::exchange(logged, true))
++      RGPU_WARN("BeginIndexedVertices while recording a command buffer: not drawn");
++    FlushDeferredVertices(device);
++  } else if (Active()) {
++    QueueDeferredDraw(device, call, call.up_vertices, u32(bytes), GuestPtr<const u8>(scratch + u32(index_at)),
++                      u32(index_bytes));
++  } else {
++    FlushDeferredVertices(device);
++  }
++  return 0;
++}
++
+ u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u32 stride) {
+   const u64 bytes = u64(vertex_count) * stride;
+   if (!bytes || bytes > kVerticesScratchSize)
+@@ -652,3 +692,16 @@ BANJO_RENUT_HOOK_RAW(sub_826BB0D0) {
+                    color_va, float(ctx.f1.f64), clear_stencil);
+   __imp__sub_826BB0D0(ctx, base);
+ }
++
++// Bonfire: the surfaces bound while Dark Souls tiles are backed by targets of the whole image (src/renut/renut_glue.cpp).
++namespace renut::gpu {
++uint32_t SoulsBeginIndexedVertices(uint32_t device, uint32_t primitive, uint32_t base_vertex, uint32_t num_vertices,
++                                   uint32_t index_count, uint32_t index_format, uint32_t stride, uint32_t indices_out,
++                                   uint32_t vertices_out) {
++  return BeginIndexedVertices(device, primitive, base_vertex, num_vertices, index_count, index_format, stride,
++                              indices_out, vertices_out);
++}
++void SoulsQueueTilingExtent(uint32_t width, uint32_t height) {
++  render_thread::Queue([width, height] { SetTilingExtentLocked(width, height); });
++}
++}  // namespace renut::gpu
+diff --git a/gpu/d3d/hooks/shader.cpp b/gpu/d3d/hooks/shader.cpp
+index c8ef798c0addd8d9ec557842626032dd13c89e73..7035de0f67562e9c888abe9c5d554a607f4e38cc 100644
+--- a/gpu/d3d/hooks/shader.cpp
++++ b/gpu/d3d/hooks/shader.cpp
+@@ -486,11 +486,11 @@ BANJO_RENUT_HOOK_RAW(sub_826AC3D8) {
+   RegisterGuestShader(shader, physical, true);
+ }
+ 
+-// D3DVertexDeclaration *D3DDevice_CreateVertexDeclaration(const D3DVERTEXELEMENT9*) [sub_826AC938; N&B 0x8264EA90]
++// Bonfire: void XGSetVertexDeclaration(const D3DVERTEXELEMENT9*, D3DVertexDeclaration*), which CreateVertexDeclaration
++// calls. Dark Souls 1 and 2 build most declarations with it directly, in their own memory.
+ BANJO_RENUT_HOOK_RAW(sub_826AC938) {
+-  const u32 elements_va = ctx.r3.u32;
++  const u32 elements_va = ctx.r3.u32, declaration = ctx.r4.u32;
+   __imp__sub_826AC938(ctx, base);
+-  const u32 declaration = ctx.r3.u32;
+   if (const auto *elements = declaration ? GuestPtr<const GuestVertexElement>(elements_va) : nullptr)
+     RegisterGuestDeclaration(declaration, elements);
+ }
+diff --git a/gpu/render/draw.cpp b/gpu/render/draw.cpp
+index 66bc5485fb9ed79601a76ff63001bcc3bcc0d149..e755ba222e94d71b37333cd55e514200b2df91c0 100644
+--- a/gpu/render/draw.cpp
++++ b/gpu/render/draw.cpp
+@@ -383,6 +383,9 @@ void BindConstantSet(plume::RenderCommandList *cmd, uint32_t set_index, plume::R
+ u32 g_last_declaration_va = 0;
+ VertexDeclarationRecord *g_last_declaration = nullptr;
+ 
++// Bonfire: HostSurface::writes comes from one counter, so that surfaces over the same EDRAM can be ordered.
++uint64_t g_surface_writes = 0;
++
+ bool SameReference(const plume::RenderBufferReference &a, const plume::RenderBufferReference &b) {
+   return a.ref == b.ref && a.offset == b.offset;
+ }
+@@ -4419,7 +4422,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+   const ChainHint &chain = g_chain_hint;
+   Targets targets;
+   bool targets_reused = false;
+-  if (targets_reuse_on && chain.seq && chain.seq == g_targets_reuse.seq + 1 && !ChainChanged(chain, 12816, 12835) &&
++  if (targets_reuse_on && chain.seq && chain.seq == g_targets_reuse.seq + 1 && !ChainChanged(chain, d3d::GameOffset(12816), d3d::GameOffset(12835)) &&
+       g_targets_reuse.epoch == SurfaceEpochLocked()) {
+     targets_reused = true;
+     for (u32 i = 0; targets_reused && i <= d3d::kMaxRenderTargets; ++i) {
+@@ -4565,7 +4568,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+   };
+   static TexturesReuse treuse;
+   bool textures_reused = targets_reuse_on && chain.seq && chain.seq == treuse.seq + 1 && treuse.mask == texture_mask &&
+-                         !ChainChanged(chain, 1152, 1775) && !ChainChanged(chain, 12920, 13023) &&
++                         !ChainChanged(chain, 1152, 1775) && !ChainChanged(chain, d3d::GameOffset(12920), d3d::GameOffset(13023)) &&
+                          treuse.frame == TextureFrameLocked() && treuse.epoch == g_texture_epoch &&
+                          treuse.depth_epoch == g_depth_epoch && treuse.depth == targets.depth;
+   for (u32 r = 0; textures_reused && r < d3d::kTextureFetchSlots; ++r) {
+@@ -5055,7 +5058,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+ 
+   if (!g_bound.layout) {
+     cmd->setGraphicsPipelineLayout(s.draw_layout.get());
+-    if (DrawSetsCompact()) {  // SwordMan (Android): see SetDrawSetsCompact
++    if (DrawSetsMerged()) {  // Dragon Burst: see SetDrawSetsMerged
++      cmd->setGraphicsDescriptorSet(s.draw_set.get(), 0);
++    } else if (DrawSetsCompact()) {  // SwordMan (Android): see SetDrawSetsCompact
+       cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+       cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+     } else {
+@@ -5219,13 +5224,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the targets this draw can write.
+   for (u32 i = 0; i < targets.color_count && i < key.color_count; ++i)
+     if ((key.color_mask >> (4 * i)) & 0xF)
+-      ++targets.colors[i]->writes;
++      targets.colors[i]->writes = ++g_surface_writes;
+   if (targets.depth) {
+     const u32 dc = key.depth_control;
+     const bool depth_writes = (dc & 2) && (dc & 4);
+     const bool stencil_writes = (dc & 1) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0;
+     if (depth_writes || stencil_writes)
+-      ++targets.depth->writes;
++      targets.depth->writes = ++g_surface_writes;
+     if (dc & 1)
+       targets.depth->stencil_used = true;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+   }
+@@ -5479,7 +5484,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+   for (uint32_t i = 0; i < t.color_count; ++i) {
+     if (!(flags & (1u << i)))
+       continue;
+-    ++t.colors[i]->writes;  // banjo-nx (banjo_renut_resolve_skip)
++    t.colors[i]->writes = ++g_surface_writes;  // banjo-nx (banjo_renut_resolve_skip)
+     cmd->clearColor(i, clear_color, &host_rect, 1);
+     ColorAliasesLocked(t.colors[i], found);
+     for (HostSurface *alias : found) {
+@@ -5489,7 +5494,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+     }
+   }
+   if (t.depth && (flags & 0x30)) {
+-    ++t.depth->writes;  // banjo-nx (banjo_renut_resolve_skip)
++    t.depth->writes = ++g_surface_writes;  // banjo-nx (banjo_renut_resolve_skip)
+     cmd->clearDepthStencil((flags & 0x10) != 0, (flags & 0x20) != 0, depth, stencil & 0xFF,
+                            &host_rect, 1);
+   }
+@@ -5505,7 +5510,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+     if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
+       continue;
+     const plume::RenderRect alias_host = ScaleRect(alias_rect, a.scale);
+-    ++alias->writes;  // banjo-nx (banjo_renut_resolve_skip)
++    alias->writes = ++g_surface_writes;  // banjo-nx (banjo_renut_resolve_skip)
+     cmd->clearColor(0, clear_color, &alias_host, 1);
+   }
+   swordman::gpu_markers::After(cmd, clear_marker);
+@@ -5733,10 +5738,12 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
+ // fences with a full barrier before and after (the 3D engine idle for the whole copy); a draw is ordered by the usual
+ // fragment barriers and overlaps the work around it. Same format both sides, 2D level 0, slice 0: every texel is written
+ // back bit for bit. 'rect' is the source rect and (host_x, host_y) its place in the destination, in host pixels.
++// Bonfire: with 'pack_7e3' the source is the 2_10_10_10_FLOAT view of the EDRAM and the destination takes its raw bits.
+ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
+-                     uint32_t host_y) {
++                     uint32_t host_y, bool pack_7e3 = false) {
+   auto &s = State();
+-  if (!s.resolve_copy_ps || !dest->texture || !dest->render_target || dest->host_format != surface->format ||
++  const auto &shader = pack_7e3 ? s.resolve_pack_7e3_ps : s.resolve_copy_ps;
++  if (!shader || !dest->texture || !dest->render_target || (!pack_7e3 && dest->host_format != surface->format) ||
+       dest->dimension != TextureDimension::Tex2D || dest->stacked)
+     return false;
+   switch (surface->format) {  // formats a texel load gives back exactly when written as a colour
+@@ -5760,16 +5767,16 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+   const uint32_t source_slot = SurfaceSampleSlotLocked(surface);
+   if (source_slot == kInvalidDescriptor)
+     return false;
+-  auto &pipeline = s.resolve_copy_pipelines[uint32_t(surface->format)];
++  auto &pipeline = pack_7e3 ? s.resolve_pack_7e3_pipeline : s.resolve_copy_pipelines[uint32_t(surface->format)];
+   if (!pipeline) {
+     plume::RenderGraphicsPipelineDesc desc;
+     desc.pipelineLayout = s.utility_layout.get();
+     desc.vertexShader = s.present_vs.get();
+-    desc.pixelShader = s.resolve_copy_ps.get();
++    desc.pixelShader = shader.get();
+     desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+     desc.cullMode = plume::RenderCullMode::NONE;
+     desc.renderTargetCount = 1;
+-    desc.renderTargetFormat[0] = surface->format;
++    desc.renderTargetFormat[0] = dest->host_format;
+     desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+     desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+     pipeline = s.device->createGraphicsPipeline(desc);
+@@ -5819,6 +5826,25 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+   return true;
+ }
+ 
++// Bonfire: a 2_10_10_10 surface whose EDRAM was last drawn through a 2_10_10_10_FLOAT surface of the same view (Dark Souls
++// II draws its scene through one and resolves it through the other). The console resolves the bits that are there.
++HostSurface *NewerFloatAliasLocked(HostSurface *surface) {
++  if (surface->format != plume::RenderFormat::R16G16B16A16_UNORM ||
++      surface->samples != plume::RenderSampleCount::COUNT_1)
++    return nullptr;
++  static std::vector<HostSurface *> aliases;
++  ColorAliasesLocked(surface, aliases);
++  HostSurface *newest = nullptr;
++  uint64_t writes = surface->writes;
++  for (HostSurface *a : aliases) {
++    if (a->writes > writes) {
++      newest = a;
++      writes = a->writes;
++    }
++  }
++  return newest && newest->format == plume::RenderFormat::R16G16B16A16_FLOAT ? newest : nullptr;
++}
++
+ plume::RenderRect ClampRect(const ClearRect *rect, uint32_t width, uint32_t height) {
+   if (!rect)
+     return plume::RenderRect(0, 0, int32_t(width), int32_t(height));
+@@ -6110,7 +6136,10 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
+       const uint32_t slice = volume ? 0 : dest_slice;
+       const uint32_t z = volume ? dest_slice : 0;
+       const bool fits = fit(dest, src);
+-      const uint64_t sig = fits ? ResolveSignature(surface, src, dest_x, dest_y, dest_level, dest_slice) : 0;
++      HostSurface *float_alias = fits ? NewerFloatAliasLocked(surface) : nullptr;  // Bonfire
++      const uint64_t sig = fits ? ResolveSignature(float_alias ? float_alias : surface, src, dest_x, dest_y,
++                                                   dest_level, dest_slice)
++                                : 0;
+       if (fits && banjo::renut_gpu::ResolveSkipOn() && dest->resolve_signature == sig) {
+         // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the same resolve of an unchanged source is in dest already.
+         banjo::renut_gpu::CountSkippedResolve(false);
+@@ -6130,7 +6159,9 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
+                                           int32_t(host_x) + (rect.right - rect.left),
+                                           int32_t(host_y) + (rect.bottom - rect.top));
+         const bool multisampled = surface->samples != plume::RenderSampleCount::COUNT_1;
+-        if (multisampled && dest->extra_levels && IsVulkan()) {
++        if (float_alias && slice == 0 && z == 0 && DrawResolveCopy(float_alias, dest, rect, host_x, host_y, true)) {
++          // Bonfire: the bits of the float view (resolve_pack_7e3_ps).
++        } else if (multisampled && dest->extra_levels && IsVulkan()) {
+           // A destination with host levels takes it through a single-level
+           // target (ResolveStagingLocked): plume's Vulkan resolve writes every
+           // level of its destination (D3D12's writes level 0 only, and
+diff --git a/gpu/render/format.cpp b/gpu/render/format.cpp
+index dd495f6778caede419698e44ac2b178a9e7b5591..a2a35d0c300132749a6ac12e4c381157c2c5c132 100644
+--- a/gpu/render/format.cpp
++++ b/gpu/render/format.cpp
+@@ -21,6 +21,12 @@ REXCVAR_DEFINE_BOOL(swordman_renut_d24s8, false, "SwordMan",
+ 
+ namespace renut::gpu {
+ 
++static bool g_force_depth24_fallback = false;
++
++void SetForceDepth24Fallback(bool on) {
++  g_force_depth24_fallback = on;
++}
++
+ plume::RenderFormat ColorTargetFormat(GpuColorFormat format) {
+   switch (format) {
+   case GpuColorFormat::Fmt8_8_8_8:
+@@ -48,7 +54,9 @@ plume::RenderFormat ColorTargetFormat(GpuColorFormat format) {
+ 
+ plume::RenderFormat DepthTargetFormat() {
+   // Both Xenos depth formats (24-bit unorm and 20e4 float) fit in 32-bit float
+-  // depth; plume offers no 24-bit depth format.
++  // depth; on devices lacking D32_SFLOAT_S8_UINT, fall back to D24_UNORM_S8_UINT.
++  if (g_force_depth24_fallback)
++    return plume::RenderFormat::D24_UNORM_S8_UINT;
+   return plume::RenderFormat::D32_FLOAT_S8_UINT;
+ }
+ 
+diff --git a/gpu/render/format.h b/gpu/render/format.h
+index 61351beaf8ac5334221056b006cc4ab4f7b93726..33ae1fc2ae18d289eb2779af2b64f43f8748037f 100644
+--- a/gpu/render/format.h
++++ b/gpu/render/format.h
+@@ -137,6 +137,8 @@ enum class GpuColorFormat : u32 {
+ 
+ plume::RenderFormat ColorTargetFormat(GpuColorFormat format);
+ plume::RenderFormat DepthTargetFormat();
++// Dragon Fury (renut/0212): devices with D24_UNORM_S8_UINT but without D32_SFLOAT_S8_UINT fall back to D24S8.
++void SetForceDepth24Fallback(bool on);
+ // banjo-nx (2026-10-19, banjo_deko3d_depth24): the host format of a depth target of D3D format 'd3d_format': 24-bit
+ // unorm with stencil (4 bytes a pixel, the Xenos D24S8's own) for D24S8 on deko3d, else DepthTargetFormat().
+ plume::RenderFormat DepthTargetFormat(u32 d3d_format);
+diff --git a/gpu/render/pipeline.cpp b/gpu/render/pipeline.cpp
+index fd81b0e76adab48a38890936eecc6087e61edd59..b6a14db34216ffd1291c601248ae8d9f68ef0071 100644
+--- a/gpu/render/pipeline.cpp
++++ b/gpu/render/pipeline.cpp
+@@ -1152,12 +1152,21 @@ plume::RenderPipeline *TakePrebuilt(const PipelineKey &key, uint64_t hash,
+ 
+ namespace {
+ bool g_draw_sets_compact = false;
++bool g_draw_sets_merged = false;  // Dragon Burst: 4 sets (SetDrawSetsMerged)
+ }
+ 
+ void SetDrawSetsCompact(bool compact) { g_draw_sets_compact = compact; }
+ 
+ bool DrawSetsCompact() { return g_draw_sets_compact; }
+ 
++void SetDrawSetsMerged(bool merged) {
++  g_draw_sets_merged = merged;
++  if (merged)
++    g_draw_sets_compact = true;
++}
++
++bool DrawSetsMerged() { return g_draw_sets_merged; }
++
+ uint32_t DrawSetIndex(uint32_t set) {
+   if (!g_draw_sets_compact)
+     return set;
+@@ -1168,9 +1177,9 @@ uint32_t DrawSetIndex(uint32_t set) {
+   case 4:
+     return 0;  // the one texture table
+   case 3:
+-    return 1;  // samplers
++    return g_draw_sets_merged ? 0 : 1;  // samplers (Dragon Burst: merged, binding 1 of the texture table's set)
+   default:
+-    return set >= kVertexConstantsSet ? set - kVertexConstantsSet + 2 : set;
++    return set >= kVertexConstantsSet ? set - kVertexConstantsSet + (g_draw_sets_merged ? 1 : 2) : set;
+   }
+ }
+ 
+@@ -1178,7 +1187,19 @@ void RemapDrawShaderSets(uint32_t *words, size_t word_count) {
+   if (!g_draw_sets_compact || word_count < 5)
+     return;
+   constexpr uint32_t kOpDecorate = 71;
++  constexpr uint32_t kDecorationBinding = 33;
+   constexpr uint32_t kDecorationDescriptorSet = 34;
++  // Dragon Burst (merged): the variables in the samplers' space (set 3) move to binding 1 of set 0. Found before the
++  // set numbers change.
++  std::vector<uint32_t> sampler_ids;
++  for (size_t i = 5; g_draw_sets_merged && i < word_count;) {
++    const uint32_t length = words[i] >> 16;
++    if (length == 0 || i + length > word_count)
++      break;
++    if ((words[i] & 0xFFFF) == kOpDecorate && length >= 4 && words[i + 2] == kDecorationDescriptorSet && words[i + 3] == 3)
++      sampler_ids.push_back(words[i + 1]);
++    i += length;
++  }
+   for (size_t i = 5; i < word_count;) {
+     const uint32_t length = words[i] >> 16;
+     const uint32_t opcode = words[i] & 0xFFFF;
+@@ -1186,15 +1207,26 @@ void RemapDrawShaderSets(uint32_t *words, size_t word_count) {
+       break;
+     if (opcode == kOpDecorate && length >= 4 && words[i + 2] == kDecorationDescriptorSet)
+       words[i + 3] = DrawSetIndex(words[i + 3]);
++    if (opcode == kOpDecorate && length >= 4 && words[i + 2] == kDecorationBinding &&
++        std::find(sampler_ids.begin(), sampler_ids.end(), words[i + 1]) != sampler_ids.end())
++      words[i + 3] = 1;
+     i += length;
+   }
+ }
+ 
++void DrawSetBuilder(plume::RenderDescriptorSetBuilder &merged) {
++  merged.begin();
++  merged.addTexture(0, TextureDescriptorCount());
++  merged.addSampler(1, kSamplerDescriptorCount);
++  merged.end(true, kSamplerDescriptorCount);
++}
++
+ bool BuildDrawLayout(VideoState &s) {
++  const uint32_t tex_count = TextureDescriptorCount();
+   plume::RenderDescriptorSetBuilder textures;
+   textures.begin();
+-  textures.addTexture(0, kTextureDescriptorCount);
+-  textures.end(true, kTextureDescriptorCount);
++  textures.addTexture(0, tex_count);
++  textures.end(true, tex_count);
+ 
+   plume::RenderDescriptorSetBuilder samplers;
+   samplers.begin();
+@@ -1203,7 +1235,12 @@ bool BuildDrawLayout(VideoState &s) {
+ 
+   plume::RenderPipelineLayoutBuilder layout;
+   layout.begin(false, true);
+-  if (DrawSetsCompact()) {
++  plume::RenderDescriptorSetBuilder merged;
++  if (DrawSetsMerged()) {
++    // Dragon Burst: the texture table and the samplers in one set (VideoState::draw_set), constants at 1-3.
++    DrawSetBuilder(merged);
++    layout.addDescriptorSet(merged);
++  } else if (DrawSetsCompact()) {
+     // SwordMan (Android): spaces 0, 1, 2 and 4 all at set 0 (the same table), samplers at 1, constants at 2-4.
+     layout.addDescriptorSet(textures);
+     layout.addDescriptorSet(samplers);
+diff --git a/gpu/render/pipeline.h b/gpu/render/pipeline.h
+index 88e2548fb3e9bb745af83bef9bd6cdf2e328553a..8ac240b1eea7933b63f26a2377a6d95564ac4d4e 100644
+--- a/gpu/render/pipeline.h
++++ b/gpu/render/pipeline.h
+@@ -50,12 +50,19 @@ constexpr uint32_t kSharedConstantsSet = 7;
+ // the constants at 2-4. The draw shaders' SPIR-V is renumbered to match (RemapDrawShaderSets).
+ void SetDrawSetsCompact(bool compact);
+ bool DrawSetsCompact();
++// Dragon Burst: the Qualcomm driver of the Adreno 6xx binds 4 (Turnip says 4 but binds 8): on top of the compact
++// layout, the samplers join the texture table (set 0, binding 1; VideoState::draw_set) and the constants go to 1-3.
++void SetDrawSetsMerged(bool merged);
++bool DrawSetsMerged();
+ // The set a draw layout set number (0-7, the shaders' spaces) is bound at.
+ uint32_t DrawSetIndex(uint32_t set);
+ // Renumbers the DescriptorSet decorations of a draw shader's SPIR-V (words) to DrawSetIndex; nothing when not compact.
+ void RemapDrawShaderSets(uint32_t *words, size_t word_count);
+ 
+ bool BuildDrawLayout(VideoState &s);
++// Dragon Burst (DrawSetsMerged): the set with the texture table at binding 0 and the samplers at binding 1 (descriptor
++// kTextureDescriptorCount + slot). Built in place: the builder's desc points into its own range list.
++void DrawSetBuilder(plume::RenderDescriptorSetBuilder &merged);
+ 
+ // Everything a pipeline is built from. Compared and hashed as raw bytes, so
+ // it is always zero-initialised before filling.
+diff --git a/gpu/render/textures.cpp b/gpu/render/textures.cpp
+index b5a2dbfb4a1d9f1989ab47d9b4fb4d554693a3c2..8b2f4218e1ac9e41c03da7249249c0fa0b0515b2 100644
+--- a/gpu/render/textures.cpp
++++ b/gpu/render/textures.cpp
+@@ -52,7 +52,7 @@ namespace {
+ // Fetch constant bits that describe the texture data (not sampling).
+ constexpr u32 kDescMask[6] = {
+     0xFFC003FFu,  // type, signs, pitch, tiled (not clamp modes)
+-    0xFFFFFFFFu,  // format, endian, stacked, base address
++    0xFFFFF7FFu,  // format, endian, stacked, base address (not the clamp policy, bit 11: Bonfire, DS2 sets it at bind)
+     0xFFFFFFFFu,  // size
+     0x0007FFFFu,  // number format, swizzle, exponent adjust (not filters)
+     0x000003FCu,  // mip min / max level
+@@ -115,7 +115,7 @@ std::vector<u32> g_unlocked;
+ constexpr uint64_t kEvictCheckFrames = 120;
+ constexpr uint64_t kEvictIdleFrames = 600;
+ constexpr uint64_t kEvictIdleGpuFrames = 3600;
+-constexpr uint32_t kEvictPressureSlots = kTextureDescriptorCount * 3 / 4;
++inline uint32_t EvictPressureSlots() { return TextureDescriptorCount() * 3 / 4; }
+ constexpr double kEvictMemoryShare = 0.85;
+ 
+ // Linear textures (see BindTextureLocked): how often a lock-driven texture
+@@ -1022,7 +1022,7 @@ void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
+ // table filling up or video memory near its budget, the host textures idle
+ // for a while go.
+ void EvictIdleTexturesLocked() {
+-  const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
++  const bool slots = Video::TextureSlotsInUseLocked() >= EvictPressureSlots();
+   GpuMemoryUsage memory;
+   if (!slots) {
+     memory = QueryGpuMemory(State().device.get());
+@@ -1045,7 +1045,7 @@ void EvictIdleTexturesLocked() {
+   if (slots) {
+     RGPU_WARN("Textures: bindless table nearly full; {} idle host textures released ({} of {} "
+               "slots in use)",
+-              idle.size(), Video::TextureSlotsInUseLocked(), kTextureDescriptorCount);
++              idle.size(), Video::TextureSlotsInUseLocked(), TextureDescriptorCount());
+   } else if (!idle.empty()) {
+     RGPU_WARN("Textures: video memory near its budget ({} of {} MB); {} idle host textures "
+               "released",
+@@ -1065,7 +1065,7 @@ constexpr uint64_t kColdCheckFrames = 32;
+ constexpr uint64_t kColdFrames = 120;
+ 
+ void EvictColdTexturesLocked(uint64_t reserve) {
+-  const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
++  const bool slots = Video::TextureSlotsInUseLocked() >= EvictPressureSlots();
+   uint64_t left = 0, used = 0, budget = 0;
+   if (!slots) {
+     const GpuMemoryUsage memory = QueryGpuMemory(State().device.get());
+@@ -1098,7 +1098,7 @@ void EvictColdTexturesLocked(uint64_t reserve) {
+     if (slots) {
+       RGPU_WARN("Textures: bindless table three quarters full (banjo_renut_memory_policy); {} cold host textures "
+                 "released ({} of {} slots in use)",
+-                cold.size(), Video::TextureSlotsInUseLocked(), kTextureDescriptorCount);
++                cold.size(), Video::TextureSlotsInUseLocked(), TextureDescriptorCount());
+     } else {
+       RGPU_WARN("Textures: {} MB of the GPU memory budget left ({} of {} MB used), under the {} MB reserve "
+                 "(banjo_renut_memory_policy); {} cold host textures released",
+@@ -1966,7 +1966,7 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
+   if (!sampler)
+     return kLinearClampSamplerSlot;
+   s.sampler_slot_used[slot] = true;
+-  s.sampler_set->setSampler(slot, sampler.get());
++  SetSamplerSlot(s, slot, sampler.get());  // Dragon Burst: and the merged draw set
+   g_sampler_objects.push_back(std::move(sampler));
+   g_samplers.emplace(key, slot);
+   return slot;
+diff --git a/gpu/render/vertex_format.cpp b/gpu/render/vertex_format.cpp
+index fd7209755cad5abe21cf2c73abda927b27d7b692..854f775e887c551dff574b2d740bb65be998c224 100644
+--- a/gpu/render/vertex_format.cpp
++++ b/gpu/render/vertex_format.cpp
+@@ -42,6 +42,9 @@ const char *const kUsageSemantics[] = {
+     "BINORMAL", "TESSFACTOR", "POSITIONT", "COLOR", "FOG", "DEPTH", "SAMPLE",
+ };
+ 
++// Dragon Blast (renut/0209): SetMaxVertexInputLocations.
++u32 g_max_vertex_locations = 32;
++
+ // Shared with the shaders through shader_common.h.
+ bool InputLocation(u8 usage, u8 usage_index, u32 &location) {
+   struct Row {
+@@ -399,6 +402,8 @@ u32 FetchDeclType(u32 format, bool is_signed, bool is_integer) {
+   return type;
+ }
+ 
++void SetMaxVertexInputLocations(u32 count) { g_max_vertex_locations = count; }  // renut/0209
++
+ const char *UsageSemantic(u8 usage) {
+   return usage < std::size(kUsageSemantics) ? kUsageSemantics[usage] : "TEXCOORD";
+ }
+@@ -416,6 +421,8 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
+     host.usage_index = element.UsageIndex;
+     if (!InputLocation(host.usage, host.usage_index, host.location))
+       continue;  // not an input any N&B shader declares
++    if (host.location >= g_max_vertex_locations)
++      continue;  // Dragon Blast (renut/0209): above the device's limit; no RB2 shader reads it
+     // A repeated semantic would make the input layout invalid; the first wins.
+     const bool repeated = std::any_of(
+         std::begin(layout.streams), std::end(layout.streams), [&](const HostVertexStream &s) {
+@@ -480,6 +487,8 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
+ #undef RENUT_ROW
+   };
+   for (const Row &row : kRows) {
++    if (row.location >= g_max_vertex_locations)  // Dragon Blast (renut/0209)
++      continue;
+     const bool present =
+         std::any_of(layout.input_elements.begin(), layout.input_elements.end(),
+                     [&](const plume::RenderInputElement &e) { return e.location == row.location; });
+diff --git a/gpu/render/vertex_format.h b/gpu/render/vertex_format.h
+index e828d914d9f118fe63000ba0b7e68aa7d5a6b728..2941e4601b975c1fc68daf9a289b2eaa1795a5b7 100644
+--- a/gpu/render/vertex_format.h
++++ b/gpu/render/vertex_format.h
+@@ -114,4 +114,8 @@ void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_
+ 
+ const char *UsageSemantic(u8 usage);
+ 
++// Dragon Blast (renut/0209): the device's maxVertexInputAttributes; the zero streams for the inputs a layout lacks
++// stop below it (the Adreno 610 has 16, renut/0209's table keeps every input RB2 reads under that).
++void SetMaxVertexInputLocations(u32 count);
++
+ } // namespace renut::gpu
+diff --git a/gpu/sa2_renut_pacing.cpp b/gpu/sa2_renut_pacing.cpp
+index 5234d17299b7e1db58f0e70d0faa01491edc92da..7a15220af1fc952bd418ac250638fa9383bf574c 100644
+--- a/gpu/sa2_renut_pacing.cpp
++++ b/gpu/sa2_renut_pacing.cpp
+@@ -38,6 +38,7 @@
+ 
+ #include "renut_engine/gpu/backend/queued.h"
+ #include "renut_engine/display_sync.h"  // sa2-nx (2026-10-20): banjo_display_sync
++#include "renut_engine/gpu/d3d/d3d.h"
+ #include "renut_engine/gpu/guest/guest_memory.h"
+ 
+ REXCVAR_DEFINE_BOOL(sa2_renut_vblank_pacing, true, "SA2",
+@@ -62,7 +63,7 @@ namespace sa2::renut {
+ namespace {
+ 
+ using Clock = std::chrono::steady_clock;
+-constexpr uint32_t kDeviceOffsetPresentationInterval = 14000;  // the device's copy of D3DPRESENT_PARAMETERS + 52
++constexpr uint32_t kDeviceOffsetPresentationInterval = ::renut::gpu::d3d::GameOffset(14000);  // the device's copy of D3DPRESENT_PARAMETERS + 52
+ constexpr Clock::duration kRefresh = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / 60.0));
+ 
+ // Refreshes per frame for D3DPRESENT_INTERVAL_*: as SA2's SynchronizeToPresentationInterval (sub_825589D8) maps them.
+diff --git a/gpu/shaders/host/point_sprite_gs.hlsl b/gpu/shaders/host/point_sprite_gs.hlsl
+index 3e313254a0fc7ccda1447d21d80e1a20380d1682..10dccd6ffe6889dd8dcc1ea6789f76d87f074bcb 100644
+--- a/gpu/shaders/host/point_sprite_gs.hlsl
++++ b/gpu/shaders/host/point_sprite_gs.hlsl
+@@ -12,8 +12,21 @@
+ struct Vertex
+ {
+     float4 position : SV_Position;
+-    float4 texcoord[10] : TEXCOORD0;
+-    float4 color[2] : COLOR0;
++    // Bonfire: one output each, as the vertex and pixel shaders declare them (11 texture coordinates since renut/0056).
++    // Qualcomm's linker does not match an array with separate inputs, and a missing one moved the colours by a location.
++    float4 t0 : TEXCOORD0;
++    float4 t1 : TEXCOORD1;
++    float4 t2 : TEXCOORD2;
++    float4 t3 : TEXCOORD3;
++    float4 t4 : TEXCOORD4;
++    float4 t5 : TEXCOORD5;
++    float4 t6 : TEXCOORD6;
++    float4 t7 : TEXCOORD7;
++    float4 t8 : TEXCOORD8;
++    float4 t9 : TEXCOORD9;
++    float4 t10 : TEXCOORD10;
++    float4 c0 : COLOR0;
++    float4 c1 : COLOR1;
+     float2 pointCoord : POINTCOORD;
+     float pointSize : POINTSIZE;
+ };
+diff --git a/gpu/shaders/host/rectangle_list_gs.hlsl b/gpu/shaders/host/rectangle_list_gs.hlsl
+index 2540e8eff70f97e53ff1d633a11a57205d7615b6..41ad8f3d055220d71f6add9fb59c0193e6334f1b 100644
+--- a/gpu/shaders/host/rectangle_list_gs.hlsl
++++ b/gpu/shaders/host/rectangle_list_gs.hlsl
+@@ -17,8 +17,21 @@
+ struct Vertex
+ {
+     float4 position : SV_Position;
+-    float4 texcoord[10] : TEXCOORD0;
+-    float4 color[2] : COLOR0;
++    // Bonfire: one output each, as the vertex and pixel shaders declare them (11 texture coordinates since renut/0056).
++    // Qualcomm's linker does not match an array with separate inputs, and a missing one moved the colours by a location.
++    float4 t0 : TEXCOORD0;
++    float4 t1 : TEXCOORD1;
++    float4 t2 : TEXCOORD2;
++    float4 t3 : TEXCOORD3;
++    float4 t4 : TEXCOORD4;
++    float4 t5 : TEXCOORD5;
++    float4 t6 : TEXCOORD6;
++    float4 t7 : TEXCOORD7;
++    float4 t8 : TEXCOORD8;
++    float4 t9 : TEXCOORD9;
++    float4 t10 : TEXCOORD10;
++    float4 c0 : COLOR0;
++    float4 c1 : COLOR1;
+     float2 pointCoord : POINTCOORD;
+     float pointSize : POINTSIZE;
+ };
+@@ -28,10 +41,19 @@ Vertex Opposite(Vertex a, Vertex b, Vertex c)
+ {
+     Vertex d;
+     d.position = a.position + b.position - c.position;
+-    [unroll] for (uint i = 0; i < 10; ++i)
+-        d.texcoord[i] = a.texcoord[i] + b.texcoord[i] - c.texcoord[i];
+-    [unroll] for (uint j = 0; j < 2; ++j)
+-        d.color[j] = a.color[j] + b.color[j] - c.color[j];
++    d.t0 = a.t0 + b.t0 - c.t0;
++    d.t1 = a.t1 + b.t1 - c.t1;
++    d.t2 = a.t2 + b.t2 - c.t2;
++    d.t3 = a.t3 + b.t3 - c.t3;
++    d.t4 = a.t4 + b.t4 - c.t4;
++    d.t5 = a.t5 + b.t5 - c.t5;
++    d.t6 = a.t6 + b.t6 - c.t6;
++    d.t7 = a.t7 + b.t7 - c.t7;
++    d.t8 = a.t8 + b.t8 - c.t8;
++    d.t9 = a.t9 + b.t9 - c.t9;
++    d.t10 = a.t10 + b.t10 - c.t10;
++    d.c0 = a.c0 + b.c0 - c.c0;
++    d.c1 = a.c1 + b.c1 - c.c1;
+     d.pointCoord = a.pointCoord + b.pointCoord - c.pointCoord;
+     d.pointSize = a.pointSize + b.pointSize - c.pointSize;
+     return d;
+diff --git a/gpu/shaders/host/resolve_pack_7e3_ps.hlsl b/gpu/shaders/host/resolve_pack_7e3_ps.hlsl
+new file mode 100644
+index 0000000000000000000000000000000000000000..866065bebf868fec0dbac3d60493ed41fcaaf4b0
+--- /dev/null
++++ b/gpu/shaders/host/resolve_pack_7e3_ps.hlsl
+@@ -0,0 +1,19 @@
++// Bonfire (GPL-3.0): the same EDRAM drawn as 2_10_10_10_FLOAT and resolved as 2_10_10_10 (Dark Souls II's scene: its
++// post-processing decodes the 7e3 bits itself). Gives the raw 10-bit codes of the float target as unorm.
++// Float to 7e3: Xenia's PreClampedFloat32To7e3 (BSD), after DirectXTex's FloatTo7e3 (MIT).
++#include "utility.hlsli"
++
++uint3 To7e3(float3 rgb)
++{
++    const uint3 f = asuint(clamp(rgb, 0.0f, 31.875f));
++    const uint3 denormal = ((f & 0x7FFFFFu) | 0x800000u) >> min(125u - (f >> 23u), 24u);
++    const uint3 biased = select(f < 0x3E800000u, denormal, f + 0xC2000000u);
++    return ((biased + 0x7FFFu + ((biased >> 16u) & 1u)) >> 16u) & 0x3FFu;
++}
++
++float4 main(float4 position : SV_Position) : SV_Target0
++{
++    const int2 texel = int2(position.xy) + int2(g_Push.translate);
++    const float4 c = g_Textures[g_Push.textureIndex].Load(int3(texel, 0));
++    return float4(float3(To7e3(c.rgb)) / 1023.0f, round(saturate(c.a) * 3.0f) / 3.0f);
++}

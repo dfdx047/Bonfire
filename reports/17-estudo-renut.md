@@ -86,3 +86,16 @@ Mi A3, onde a GPU é o gargalo; isso é expectativa, não medida.
 
 Os scripts são de laboratório e ficam fora do git, em `build/lab/renut/` (`match.py`, `hooks.py`, `imm.py`, `offs.py`,
 `dump.py`, `dump2.py`). A ideia de comparar pela forma vem de `tools/d3d_match.py` do `mgr-nx-deko`.
+
+## Primeira execução em aparelho (2026-12-31, RP5, APK de laboratório `renut-a`)
+
+- Com o driver do sistema da Adreno 650 (Vulkan 1.1, 4 conjuntos de descritores, sem `shaderInt64`) o renderizador nativo não
+  liga: a verificação recusa e o jogo segue no caminho Xenos, que é o comportamento desejado. **Nada do nativo foi medido nessa
+  rodada.**
+- Consequência: nas Adreno 6xx o nativo depende do Turnip. Repetição com o Turnip v27.0.0-R3, que já vem no APK, na fila.
+- Com o Turnip v27.0.0-R3 o nativo liga nos dois jogos no RP5. **Sem imagem ainda.**
+  - DS2: chega ao mundo com a tela preta e depois branca, com 0 desenhos executados de cerca de 520 pedidos por quadro. O
+    renderizador não conhecia a descrição de vértices: os dois jogos a montam por `XGSetVertexDeclaration` (DS1 `0x82686318`, DS2
+    `0x829DFB10`), sem passar por `CreateVertexDeclaration`, que era a função capturada. Corrigido no `renut-b`, a testar.
+  - DS1: para na abertura, antes do primeiro quadro, sem erro no log. Em aberto.
+  - Os 30 FPS e o relógio baixo dessa rodada não valem como medida: a GPU quase não desenhou.

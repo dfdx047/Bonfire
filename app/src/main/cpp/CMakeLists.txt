@@ -96,11 +96,20 @@ function(ds_add_game TARGET MAIN_CPP GEN_DIR PCH_NAME)
     target_link_options(${TARGET} PRIVATE -Wl,-Bsymbolic-functions)
 endfunction()
 
+# Renderizador nativo de Direct3D, em estudo: desligado por padrao e fora dos APK publicos.
+option(DS_RENUT "Inclui o renderizador nativo de Direct3D (external/renut)" OFF)
+if(DS_RENUT)
+    include("${DS_ROOT}/cmake/renut.cmake")
+endif()
+
 if(DS_BUILD_DS1)
     ds_add_game(game_ds1 "${DS_ROOT}/src/ds1_main.cpp" "${DS_ROOT}/generated/ds1" "ds1_pch.h")
     # Resolucao de tela do proprio jogo (ds1_render_height), para o 1080p (960x540 a 2x).
     target_sources(game_ds1 PRIVATE "${DS_ROOT}/src/ds1_render_size.cpp"
                                      "${DS_ROOT}/src/ds1_frame_skip.cpp")
+    if(DS_RENUT)
+        ds_add_renut(game_ds1 ds1)
+    endif()
 endif()
 
 if(DS_BUILD_DS2)
@@ -108,7 +117,13 @@ if(DS_BUILD_DS2)
     # Hooks de jogo do DS2 (portados do ds2-sotfs-recomp, GPL-3.0).
     target_sources(game_ds2 PRIVATE "${DS_ROOT}/src/ds2_audio_threads.cpp"
                                      "${DS_ROOT}/src/ds2_render_size.cpp"
-                                     "${DS_ROOT}/src/ds2_gpu_wait.cpp")
+    )
+    if(NOT DS_RENUT)
+        target_sources(game_ds2 PRIVATE "${DS_ROOT}/src/ds2_gpu_wait.cpp")
+    else()
+        # O motor nativo ja intercepta a mesma funcao de espera (sub_829E9E28).
+        ds_add_renut(game_ds2 ds2)
+    endif()
 endif()
 
 # Biblioteca leve (sem runtime) usada pela launcher e overlay para ler conquistas XDBF + icones PNG dos XEX.
