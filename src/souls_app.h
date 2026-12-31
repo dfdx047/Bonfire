@@ -165,11 +165,14 @@ class SoulsApp : public rex::ReXApp {
                     std::filesystem::directory_iterator();
             if (fs->FindSymbolicLink("game:", game_mount)) {
               const bool is_ds1 = (std::string(app_id_) == "ds1");
-              const bool mod_has_loose_msg =
-                  has_mod_dir &&
-                  std::filesystem::is_directory(mod_dir / "msg", ec) &&
-                  !std::filesystem::is_regular_file(mod_dir / "dvdbnd1.bdt", ec);
-              if (has_mod_dir && !mod_has_loose_msg) {
+              std::filesystem::path builtin_dir;
+              if (const char* builtin = std::getenv("SOULS_BUILTIN_PTBR_DIR");
+                  is_ds1 && builtin && *builtin && std::filesystem::is_directory(builtin, ec)) {
+                builtin_dir = builtin;
+              }
+              // DS1: tudo passa pela camada que filtra os dvdbnd inteiros. Montar a pasta do pacote direto sobre o
+              // jogo trocaria também parâmetros, eventos e mapas pelos de outra revisão.
+              if (has_mod_dir && !is_ds1) {
                 auto overlay = std::make_unique<rex::filesystem::HostPathDevice>(
                     game_mount, mod_dir, /*read_only=*/true);
                 if (overlay->Initialize() && fs->RegisterOverlayDevice(std::move(overlay))) {
@@ -177,22 +180,15 @@ class SoulsApp : public rex::ReXApp {
                               app_id_, game_mount, mod_dir.string());
                 }
               } else if (is_ds1) {
-                std::filesystem::path bdt_overlay_dir;
-                if (mod_has_loose_msg) {
-                  bdt_overlay_dir = mod_dir;
-                } else if (const char* builtin = std::getenv("SOULS_BUILTIN_PTBR_DIR");
-                           builtin && *builtin &&
-                           std::filesystem::is_directory(builtin, ec)) {
-                  bdt_overlay_dir = builtin;
-                }
+                const std::filesystem::path bdt_overlay_dir = has_mod_dir ? mod_dir : builtin_dir;
                 if (!bdt_overlay_dir.empty()) {
                   auto bdt_overlay = std::make_unique<souls::ds1_overlay::Ds1BdtOverlayDevice>(
-                      game_mount, fs, bdt_overlay_dir);
+                      game_mount, fs, bdt_overlay_dir, builtin_dir);
                   if (bdt_overlay->Initialize()) {
                     const size_t patched = bdt_overlay->patched_count();
                     if (fs->RegisterOverlayDevice(std::move(bdt_overlay))) {
                       REXLOG_INFO(
-                          "souls(ds1): traducao PT-BR embutida montada em overlay BHD5/BDT ({} entradas, {})",
+                          "souls(ds1): camada de traducao montada sobre os dvdbnd ({} entradas, {})",
                           patched, bdt_overlay_dir.string());
                     }
                   } else {

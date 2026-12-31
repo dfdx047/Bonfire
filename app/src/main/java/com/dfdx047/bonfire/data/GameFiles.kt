@@ -30,6 +30,8 @@ data class GameInstallInfo(
     val versionMismatch: Boolean = false,
     /** Outra revisao do disco: o codigo dela nao foi recompilado e o jogo nunca passa da tela preta. */
     val otherRevision: Boolean = false,
+    /** Os dvdbnd do disco foram trocados por um pacote feito sobre outra revisao: parametros e eventos nao combinam. */
+    val swappedArchives: Boolean = false,
 ) {
     val ready: Boolean get() = status == InstallStatus.READY
 }
@@ -46,6 +48,8 @@ data class Ds2DlcInfo(
 data class PtbrPackInfo(
     val fileCount: Int,
     val totalBytes: Long,
+    /** O pacote traz os dvdbnd inteiros; o jogo so aproveita deles os textos e as vozes. */
+    val wholeArchives: Boolean = false,
 ) {
     val installed: Boolean get() = fileCount > 0
 }
@@ -127,10 +131,13 @@ object GameFiles {
         val entry = xexEntryPoint(header)
         val otherRevision = versionMismatch &&
             (mediaHex in game.brokenMediaIds || entry != null && game.xexEntryPoint != null && entry != game.xexEntryPoint)
+        val swapped = iso == null && !wrongTitle && !versionMismatch && archivesSwapped(game, dir)
+        if (swapped) AppLog.w("import", "${game.id} os dvdbnd nao sao os do disco (pacote de outra revisao colado por cima)")
         if (otherRevision) AppLog.w("import", "${game.id} outra revisao do disco: Media ID $mediaHex, ponto de entrada %08X".format(entry ?: 0L))
         return GameInstallInfo(
             game = game,
             otherRevision = otherRevision,
+            swappedArchives = swapped,
             status = status,
             fromIso = iso != null,
             xexFound = true,
@@ -142,6 +149,12 @@ object GameFiles {
             versionMismatch = versionMismatch,
         )
     }
+
+    /** Tamanho dos indices do disco suportado. Um pacote feito sobre outra revisao tem mais entradas e muda esses tamanhos. */
+    fun archivesSwapped(game: SoulsGame, dir: File): Boolean =
+        game == SoulsGame.DS1 && mapOf("dvdbnd0.bhd5" to 94416L, "dvdbnd1.bhd5" to 1856L).any { (name, size) ->
+            File(dir, name).let { it.isFile && it.length() != size }
+        }
 
     private val xexCodeIds = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -527,7 +540,10 @@ object GameFiles {
                 bytes += f.length()
             }
         }
-        return PtbrPackInfo(count, bytes)
+        val whole = game == SoulsGame.DS1 && dir.listFiles().orEmpty().any {
+            it.isFile && it.name.lowercase().let { n -> n.startsWith("dvdbnd") && n.endsWith(".bhd5") }
+        }
+        return PtbrPackInfo(count, bytes, whole)
     }
 
     fun clearPtbrPack(game: SoulsGame) {

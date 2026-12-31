@@ -124,6 +124,10 @@ fun GamesScreen(vm: LauncherViewModel) {
                 )
             }
 
+            if (info?.swappedArchives == true) {
+                StatusLine(stringResource(R.string.games_status_swapped_archives), Level.WARN)
+            }
+
             if (info != null && info.xexFound) {
                 Text(
                     if (info.fromIso) stringResource(R.string.games_source_iso) else stringResource(R.string.games_source_folder),
@@ -299,6 +303,9 @@ fun GamesScreen(vm: LauncherViewModel) {
                     enabled = (hasBuiltinPtbr || packInstalled) && vm.busy == null,
                     onChange = { enabled -> vm.updateConfig { it.copy(ptbrPackEnabled = enabled) } },
                 )
+                if (pack?.wholeArchives == true) {
+                    StatusLine(stringResource(R.string.games_ptbr_whole_archives), Level.INFO)
+                }
                 StatusLine(stringResource(R.string.games_ptbr_security_warn), Level.WARN)
                 ButtonRow {
                     FilledTonalButton(

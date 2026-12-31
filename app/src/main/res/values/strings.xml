@@ -96,6 +96,9 @@
     <string name="games_ptbr_import_folder">Importar pasta</string>
     <string name="games_ptbr_clear">Remover pacote</string>
     <string name="games_ptbr_import_ok">Pacote PT-BR/dublagem importado à parte (%1$d arquivo(s)) e ativado.</string>
+    <string name="games_ptbr_import_ok_filtered">Pacote importado (%1$d arquivo(s)) e ativado. Só os textos, as vozes e os filmes dele serão usados.</string>
+    <string name="games_ptbr_whole_archives">Este pacote traz os arquivos inteiros do jogo, feitos sobre outra revisão. O Bonfire usa só os textos, as vozes e os filmes. O resto continua vindo do seu disco, para não quebrar chefes, itens e fogueiras.</string>
+    <string name="games_status_swapped_archives">Os arquivos dvdbnd desta pasta não são os do disco: um pacote de tradução foi colado por cima. Isso pode impedir chefes de dar itens e tirar opções da fogueira. Importe o disco original de novo e instale o pacote pela seção de tradução abaixo.</string>
     <string name="games_ptbr_cleared">Pacote PT-BR/dublagem removido. Os arquivos originais do jogo continuam intactos.</string>
     <string name="games_ptbr_pack_path">Pasta do overlay (à parte): %1$s</string>
     <string name="games_ptbr_pack_pc_note">No PC o jogo lê tudo de dentro dos dvdbnd*.bdt: o pacote deve seguir os caminhos do jogo, por exemplo msg/ENGLISH/menu.msgbnd.dcx e msg/ENGLISH/item.msgbnd.dcx (também aceita .msgbnd sem compressão). Cada arquivo substitui o de mesmo caminho só na memória; os .bdt não são alterados.</string>

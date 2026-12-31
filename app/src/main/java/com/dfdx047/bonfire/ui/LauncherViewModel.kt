@@ -463,7 +463,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Main) {
                     ptbrPacks = ptbrPacks + (game to pack)
                     if (pack.installed) updateConfig { it.copy(ptbrPackEnabled = true) }
-                    message = UiMessage(R.string.games_ptbr_import_ok, listOf(pack.fileCount))
+                    message = UiMessage(
+                        if (pack.wholeArchives) R.string.games_ptbr_import_ok_filtered else R.string.games_ptbr_import_ok,
+                        listOf(pack.fileCount),
+                    )
                 }
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar pacote PT-BR ZIP (${game.id})", e)
@@ -491,7 +494,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Main) {
                     ptbrPacks = ptbrPacks + (game to pack)
                     if (pack.installed) updateConfig { it.copy(ptbrPackEnabled = true) }
-                    message = UiMessage(R.string.games_ptbr_import_ok, listOf(pack.fileCount))
+                    message = UiMessage(
+                        if (pack.wholeArchives) R.string.games_ptbr_import_ok_filtered else R.string.games_ptbr_import_ok,
+                        listOf(pack.fileCount),
+                    )
                 }
             } catch (e: Exception) {
                 AppLog.e("import", "Falha ao importar pacote PT-BR pasta (${game.id})", e)

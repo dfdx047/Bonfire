@@ -92,6 +92,9 @@
     <string name="games_ptbr_import_folder">Import folder</string>
     <string name="games_ptbr_clear">Remove pack</string>
     <string name="games_ptbr_import_ok">Separate PT-BR/dubbing pack imported (%1$d file(s)) and enabled.</string>
+    <string name="games_ptbr_import_ok_filtered">Pack imported (%1$d file(s)) and enabled. Only its text, voices and movies will be used.</string>
+    <string name="games_ptbr_whole_archives">This pack ships the whole game archives, built from another revision. Bonfire uses only its text, voices and movies. Everything else still comes from your disc, so bosses, items and bonfires keep working.</string>
+    <string name="games_status_swapped_archives">The dvdbnd files in this folder are not the ones from the disc: a translation pack was pasted over them. This can stop bosses from dropping items and remove bonfire options. Import the original disc again and install the pack from the translation section below.</string>
     <string name="games_ptbr_cleared">PT-BR/dubbing pack removed. Original game files remain untouched.</string>
     <string name="games_ptbr_pack_path">Overlay folder (separate): %1$s</string>
     <string name="games_ptbr_pack_pc_note">On PC the game reads everything from inside dvdbnd*.bdt: the pack must follow the game paths, e.g. msg/ENGLISH/menu.msgbnd.dcx and msg/ENGLISH/item.msgbnd.dcx (uncompressed .msgbnd is also accepted). Each file replaces the one with the same path in memory only; the .bdt files are not modified.</string>

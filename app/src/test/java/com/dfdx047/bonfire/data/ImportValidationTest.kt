@@ -78,6 +78,18 @@ class ImportValidationTest {
     }
 
     @Test
+    fun flagsDs1ArchivesFromAnotherRevision() {
+        val dir = tmp.newFolder("ds1swap")
+        assertFalse(GameFiles.archivesSwapped(SoulsGame.DS1, dir))
+        File(dir, "dvdbnd0.bhd5").writeBytes(ByteArray(94416))
+        File(dir, "dvdbnd1.bhd5").writeBytes(ByteArray(1856))
+        assertFalse(GameFiles.archivesSwapped(SoulsGame.DS1, dir))
+        File(dir, "dvdbnd1.bhd5").writeBytes(ByteArray(1936))
+        assertTrue(GameFiles.archivesSwapped(SoulsGame.DS1, dir))
+        assertFalse(GameFiles.archivesSwapped(SoulsGame.DS2, dir))
+    }
+
+    @Test
     fun validatesPtbrPlatformEndiannessAndRejectsInstallers() {
         // 1. Instalador .exe
         val exeDir = tmp.newFolder("exe_pack")
