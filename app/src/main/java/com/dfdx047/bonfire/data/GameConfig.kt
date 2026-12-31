@@ -293,6 +293,9 @@ data class GameConfig(
             "souls_user_post_lite" to postLite,
             "souls_tight_render_area" to opt,
             "souls_unify_predicated_tiles" to opt,
+            // R5: o ganho vem da unificacao dos tiles, nao do host_2x. Sem ela o DS1 desenha o quadro 3 vezes fora das
+            // Adreno abaixo da 640 (RG Cube 16,6 -> 27,5 FPS com o MSAA 2x mantido; imagem igual).
+            "souls_unify_without_host_2x" to (opt && game == SoulsGame.DS1),
             "souls_fast_memexport_copy" to opt,
             "souls_direct_resolve_8888_only" to false,
             "swordman_skip_movies" to "",
