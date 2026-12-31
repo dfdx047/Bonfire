@@ -2,11 +2,6 @@
 
 **English** · [Português](CHANGELOG.pt-BR.md) · [Español](CHANGELOG.es.md)
 
-## v0.6.4 (IN DEVELOPMENT)
-
-### Fixed
-- **Dark Souls (Xbox 360) with a full translation pack:** packs that bring the whole `dvdbnd` files also replaced the game's own rules with those of another revision: the Asylum boss gave no key and bonfires had no "level up". Now only texts, voices and movies are taken from the pack.
-
 ## v0.6.3 (IN TESTING) — Sound in the PC Dark Souls, full image in the Xbox 360 Dark Souls, and more speed on Mali
 
 **Download:** not published yet (`versionCode 17`, Android 11+, 64-bit ARM). Installs over `v0.6.2` and keeps your saves and games.
@@ -23,6 +18,8 @@
 - **Cooler Dark Souls III:** the FPS limit steps down when the device gets hot and comes back when it cools. There is a 40 FPS option on screens that support it.
 
 ### Fixes (Issues and Community)
+- **Dark Souls (Xbox 360) with a full translation pack:** packs that bring the whole `dvdbnd` files also replaced the game's own rules with those of another revision: the Asylum boss gave no key and bonfires had no "level up". Now only texts, voices and movies are taken from the pack.
+- **Importing an ISO:** a good ISO could be refused while the storage was busy with another copy. The app now tries again before refusing.
 - **Blue or dark strip at the end of the image (#24):** below 100% resolution the Xbox 360 Dark Souls lost its last lines; at 100% some GPUs showed a dark strip.
 - **Shrunken or flickering image with automatic resolution (#24):** when the Xbox 360 Dark Souls repeated a frame, the copy came out at the wrong scale. On the Mi A3, 12 of 26 captures were wrong before; none after.
 - **Dark Souls II with the right image (Xbox 360):** shadows where they belong, full lighting with the Qualcomm driver, moonlight that no longer turns orange on some launches, a character that no longer turns black, and no bright line on the right or blurred strip at the bottom. Checked frame by frame against rendering with no shortcuts.

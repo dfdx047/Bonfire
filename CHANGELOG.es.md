@@ -2,11 +2,6 @@
 
 [English](CHANGELOG.md) · [Português](CHANGELOG.pt-BR.md) · **Español**
 
-## v0.6.4 (EN DESARROLLO)
-
-### Correcciones
-- **Dark Souls (Xbox 360) con un paquete de traducción completo:** los paquetes que traen los archivos `dvdbnd` enteros también cambiaban las reglas del juego por las de otra revisión: el jefe del Asilo no daba la llave y la hoguera no tenía "subir de nivel". Ahora solo se usan los textos, las voces y las películas del paquete.
-
 ## v0.6.3 (EN PRUEBAS) — Sonido en Dark Souls de PC, imagen completa en Dark Souls de Xbox 360 y más rendimiento en Mali
 
 **Descarga:** aún sin publicar (`versionCode 17`, Android 11+, ARM de 64 bits). Se instala sobre la `v0.6.2` y conserva tus partidas y juegos.
@@ -23,6 +18,8 @@
 - **Dark Souls III más frío:** el límite de FPS baja por escalones cuando el dispositivo se calienta y vuelve cuando se enfría. Hay una opción de 40 FPS en las pantallas que la admiten.
 
 ### Correcciones (Issues y Comunidad)
+- **Dark Souls (Xbox 360) con un paquete de traducción completo:** los paquetes que traen los archivos `dvdbnd` enteros también cambiaban las reglas del juego por las de otra revisión: el jefe del Asilo no daba la llave y la hoguera no tenía "subir de nivel". Ahora solo se usan los textos, las voces y las películas del paquete.
+- **Importar una ISO:** una ISO correcta podía ser rechazada con el almacenamiento ocupado por otra copia. Ahora la app lo intenta de nuevo antes de rechazarla.
 - **Franja azul u oscura al final de la imagen (#24):** por debajo del 100% de resolución, Dark Souls de Xbox 360 perdía las últimas líneas; al 100%, algunas GPU mostraban una franja oscura.
 - **Imagen encogida o parpadeante con la resolución automática (#24):** cuando Dark Souls de Xbox 360 repetía un cuadro, la copia salía en la escala equivocada. En el Mi A3, 12 de 26 capturas mal antes; ninguna después.
 - **Dark Souls II con la imagen correcta (Xbox 360):** sombras en su sitio, luz completa con el driver de Qualcomm, luz de luna que ya no sale naranja en algunas aperturas, personaje que ya no se ve negro, y sin la línea clara a la derecha ni la franja borrosa abajo. Comprobado cuadro a cuadro contra el dibujo sin atajos.

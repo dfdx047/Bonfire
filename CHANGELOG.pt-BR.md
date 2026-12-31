@@ -2,11 +2,6 @@
 
 [English](CHANGELOG.md) · **Português** · [Español](CHANGELOG.es.md)
 
-## v0.6.4 (EM DESENVOLVIMENTO)
-
-### Correções
-- **Dark Souls (Xbox 360) com pacote de tradução completo:** os pacotes que trazem os arquivos `dvdbnd` inteiros trocavam também as regras do jogo pelas de outra revisão: o chefe do Asilo não dava a chave e a fogueira ficava sem "subir de nível". Agora só os textos, as vozes e os filmes do pacote são usados.
-
 ## v0.6.3 (EM TESTE) — Som no Dark Souls de PC, imagem inteira no Dark Souls de Xbox 360 e mais desempenho no Mali
 
 **Download:** ainda não publicado (`versionCode 17`, Android 11+, ARM 64 bits). Instala por cima da `v0.6.2`, com os mesmos saves e jogos.
@@ -23,6 +18,8 @@
 - **Dark Souls III mais frio:** o limite de FPS baixa em degraus quando o aparelho esquenta e volta quando esfria. Há a opção de 40 FPS nas telas que a comportam.
 
 ### Correções (Issues e Comunidade)
+- **Dark Souls (Xbox 360) com pacote de tradução completo:** os pacotes que trazem os arquivos `dvdbnd` inteiros trocavam também as regras do jogo pelas de outra revisão: o chefe do Asilo não dava a chave e a fogueira ficava sem "subir de nível". Agora só os textos, as vozes e os filmes do pacote são usados.
+- **Importar ISO:** uma ISO boa podia ser recusada com o armazenamento ocupado por outra cópia. Agora o app tenta de novo antes de recusar.
 - **Faixa azul ou escura no fim da imagem (#24):** abaixo de 100% de resolução o Dark Souls de Xbox 360 perdia as últimas linhas; a 100%, algumas GPUs mostravam uma faixa escura.
 - **Imagem encolhida ou piscando com a resolução automática (#24):** quando o Dark Souls de Xbox 360 repetia um quadro, a cópia saía na escala errada. No Mi A3, 12 de 26 capturas erradas antes; nenhuma depois.
 - **Dark Souls II com a imagem certa (Xbox 360):** sombras no lugar, luz completa com o driver da Qualcomm, luar sem ficar laranja em parte das aberturas, personagem sem ficar preto, e sem a linha clara na direita e a faixa borrada embaixo. Conferido quadro a quadro contra o desenho sem atalhos.
