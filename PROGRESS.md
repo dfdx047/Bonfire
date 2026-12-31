@@ -572,10 +572,12 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 - Correção em teste: `souls_keep_clear_strips` (ligada por padrão) mantém só a cópia de mesma base (≠ 0) e mesmo pitch.
 
 ### D2, D5 e D6
-- D2 (`ef0691a`): testada no Poco com queda simulada, só com shaders de computação. Falta o custo no jogo (RG Cube).
+- D2 (`ef0691a`): testada no Poco com queda simulada, só com shaders de computação. No RG Cube, abrir sem cache leva 68 e 69 s com o registro e a criação
+  serial e 71 e 71 s sem: sem custo.
 - D5: o motor não troca a resolução da cena sem reiniciar. Os degraus de calor baixam o limite de FPS ao vivo
   (`BONFIRE_FPS_CAP`, `patches/ds3/0005`) e, no estado crítico, sombra, luz, reflexo e efeitos. 40 FPS só aparece onde a tela
-  comporta. A memória livre de cada carregamento vai para o `app.log`. Falta testar no aparelho.
+  comporta. A memória livre de cada carregamento vai para o `app.log`. **RG Cube, estado térmico simulado:** degraus 1, 2 e 3 na hora e
+  volta 60 s depois; o limite de FPS mudou com o jogo aberto. Com o limite do jogador em 30, os degraus 1 e 2 não têm o que baixar.
 - D6 (`8891f02`): pacote de atualização recusado antes de extrair.
 
 ### P13 (novo): DS1 360 mostra o dobro das imagens que desenha
@@ -607,11 +609,117 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
   Afeta qualquer driver sem essa extensão. Corrigido; no PC os dois caminhos dão a mesma imagem, pixel a pixel.
 - RP5: faixa 11,6 -> 42,7 de brilho, miolo igual, 30,0 FPS, 18,2 ms de GPU (custo em rodadas alternadas ainda rodando).
 
-### Em medição: apresentar em thread própria
-- No Mi A3 e no RG Cube o `vkQueuePresentKHR` prende a thread ~33 ms por quadro (RP5: 0,2 a 0,4 ms). `souls_async_present` foi
-  descartada na v0.4 por FPS de trocas, métrica errada no DS1. Repetindo com imagens novas, cruzada com o pulo de quadro.
-- Primeira rodada sem o pulo: Mi A3 14,6 imagens/s (9,8 com ele), RG Cube 21,6 (16,7). Os passos do jogo caem junto (Mi A3 19,6 ->
-  14,6), ou seja, mais imagens com o jogo mais lento. Nada decidido até as três rodadas.
+### Envio antecipado à GPU (`souls_submit_after_resolve_draws`), três rodadas alternadas de 60 s
+- No Mi A3 e no RG Cube o `vkQueuePresentKHR` prende a thread até a GPU acabar o quadro. Enviar o trabalho a cada resolve
+  grande deixa a GPU começar antes. `r400` = resolve com 400 desenhos ou mais; `r1` = qualquer resolve.
+
+| Aparelho, jogo | padrão: passos/s, imagens/s, p95 | `r400` | `r1` |
+|---|---|---|---|
+| Mi A3, DS1 | 19,6 / 9,8 / 67 | 22,3 / 11,2 / 57 | 22,7 / 11,4 / 52 |
+| RG Cube, DS1 | 27,6 / 16,7 / 48 | 30,0 / 21,2 / 42 | 30,0 / 21,9 / 43 (2 rodadas) |
+| RP5, DS1 | 30,0 / 30,0 / 34 | 30,0 / 30,0 / 33–34 | — |
+| Mi A3, DS2 | 19,7–20,0 / p95 63 | 20,0 / 63 | 18,9 / 65 |
+| RP5, DS2 | 30,0 | 30,0 | — |
+
+- RG Cube, DS2, três rodadas: padrão 20,0–20,3 passos/s, p95 59–60; `r400` 20,1–20,2 e 58–59; `r1` 20,3–20,4 e 58–59; empate.
+- **`r1` descartada**: na 3ª rodada do RG Cube o driver do Mali devolveu `VK_ERROR_DEVICE_LOST` aos 127 s, e no DS2 do Mi A3 ela
+  é mais lenta. Um caso só não prova a causa; o motivo se perdeu porque a bancada apagava o aviso (corrigido).
+- **Mi A3, DS1, 20 minutos seguidos por modo:** padrão 19,7 passos/s, 1% low 14,4, p95 67,3; `r400` 22,4, 16,7 e 56,8. Nenhuma perda de GPU.
+- Vale só para o DS1 e as GPUs que ganham. Só vira padrão se passar 20 minutos seguidos no RG Cube e no Mi A3.
+- Desenhar todos os quadros (`souls_ds1_frame_skip=false`) com `r400`: mais imagens e jogo mais lento, como no P13. Fica como está.
+
+### R4: GPU parada, no Mi A3
+- Trava simulada: o jogo desistiu após 5 s e gravou quadro, envios, shaders e última cópia. Certo.
+- A sessão seguinte abriu no modo seguro e **perdeu a GPU de verdade** (`VK_ERROR_DEVICE_LOST`, quadro 1822, entrada no mundo,
+  um envio com 4.446 desenhos). O modo normal, logo depois, abriu bem (19,7 passos/s). Em aberto: `segura.sh` procura qual
+  grupo de opções o modo seguro não pode desligar na Adreno 610. Sem isso o R4 não fecha.
+
+### P14: espera do DS1 PC com limite de 30 FPS, RP5, três rodadas alternadas
+- Dormir em passos de 200 µs: thread principal de 86 % para 45 % de um núcleo, mas 30,0 → 29,9 FPS e 21, 30 e 25 quadros acima de
+  50 ms por minuto contra 3, 26 e 0. O jogo conta cada quadro a partir do anterior e o atraso soma. **Reprovado.**
+- Versão nova: dorme até 1 ms antes do prazo que o próprio jogo calcula e gira só o final. Thread principal 86 / 86 / 85 % → 48 / 48 / 49 %
+  de um núcleo; 30,0 FPS em todas. Quadros de 50 ms por minuto: 1, 2 e 24 girando; 0, 0 e 60 dormindo. **Aprovada**, com commit.
+- Os quadros de 50 ms vêm em rajadas nos dois modos e cada um é compensado por um de 17 ms: o relógio do jogo (33,3 ms) escorrega
+  contra a tela de 60 Hz e passa pela borda. Não é da espera; alinhar os dois fica para depois. Folga de 2 ms não melhora.
+
+### X10 no Mi A3, primeira abertura do DS1, cache vazio, duas rodadas alternadas
+- Desenhos perdidos: 21.351 e 14.395 sem a receita, 68 e 32 com ela. Nos 30 s medidos, passos/s 16,2 / 15,4 → 18,6 / 18,3 e p95
+  114 / 154 → 68 ms. Memória +200 e +105 MB. DS2 não medido neste aparelho. **Fechado**, com commit.
+- O quadro mais longo com a receita (1,6–1,7 s) não vem dela: toda entrada no mundo no Mi A3 tem um de 1,5–1,8 s com o cache cheio, e
+  a v0.6.2 tinha dois de 1,3 s. É a GPU no primeiro quadro completo. Sem a receita o custo se espalha, porque os objetos faltam.
+- Pista para o modo seguro (R4): ele deixa esse quadro ainda mais pesado num envio só. `segura2.sh` testa dividir o envio.
+
+### PanVK nas Mali v9 (#8), RG Cube, DS1, mesma cena
+- Reproduzido: blocos azulados em 18 de 60 capturas com o PanVK r11. Com `PANVK_DEBUG=noafbc`: 0 de 60. **Fechado**, com commit.
+- Custo, uma rodada cada: GPU 32,8 → 36,4 ms; jogo 27,4 → 27,0 passos/s; quadros entregues à tela 26,4 → 18,5/s (imagens novas 17,8 e
+  17,5: os que sumiram eram repetidos).
+
+### X10 no RG Cube: rodada inválida
+- As 346 entradas foram recusadas: os jogos de bancada ficam no cartão (`game_data_root` no `cvars.txt`) e o app montava a receita da
+  pasta normal, vazia. Agora usa a pasta de fato em uso e, sem nenhum shader, não deixa lista vazia. Repetição com a fase5-s.
+- Referência sem a receita: 121.380 e 119.388 desenhos perdidos.
+
+### X10 em Mali: a receita derrubava o jogo na abertura (achado antes de sair)
+- Duas quedas seguidas na fase5-p, com cache cheio, dentro do compilador da Arm (`cmpbe_v2_compile_multiple_shaders`), sempre em VS
+  `08B2FA8D2B40F432` + PS `A15D26ABA5EC5CC7`. O jogo usa 10 estados desse par em Mali; a receita trazia 13, três vindos de Adreno.
+  A proteção do R2 bloquearia o estado na terceira abertura, mas o usuário veria duas quedas.
+- Correção: a receita marca os pipelines usados em Mali (313 de 346 no DS1, 168 de 180 no DS2). Arm e PanVK só adiantam esses;
+  Qualcomm e Turnip, tudo; driver onde a lista não foi medida, nada. Falta validar no RG Cube com a fase5-t (`fila4_cube.sh`).
+
+### DS3 no RG Cube: bancada corrigida
+- `bench_ds3.py` punha o save em `CUSA07439`; o jogo declara `CUSA03388` no `param.sfo` (`INSTALL_DIR_SAVEDATA`). Agora a pasta vem de lá.
+  Não é defeito do app: a v0.6.2 no Odin 3 já grava em `CUSA03388`.
+- **O DS3 não é jogável no RG Cube.** Com o perfil do próprio app (`mali_low`), v0.6.2 e fase5-p: 30 FPS no título, 10 e 12 FPS na cena
+  de abertura e **1,5 FPS quando o jogador assume o controle** (v0.6.2 1,52 e fase5-p 1,51; 640 desenhos, mais de 700 ms por quadro). A imagem está errada desde a
+  abertura: um bloco amarelo no lugar da cena. Os 10–11 FPS de `reports/13` são da abertura, não do jogo. Fotos em
+  `build/lab/bench/ds3_cube_fases.png`. A meta de 15 FPS com imagem certa está fora de alcance nesta GPU e driver (r40p0).
+- A bancada parava de esperar na abertura; o RG Cube agora assenta 140 s.
+
+### Odin 3: nada instalado
+- Só foi lido e teve a cópia dos saves iniciada. Está bloqueado com padrão, e cinco arquivos do save do DS3 só o app consegue ler. Sem o
+  backup completo não se instala nada. D4 nesse aparelho depende de alguém desbloquear a tela.
+
+### X3: rotação feita pelo jogo (`present_pre_rotation`), Mi A3, DS1, três rodadas alternadas
+- Com ela o SurfaceFlinger entrega todas as camadas ao circuito de vídeo (`composition: Device`); sem ela, tudo passa pela GPU
+  (`Client`). Imagens entregues à tela: 19,7 / 19,5 / 19,7 por segundo com ela e 18,9 / 19,0 / 18,8 sem ela. FPS do jogo empata.
+- Imagem igual (PSNR 36,1 dB entre os modos e 35,7 dB entre duas rodadas do mesmo modo).
+- Tela virada 180° com o jogo aberto e de volta: imagem certa nas três posições, 19,6 passos/s. Depois do giro a composição volta para a GPU
+  e fica assim até reabrir o jogo: perde-se o ganho, nada quebra. **Aprovada**, ligada só nas Adreno abaixo da 640.
+
+### R8, segunda parte: relógio da GPU no mínimo depois de um carregamento
+- No RP5, em parte das entradas no mundo medidas sem assentar, a GPU ficou até 6 s a 305 MHz em vez de 905, com e sem a receita de
+  shaders. Com o relógio forçado, a GPU que dorme no carregamento acorda no nível padrão, o mais baixo, e o pedido só era
+  refeito a cada 5 s. Agora o relógio é conferido a cada 0,5 s e pedido de novo na hora.
+- fase5-q, três entradas no mundo: nas três o jogo achou o relógio baixo depois do carregamento e pediu de novo; p95 33,3 ms e 1% low
+  29,8–30,0. fase5-p no mesmo teste: o defeito não apareceu em três entradas (nas medições anteriores, em cerca de metade).
+- A segunda volta do teste não rodou: a fase5-p leva versionCode 16 e o Android recusa voltar da 17. Daqui em diante, comparação com
+  APK antigo vem antes de instalar um com a 17.
+
+### X10: resultado no RP5, primeira abertura, cache vazio
+- Desenhos perdidos por shader ainda compilando: DS1 42.287–44.531 sem a receita e 22–25 com ela (3 rodadas); DS2 27.158–27.961
+  e 22 (2 rodadas). Nos 30 s medidos, 1% low do DS1 22,5–24,9 → 29,2 e 29,9 em duas rodadas.
+- A terceira rodada com a receita teve 5 s de GPU a 77 ms ao entrar no mundo (1% low 14,9). Não é a receita: foi o relógio (abaixo).
+- A contagem automática dava 0 nos dois lados porque o texto do aviso mudou no R1; recalculada dos logs.
+
+### R4: modo seguro na Adreno 610, grupos de opções
+- Tudo desligado: perde a GPU na entrada do mundo (3 de 3). Dividindo o envio (`r400`) não perde, mas fica em 2,1 passos/s, com 304 ms
+  de GPU: nesta GPU o modo seguro completo não serve.
+- Desligando um grupo por vez (uma rodada cada): sem **shaders** (`spec_texture_signs`, `tex_implicit_lod`, `relaxed_math`) ou sem **tiles**
+  perde a GPU; sem reordenação 17,7 passos/s; sem MSAA 18,2; sem cópias diretas 13,6. O modo normal faz 19,7 sem `r400`.
+- **Fechado (`segura3.sh`):** nas Adreno abaixo da 640 o modo seguro mantém shaders, tiles e alvo direto. DS1 12,1 passos/s em 2 de 2,
+  DS2 13,9 (6,3 com tudo desligado, 20,0 com tudo ligado), nenhuma perda da GPU.
+
+### Biblioteca `Xbox360-Patches` (indicada por Vinícius)
+- Dos 209 patches gráficos e de sistema que o Bonfire não tem, serviram para a v0.6.3: **X360-0436**, corrida entre ler o pipeline e ler
+  a marca de pendente (só `ConfigurePipeline` tinha a ordem certa). `git apply --check` dentro de `external/renut` diz "aplica" para tudo,
+  porque o git ignora arquivos fora do prefixo: usar `patch --dry-run`.
+- Para o ReNut: o VBlank do Direct3D (Dragon Burst). Sem a GPU emulada ninguém chamava o tratador (DS1 `82699368`, DS2 `829EA7E8`), e o
+  jogo parava antes do primeiro quadro. Depois: 0361/0371 (driver Qualcomm sem Turnip), 0395 (16 atributos, Adreno 610), 0355/0363/0365
+  (desenhos sem declaração de vértices), 0384 (passe que continua aberto). Os trechos não entram limpos; portar à mão.
+
+### Cópia do DS3 junto das medições do RG Cube
+- `puxa_ds3.sh` começou antes da hora (a espera casava com o texto do próprio script) e leu o cartão durante `fila3_cube` (DS3) e a
+  primeira rodada de `fila4_cube`. Parada às 07:56. Os 1,5 FPS do mundo do DS3 e os tempos de abertura precisam de uma rodada sem a cópia.
 
 ### R4: o perfil conservador podia entrar em ciclo
 - No Mi A3, com `dbz3_rt_direct` desligado o Turnip T19 perde a GPU no primeiro quadro do mundo. O perfil conservador o
@@ -626,3 +734,145 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 - RG Cube: a DLC do DS2 é extraída para o armazenamento interno (1,1 GB) e a instalação do APK passa a falhar **sem avisar na
   tabela**. Apagar `ds2/0000000000000000/465307E4/00000002` depois de medir o DS2, conferindo que o original está no cartão.
 - Poco X6 Pro: em 2026-12-31 estava em uso (tela ligada, gerenciador de arquivos) e sem o Bonfire. Não usar sem combinar.
+
+### Validação do candidato (2026-12-31, manhã)
+- **Fumaça no RP5 (fase5-s):** DS1 360, DS2 360 e DS1 PC passaram em abertura, 20 ciclos de tela, 10 min parado e 10 min andando; 0
+  pipelines falhos. DS1 PC cresce 234 MB nos 10 min parado e só 8 MB nos 10 seguintes.
+- **R4 no Mi A3 (fase5-u):** trava simulada fecha com relatório; a sessão seguinte abre no modo seguro (12,2 passos/s) e a outra volta ao
+  normal (22,7), sem novo marcador.
+- **X10 no RG Cube (fase5-t), primeira abertura do DS1:** 313 pipelines da parte Arm, 33 de Adreno deixados de fora, nenhuma queda do
+  driver em 2 de 2. Desenhos perdidos 116.831 → 141.
+
+### X10 no RG Cube, DS2, primeira abertura, cache vazio, duas rodadas alternadas (fase5-t)
+
+| | desenhos perdidos | FPS na janela de 30 s da entrada | FPS com a cena completa |
+|---|---|---|---|
+| sem receita | 62.363 / 63.977 | 20,6 / 20,5 | 20,4 / 20,4 |
+| com receita | 110 / 89 | 18,5 / 18,6 | 20,2 / 20,4 |
+
+- 168 pipelines da parte Arm, 12 de Adreno de fora, nenhuma queda. Imagem final igual nas quatro rodadas.
+- Os 2 FPS a mais sem receita na entrada são objetos que faltam durante 7 a 18 s. Com a receita, a cena entra completa e o primeiro
+  quadro dela leva 440–490 ms (sem: 300 ms, com menos texturas). **Aprovado.** A rodada `x10b_cube_ds1_sem_1` foi descartada (cópia do DS3).
+
+### DS3 no RP5: não medido
+O RP5 tem 6,8 GB livres e o DS3 ocupa 23 GB; o jogo não está nele. Nada foi apagado para abrir espaço. Metas de DS3 no RP5 e o D4 nele
+dependem de o Vinícius liberar 25 GB. No Mi A3 cabem 23 dos 26 GB livres: serve para o piso da Fase 5, com pouca folga.
+
+### ReNut no RP5, driver da Qualcomm (renut-d e renut-e), 31/12
+| | DS1 360 | DS2 360 |
+|---|---|---|
+| renut-d | caía ao entrar no mundo | 24,7 FPS, mundo preto |
+| renut-e | 30,0 FPS, p95 33,3, p99 33,4 ms, cena igual à do renderizador atual, sem HUD | 30,0 FPS, p99 33,3 ms, mundo cinza |
+
+- Queda do DS1: o fim do `EndTiling` (`sub_8269C018`) encadeia listas de comandos que só a GPU emulada percorre; os ponteiros são nulos.
+  Agora esse envio só repõe o estado, e as listas escrevem numa área de descarte (`sub_8268E9B0`).
+- Mundo preto e 40 ms de CPU no DS2: o bit 11 da palavra 1 da textura é a política de borda; o motor o contava como outro conteúdo e
+  recriava 33 texturas por quadro a partir da memória, jogando fora o que o resolve escreveu.
+- HUD e menus do DS1: `D3DDevice_BeginIndexedVertices` (`sub_8268B450`, no DS2 `sub_829F2A10`) não estava no mapa. Feito no renut-f.
+- Pipeline recusado pela Adreno: os geometry shaders tinham 10 coordenadas em vetor contra 11 separadas dos shaders traduzidos.
+- renut-g acrescenta X360-0380 e X360-0385 (DragonFury, GPL-3.0): leitura de vértice dentro dos dados e limites menores de descritores.
+
+### Envio antecipado no RG Cube, 20 min por variante (fase5-t): aprovado
+| | passos/s | imagens novas/s | 1% low | p95 | maior quadro |
+|---|---|---|---|---|---|
+| `souls_submit_after_resolve_draws = 400` | 30,0 | 21,2 | 22,0 | 42,0 ms | 93 ms |
+| desligado | 27,5 | 16,6 | 18,7 | 48,8 ms | 64 ms |
+
+Ritmo igual do minuto 3 ao 20. No fim da primeira rodada o personagem estava uns passos à frente (toque ou analógico, origem não
+apurada); as três rodadas curtas alternadas, com a câmera igual, dão o mesmo ganho. Bateria até 38 °C.
+
+### P10: a primeira tentativa do teste não valeu
+O vigia da gravação parava aos 60 s e o jogo grava ao entrar no mundo, aos 75 s. Corrigido no `p10.py`, a repetir.
+
+### DS1 PC: o save ficava fora de `saves/` (defeito da v0.6.2 e anteriores)
+- O jogo pede `DRAKS0005.sl2` sem pasta e o runtime abria ao lado do executável. Conferido em RP5, Mi A3, RG Cube e na cópia do Odin 3.
+- Exportar, restaurar, backup automático, remover, reimportar e nuvem só olham `saves/`. Remover ou reimportar o jogo apagava o save.
+- A recuperação do P10 também conferia só `saves/`: não protegia nada.
+- Correção: o runtime abre `.sl2` da raiz em `saves/NBGI/DarkSouls/` (filtro de caminho no DFDRecomp); `PcSaves.kt` leva o arquivo antigo.
+  O da raiz vence, porque é o que o jogador usava; o outro vai para `saves_copias/`. Sem conseguir guardar o save, remover e reimportar param.
+- Consequência para os testes: o `bench_game.py` repunha o save na pasta que o jogo não lia, então as rodadas do DS1 PC continuavam de onde
+  a anterior parou. Comparações A/B do DS1 PC feitas em sequência no mesmo aparelho tinham a mesma cena (capturas iguais), mas não o save fixo.
+- O reconhecimento do mundo usava 400 desenhos por quadro; a cena de 280 não passava e o roteiro abria menus. Agora usa também as limpezas.
+
+### ReNut: DS1 completo no RP5; DS2 cinza explicado (31/12)
+- `renut-g`: DS1 a 30,0 FPS, p99 33,3 ms, com avisos, título, carregamento, mundo e HUD. Faltava `BeginIndexedVertices`.
+- DS2: a cena é desenhada em `2_10_10_10_FLOAT` (`400615D0`) e copiada como `2_10_10_10` (`40061610`) da mesma EDRAM; o pós-processamento
+  decodifica o 7e3. O ReNut só juntava superfícies do mesmo formato. `renut-h`: a cópia lê a superfície gravada por último e converte.
+
+### DS1 PC: tela preta com som na Adreno, em parte das aberturas (também na v0.6.2)
+- RP5, driver da Qualcomm: a mesma versão abriu preta em 28 de 51 vezes, com o jogo e o som funcionando.
+- O jogo desenhava tudo certo no alvo; a cena sumia num `Clear` de dois retângulos `0,0-1280,0` e `0,720-1280,720`: as barras pretas,
+  que em 16:9 têm altura zero. O Windows ignora retângulo vazio. O DXVK 1.9.2 mandava altura 0 ao Vulkan, o que é proibido, e o driver
+  às vezes apagava a cena. O DXVK 2.7.1 já tem as duas checagens; trouxe as mesmas para o nosso 1.9.2 (`prepare.py`).
+- Descartado no caminho, com teste: fila de apresentação, caches do DXVK, compilação em paralelo, cache de descritores, FP16, barreiras.
+- Depois da correção: 12 de 12 aberturas com imagem.
+- **Medições do DS1 PC no RP5 feitas antes (P1, P14) podem ter incluído sessões pretas.** A fluidez e o som medidos ali não valem como
+  prova final: repetir com a imagem conferida.
+
+### X8 / issue #24: a imagem menor que piscava (Mi A3)
+- Com a resolução dinâmica e menos de 30 FPS, 12 de 26 capturas saíam com a imagem reduzida e restos em volta. No passo sem desenho, o jogo
+  copia o último quadro com memexport; a cópia não levava a porcentagem de resolução da origem e a tela usava a do resolve antigo.
+- `CopyResolvedPercent` leva a porcentagem junto. Depois: 0 de 26 na mesma varredura de 50 a 75%. DS2 na mesma varredura: 5 de 5 certas.
+- Regressão minha corrigida: `souls_keep_clear_strips` deixava duas linhas claras no DS2 a 100% (x=1120, y=704). Agora vale só para o DS1.
+
+### X7: a GPU do Mi A3 estava sendo medida com o relógio errado (31/12)
+- O Turnip T19 informa 33,11 ns por marca de tempo; o contador da Adreno roda a 19,2 MHz (52,08 ns). O DS2 aparecia com 30 ms de GPU e gasta
+  48 ms (conferido com a espera do fence da cena: 47 a 49 ms). Corrigido em `TimestampPeriodNs` do SDK; agora o medidor diz 47,9 ms.
+- Vale para trás: **os tempos de GPU do Mi A3 com T19 em relatórios antigos têm de ser multiplicados por 1,573**. O "Turnip v27 é 1,6x mais lento"
+  do P1 era só isso (42,2 / 26,8 = 1,57): em FPS os drivers empatam. A resolução automática também decidia com o número errado.
+- Com o relógio certo não há contradição no P11 para o DS2: 48 ms de GPU por quadro = 20 FPS. A GPU é o limite.
+- Saída para a tela num fio próprio (`souls_async_present`), agora com o envio seguinte preso até a imagem sair: DS2 19,4 contra 19,8 FPS,
+  DS1 22,5 contra 22,8. Sem ganho; código desfeito. (Revisto depois: ver "Saída para a tela, segunda parte".)
+
+### X11 (novo) — imagem dos jogos de 360 conferida contra o caminho sem atalhos
+
+Método: um quadro capturado no RP5 (`.dfc`) é tocado no PC com todos os atalhos do aparelho e comparado com o mesmo quadro sem
+nenhum (`build/lab/063/fiel.py`). Cinco defeitos, um commit do SDK para cada um:
+
+| Defeito | O que se via | Prova |
+|---|---|---|
+| `DenormFlushToZero` faz o driver da Qualcomm errar o `gl_FragCoord` | DS2 escuro no RP5, sem as luzes | piso da cena 67 → 140; no PC, 141 |
+| `0 * infinito` vira NaN com a matemática reduzida | personagem do DS2 preto | 63.227 pixels diferentes → 67 |
+| marca da cópia direta (`hw_image_copy`) não era apagada | luar laranja no DS2, em parte das aberturas | atalho ligado e desligado: 0 pixels |
+| a cópia direta de profundidade gravava metade do valor (`kD24FS8` vai de 0 a 2) | sombras erradas nos dois jogos | DS2 616.907 → 0 pixels; DS1 65.473 → 0 |
+| limpeza multiplicada por 2 sem o meio pixel do D3D9, e tiras descartadas no DS2 | linha clara na direita e faixa borrada embaixo | total com os atalhos ligados: 104.906 → 68 pixels |
+
+- Os quatro últimos são independentes do aparelho; o das bordas e o das sombras estavam na v0.6.2.
+- No DS1 restam 52 mil pixels diferentes, todos em contornos: é o MSAA que a unificação dos tiles deixa de fazer. Sem ela, 8 pixels.
+- Decisão: `spirv_ps_relaxed_math` = 13 só no DS2. No DS1 a imagem é a mesma com 9, e no Mi A3 o 13 custa 1,3 FPS (25,1 → 23,8, duas
+  rodadas). No DS2 o custo ficou dentro da variação (22,1/22,9 contra 21,9/22,7).
+- Erro de método corrigido: o replay fazia cada resolve duas vezes e com isso escondia o defeito das cores.
+
+### R5(d) — "chama azul ao longe e cena escura"
+
+No quadro do DS1 capturado, a unificação dos tiles sozinha e o `host_2x_as_1x` sozinho dão a mesma luz média (26,90 contra 26,91) e a
+mesma cor (R-B 9,02) que o desenho sem atalhos; só mudam os contornos, por falta do MSAA. A hipótese de geometria descartada na Tile 0
+não se confirmou: com os outros atalhos ligados e sem a unificação, restam 8 pixels. Os sintomas batem com dois defeitos do X11
+(vermelho e azul trocados; profundidade pela metade). É dedução: a chama ao longe não foi reproduzida.
+
+### X7 — leitura nativa de vértices (SDK `bb09f95`) e corrida de shaders (`4094768`)
+
+| Aparelho | Jogo | antes | depois |
+|---|---|---|---|
+| Mi A3 | DS1 | 22,7 FPS, GPU 34,4 ms | 25,0/25,1, 28,6 ms |
+| Mi A3 | DS2 | 19,6 | 22,1–22,9 |
+| RG Cube | DS1 | 30,0 passos, 23,0 imagens novas | 30,0 e 30,0 |
+| RG Cube | DS2 | 20,4–20,8 | 23,7–23,8, 41,9 ms |
+| RP5 | DS1 / DS2 | GPU 19,6 / 18,3 ms | 13,0 / 15,2 ms (16,5 com a luz completa) |
+
+Falta medir de novo com as correções do X11, que podem mudar o custo.
+
+### Saída para a tela, segunda parte (Mi A3, DS1)
+
+- O que prendia o jogo em 25 passos/s: `vkQueuePresentKHR` do passo repetido espera ~43 ms, com a fila tomada, porque o Android
+  (`BufferQueueProducer::queueBuffer`) aguarda a GPU terminar a imagem anterior. O quadro seguinte só começava a ser gravado depois.
+- Três causas em série, cada uma escondendo o ganho da outra:
+  1. a troca de imagem na mesma thread (agora em outra, que espera a imagem anterior fora da fila);
+  2. `vkGetFenceStatus` no Turnip T19 também espera a GPU. O SDK já evitava essa pergunta; a minha versão não. O teste anterior, que deu
+     "sem ganho", tinha esse defeito;
+  3. o jogo saía da alternância desenhado/pulado a cada três passos e atrasava de novo (`src/ds1_frame_skip.cpp`, `souls_ds1_steady_skip`).
+- No DS2 (Mi A3 e RG Cube) e no DS1 do RG Cube deu empate: opção ligada só no DS1 das Adreno abaixo da 640.
+
+### Vazamento em `/dev/shm` no replay de bancada
+
+O replay do PC deixava a memória do guest em `/dev/shm` quando era morto. Só afeta a bancada; apagar os restos depois de cada sessão.

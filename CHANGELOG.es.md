@@ -2,6 +2,42 @@
 
 [English](CHANGELOG.md) · [Português](CHANGELOG.pt-BR.md) · **Español**
 
+## v0.6.3 (EN PRUEBAS) — Sonido en Dark Souls de PC, imagen completa en Dark Souls de Xbox 360 y más rendimiento en Mali
+
+**Descarga:** aún sin publicar (`versionCode 17`, Android 11+, ARM de 64 bits). Se instala sobre la `v0.6.2` y conserva tus partidas y juegos.
+
+### Novedades
+- **Dark Souls (PC) con sonido:** música, ambiente, golpes y menús, con el volumen del launcher y silencio en segundo plano. El motor de sonido viene del trabajo de [baey825-gif](https://github.com/baey825-gif/darksouls-odin-lite) (GPL-3.0).
+- **Dark Souls (Xbox 360) más rápido:** fuera de las Adreno de entrada, cada cuadro se dibujaba en tres partes; ahora se dibuja una sola vez, con la misma imagen. En Mali y en las Adreno de entrada, la GPU también empieza la escena antes. Velocidad del juego en la misma escena (30 es la normal): RG Cube 16,5 → 30, Retroid Pocket 5 24,7 → 30, Mi A3 19,6 → 30. En el Mi A3, la mitad de los cuadros es un intermedio hecho por el propio juego (15 imágenes nuevas por segundo; antes, 9,8).
+- **Dark Souls II (Xbox 360) más rápido:** la GPU lee ahora los vértices directamente, sin conversión en el shader; el primer juego también gana. Misma escena: RG Cube 20,3 → 23,7 FPS, Mi A3 19,9 → cerca de 23. Se trajo de [DragonBlast](https://github.com/dfdx047/DragonBlast) (GPL-3.0).
+- **Teléfonos con la pantalla girada (Adreno de entrada):** el juego entrega la imagen ya girada y Android deja de gastar GPU para rotarla.
+- **Menos objetos que aparecen tarde:** en el primer inicio, la app compila durante la carga y los menús los shaders que se sabe que el juego usa. El APK no lleva código del juego, solo la lista.
+- **Captura de cuadros (`.dfc`)** en el menú del juego, pestaña Sesión. La última captura va en el paquete de registros.
+- **Quitar o reimportar Dark Souls de PC ya no borra la partida:** el juego la guardaba fuera de la carpeta que el launcher conserva, exporta y sincroniza, así que restaurar una copia tampoco tenía efecto. La partida cambia de lugar sola la primera vez que se abre.
+- **Partidas de Dark Souls de PC protegidas:** cada guardado completo tiene una copia y un historial corto, y una partida cortada vuelve a la última copia buena al abrir.
+- **Dark Souls III más frío:** el límite de FPS baja por escalones cuando el dispositivo se calienta y vuelve cuando se enfría. Hay una opción de 40 FPS en las pantallas que la admiten.
+
+### Correcciones (Issues y Comunidad)
+- **Franja azul u oscura al final de la imagen (#24):** por debajo del 100% de resolución, Dark Souls de Xbox 360 perdía las últimas líneas; al 100%, algunas GPU mostraban una franja oscura.
+- **Imagen encogida o parpadeante con la resolución automática (#24):** cuando Dark Souls de Xbox 360 repetía un cuadro, la copia salía en la escala equivocada. En el Mi A3, 12 de 26 capturas mal antes; ninguna después.
+- **Dark Souls II con la imagen correcta (Xbox 360):** sombras en su sitio, luz completa con el driver de Qualcomm, luz de luna que ya no sale naranja en algunas aperturas, personaje que ya no se ve negro, y sin la línea clara a la derecha ni la franja borrosa abajo. Comprobado cuadro a cuadro contra el dibujo sin atajos.
+- **Sombras de Dark Souls (Xbox 360):** algunas copias guardaban la mitad de la profundidad y algunas sombras salían mal.
+- **Cierre poco frecuente al compilar shaders (Xbox 360):** dos hilos podían preparar el mismo shader a la vez.
+- **Pantalla negra al abrir Dark Souls (PC) en Adreno:** en la Retroid Pocket 5 ocurría en 28 de 51 aperturas; tras la corrección, en ninguna de 12.
+- **Otra revisión del disco (#19, #26):** la app reconoce las revisiones que nunca abren, dice qué Media ID sirve y ya no abre una pantalla negra. Las copias distintas con el mismo código ya no muestran aviso.
+- **Dark Souls (PC) (#26, #27):** un error de script ya no cierra el juego; corregidos los brillos azules en las paredes mojadas; volver del segundo plano ya no lo bloquea; si no abre, la pantalla explica por qué; todos los cuadros dibujados llegan a la pantalla (Mi A3: de 5,9 a 11,7 FPS).
+- **Reloj de la GPU atascado (Adreno):** después de un juego de Xbox 360, la GPU podía quedarse en el reloj mínimo y ralentizar el juego siguiente.
+- **Dark Souls III (#22, #28):** usa el driver elegido en la pestaña Drivers; rechaza el paquete de actualización antes de extraerlo e indica la versión aceptada; registra el pipeline que cierra el driver de Mali y evita repetirlo; perfil propio para Adreno 610/618/619.
+- **Cambiar de driver ya no borra las cachés de shaders (#8):** cada driver tiene la suya.
+- **Modo seguro (#8):** ya no desactiva las optimizaciones para siempre.
+- **GPU que deja de responder:** la app cierra el juego con un informe y abre la siguiente sesión, una sola vez, en un perfil seguro.
+- **Launcher (#8):** ya no gasta procesador con el juego abierto ni deshace los cambios hechos en el menú del juego.
+- **Dark Souls (PC) a 30 FPS (#27):** el juego gastaba casi un núcleo entero esperando el siguiente cuadro; ahora gasta la mitad (Retroid Pocket 5: 86% → 48%).
+- **Bloques azules con el driver PanVK (#8):** corregidos en las Mali G57, G68, G77 y G78.
+- **GPU por debajo del mínimo (#25):** aviso antes de iniciar.
+
+---
+
 ## v0.6.2 (17/12/2026) — Hotfix: Blindaje de Release y Motor DS3, Logros DS3, Notificación de Actualización, ADPF en Todos los Juegos y Correcciones
 
 **Descarga:** `Bonfire-v0.6.2.apk` (175 MB, `versionCode 16`, Android 11+, ARM64). **Se instala directamente encima de `v0.6.1` o anteriores** (mismo paquete `com.dfdx047.bonfire` y misma firma — tus partidas y juegos se conservan).

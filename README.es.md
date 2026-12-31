@@ -22,17 +22,23 @@
   <a href="CHANGELOG.es.md">Changelog</a> · <a href="#hoja-de-ruta">Hoja de ruta</a> · <a href="https://github.com/dfdx047/Bonfire/releases">Releases</a>
 </p>
 
-**Bonfire** ejecuta las versiones de Xbox 360 de **DS1** y **DS2: Scholar of the First Sin** de forma nativa en
-Android. El código PowerPC de los juegos se **recompiló estáticamente** a C++ y se compiló para ARM64 sobre el
-[ReXGlue SDK](https://github.com/iExplosiveRage/rexglue-sdk): no hay CPU emulada, cada juego corre como una biblioteca
-nativa dentro de una app de Android. La imagen sale por Vulkan (driver del sistema de Adreno, Turnip o Mali), con un
-launcher hecho para móviles y portátiles, controles táctiles pensados para estos juegos, soporte de mando, upscalers
-y generación de fotogramas.
+**Bonfire** ejecuta cuatro versiones de Dark Souls de forma nativa en Android, desde un solo launcher:
+
+| Juego | Versión de origen | Cómo funciona |
+|---|---|---|
+| **Dark Souls** | Xbox 360 | PowerPC recompilado estáticamente a ARM64, sobre el [ReXGlue SDK](https://github.com/iExplosiveRage/rexglue-sdk) |
+| **Dark Souls II: Scholar of the First Sin** | Xbox 360 | lo mismo |
+| **Dark Souls: Prepare to Die Edition** | PC | x86 recompilado estáticamente a ARM64, con DXVK |
+| **Dark Souls III** | PS4 | x86-64 traducido de antemano a ARM64 (AOT), con runtime propio |
+
+No hay CPU emulada: el código de cada juego ya va compilado para ARM64. La imagen sale en Vulkan (driver del sistema,
+Turnip o PanVK), con un launcher hecho para móviles y portátiles, controles táctiles hechos para estos juegos, soporte
+de mando, upscalers y generación de fotogramas.
 
 > [!IMPORTANT]
 > Proyecto de fans, sin relación con FromSoftware ni Bandai Namco. Todas las marcas pertenecen a sus dueños.
-> **La app no incluye ningún archivo de los juegos.** Necesitas tu propia copia legal de los juegos de Xbox 360
-> (disco 1 de DS2 SotFS y, opcionalmente, el DLC Compatibility Pack), importada desde el launcher.
+> **La app no incluye ningún archivo de los juegos.** Necesitas tu propia copia legal de cada juego, importada desde el
+> launcher.
 
 ## Capturas
 
@@ -56,8 +62,8 @@ y generación de fotogramas.
 
 ## Funciones
 
-- **Código nativo, sin emulación de CPU**: recompilación estática (PowerPC → C++23 → ARM64) de los ejecutables de ambos juegos.
-- **Un launcher para los dos juegos** ("Fogueira"), en español, inglés y portugués: importación de juegos (carpeta,
+- **Código nativo, sin emulación de CPU** en los cuatro juegos.
+- **Un launcher para los cuatro juegos** ("Fogueira"), en español, inglés y portugués: importación de juegos (carpeta,
   ISO, XEX e instalador del Disco 2 / DLC de DS2), selector de idioma por juego, **overlay no destructivo para
   traducción y doblaje** (importa ZIP o carpeta sin tocar los archivos originales), ajustes por juego,
   copia/restauración de partidas, logros, música en el launcher y navegación completa con mando.
@@ -72,67 +78,48 @@ y generación de fotogramas.
   vuelta automática al driver del sistema.
 - **Valores por GPU**: perfil elegido según la GPU (gama de Adreno, Mali Valhall, Xclipse) y rutas específicas de
   Mali (pixel shaders en fp16, render targets R11G11B10, MSAA 2x → 1x, correcciones de driver).
+- **Sonido en todos los juegos**, con el volumen del launcher y silencio en segundo plano.
+- **Resolución dinámica (DRS)** en los juegos de Xbox 360 y control de calor en Dark Souls III.
+- **Partidas protegidas**: copia y restauración, historial corto en Dark Souls de PC y sincronización opcional.
 
 ## Requisitos
 
 | | |
 |---|---|
 | Android | 11 o superior (API 30+), 64 bits (arm64-v8a) |
-| GPU | Vulkan: Adreno 6xx+ (driver del sistema o Turnip), Mali-G57+ (Valhall) |
+| GPU | Vulkan 1.1: Adreno 610+ (driver del sistema o Turnip), Mali-G57+ (Valhall). Dark Souls III pide una GPU más potente |
 | RAM | 4 GB mínimo (Mi A3), 8 GB+ recomendado |
-| Almacenamiento | ~3 GB (DS1) + ~6 GB (DS2 + DLC) libres |
-| Archivos del juego | Tus copias de Xbox 360 (DS1, disco 1 de DS2 SotFS, DLC Compatibility Pack opcional) |
+| Almacenamiento | ~4 GB (DS1) + ~7 GB (DS2 + DLC) + ~4 GB (DS1 de PC) + ~25 GB (DS3) libres |
+| Archivos del juego | Tus copias: DS1 de Xbox 360 (Media ID `23025213`), disco 1 de DS2 SotFS de Xbox 360 (Media ID `458B3E06`; DLC Compatibility Pack opcional), Dark Souls: Prepare to Die Edition de PC, Dark Souls III de PS4 |
 
 ## Instalación
 
-1. Descarga `Bonfire-v0.4.5.apk` desde [Releases](https://github.com/dfdx047/Bonfire/releases) e instálalo.
-2. Abre **Bonfire**, ve a **Juegos** e importa cada juego (carpeta o ISO). El Disco 2 / DLC de DS2 y los paquetes opcionales de traducción/doblaje se importan en la misma pantalla.
+1. Descarga el APK más reciente en [Releases](https://github.com/dfdx047/Bonfire/releases) e instálalo.
+2. Abre **Bonfire**, ve a **Juegos** e importa cada juego. El launcher acepta carpeta o ISO (Xbox 360), carpeta o ZIP (PC) y `.PKG` o carpeta (PS4), y avisa cuando la copia es de una revisión que no sirve.
 3. Elige un perfil en **Gráficos** (el launcher sugiere uno para tu GPU) y pulsa **Iniciar**.
 
 > [!NOTE]
-> `Bonfire-v0.4.5.apk` se instala **directamente encima** de `v0.4.3`+ (`com.dfdx047.bonfire`), conservando partidas y juegos.
-> Si actualizas desde versiones antiguas (`com.dfdx047.darksouls`), mueve o importa una vez tus archivos a
-> `Android/data/com.dfdx047.bonfire/files`.
+> Cada versión se instala **directamente encima** de la anterior, con las mismas partidas y juegos.
 
-## Rendimiento (v0.4.5)
+## Rendimiento (v0.6.3)
 
-Medido dentro del juego (mundo 3D, cámara en movimiento) con el benchmark integrado: FPS medio en 5 s y tiempo de GPU por fotograma.
+Misma escena y misma partida en cada fila (zona inicial de cada juego), 60 s por ronda, con el perfil que sugiere el launcher. La
+columna v0.6.2 se midió en el mismo banco de pruebas.
 
-### Poco X6 Pro (Dimensity 8300 Ultra, Mali-G615 MC6, driver r44p1, Android 16, 120 Hz)
+| Dispositivo | Juego | v0.6.2 | v0.6.3 |
+|---|---|---:|---:|
+| Retroid Pocket 5 (Adreno 650) | Dark Souls (Xbox 360), 720p | 24,7 | **30** |
+| | Dark Souls II (Xbox 360), 720p | 30 | **30** |
+| | Dark Souls (PC) | 41 | **56** |
+| RG Cube (Mali-G57) | Dark Souls (Xbox 360), 360p | 16,5 | **30** |
+| | Dark Souls II (Xbox 360), 360p | 20,3 | **23–25** |
+| | Dark Souls (PC) | 36 | **36** |
+| Xiaomi Mi A3 (Adreno 610) | Dark Souls (Xbox 360), 360p | 19,6 | **30** (1) |
+| | Dark Souls II (Xbox 360), 360p | 19,9 | **22–24** |
+| | Dark Souls (PC) | 5,9 | **11,7** |
 
-**DS1**
-
-| Resolución | Upscaler / AA | FPS | GPU ms | Notas |
-|---|---|---:|---:|---|
-| 360p (50 %) | bilinear | **30,0** | 14,5 | estable |
-| 540p (75 %) | CAS / bilinear / FSR / FXAA / FXAA Extreme / estirado | **30,0** | 18,4–18,6 | estable, sin artefactos |
-| 720p (100 %) | CAS / FSR / FXAA / estirado | **30,0** | 24–27 | estable (también validado con overlay PT-BR + doblaje) |
-| 720p + ZeroFG ReallyZero | CAS | 27,7 → **~55 en pantalla** | 21–27 | 0 fotogramas generados perdidos |
-| 720p + ZeroFG Zero | CAS | 26,4 → **~52 en pantalla** | 25 | |
-| 1440p (2x) | CAS / FSR | estable | — | **cierre corregido en v0.4.5** (validado 2x en juego) |
-| 4K (3x) | CAS / FSR | 15,0 | 64 | limitado por la GPU, **0 cierres** |
-| 720p modo GPU seguro | CAS | 10,6 | 67 | solo para depuración |
-
-**DS2 SotFS** (Things Betwixt)
-
-| Resolución | Límite de FPS | FPS | GPU ms | Notas |
-|---|---|---:|---:|---|
-| 360p (50 %) | 30 / 60 | 29,6 / **39,3** | 23–25 | |
-| 540p (75 %) | 30 / 60 / ilimitado | 22,5–29,5 | 31–35 | limitado por la GPU |
-| 720p (100 %) | 30 / 60 | **31,2 media (31,9 med)** | 31–32 | antes 27–28 FPS en 0.4.3 (atajo `7e3` = 0,00 ms en subidas de textura) |
-| 1440p (2x) | 30 | 7,8 | 128 | **0 cierres**; el lado izquierdo de la imagen sale cortado |
-| 4K (3x) | 30 | 7,8 | 128 | **cierre corregido en v0.4.5** (entra al gameplay, limitado por la GPU) |
-
-El audio tuvo **0 underruns** en todas las pruebas. En Mali-G615, DS2 a 720p nativo ronda ~31–32 FPS (32,1 ms/fotograma); activa **ZeroFG** para 60 FPS en pantalla.
-
-### Snapdragon 8s Gen 4 / Adreno 825 (Poco F7 y Xiaomi `25097RP43G`, driver del sistema)
-
-Los logs de la comunidad confirman **DS1** y **DS2** a **1440p (2x) / 30 FPS** con el driver del sistema Qualcomm sin cierres. En Adreno 825 usa el **driver del sistema** (los builds experimentales de Turnip a8xx pueden causar `VK_ERROR_DEVICE_LOST`).
-
-### Anbernic RG Cube (Unisoc T820, Mali-G57 MC4, Android 13) y Xiaomi Mi A3 (Adreno 610)
-
-DS1 a 360p, 540p y 720p (optimizado y modo GPU seguro) se comprobó tras las correcciones de la 0.4.3: la franja negra
-vertical y la barra negra del borde derecho desaparecieron. DS1 va a 26–31 FPS en la RG Cube a 540p/720p.
+(1) Velocidad normal del juego, con 15 imágenes nuevas por segundo: las demás son intermedias, hechas por el propio juego cuando la GPU
+no alcanza. Las zonas más pesadas pueden quedar por debajo de estos números. Dark Souls III no se midió en esta ronda; pide una GPU más potente que las del Mi A3 y la RG Cube.
 
 ## Hoja de ruta
 
@@ -147,14 +134,16 @@ vertical y la barra negra del borde derecho desaparecieron. DS1 va a 26–31 FPS
 - [x] Optimizaciones para Mali Valhall (fp16, R11G11B10, MSAA 2x → 1x, atajo `7e3`, correcciones de driver).
 - [x] Franja negra / barra en el borde derecho a 540p y 360p corregidas en Mali y Adreno.
 - [x] Cierres a 1440p / 4K al cargar el mundo corregidos en Mali (DS1 y DS2).
+- [x] Dark Souls: Prepare to Die Edition (PC) y Dark Souls III (PS4) en la misma app.
+- [x] Aviso de versión nueva con las notas en 3 idiomas y descarga del APK.
+- [x] Dark Souls de PC con sonido.
 
 **Siguiente**
-- [ ] **Auto-updater dentro de la app** con vista previa del changelog en los 3 idiomas (ES / PT-BR / EN) y descarga/instalación directa del APK.
+- [ ] **Renderizador nativo de Direct3D** en DS1 y DS2 de Xbox 360, sin emular la GPU de la consola (en estudio).
 - [ ] **DS2 a 720p60 en móviles de gama media-alta** (clase Poco X6 Pro): reducir aún más el coste de draw calls / iluminación diferida en GPU y CPU.
-- [ ] Soporte nativo para el ejecutable **Dark Souls: Prepare To Die Edition** (`default.xex`) junto al DS1 base.
 - [ ] Corregir el lado izquierdo cortado en DS2 a 1440p y los detalles restantes (barra verde en DS1 a 360p, borde oscuro en DS1 a 720p).
-- [ ] AFRC por hardware en Mali Valhall v10+ (G615 / G715 / G720).
 - [ ] Pruebas en más dispositivos (Snapdragon 8 Gen 2/3/Elite, Exynos/Xclipse, Tensor).
+- [ ] AFRC por hardware en Mali Valhall v10+ (G615 / G715 / G720).
 - [ ] Widescreen (más escena en pantallas más anchas que 16:9).
 
 ## Compilar
@@ -175,6 +164,9 @@ Notas técnicas (portugués): [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md)
 
 - [ReXGlue SDK](https://github.com/iExplosiveRage/rexglue-sdk) (iExplosiveRage) y el proyecto Xenia — runtime, kernel y GPU Xenos.
 - Ports Dragon Fury / Dragon Burst / Zandatsu — base Android y trabajo de Mali reutilizados aquí.
+- [darksouls-odin-lite](https://github.com/baey825-gif/darksouls-odin-lite) (baey825-gif, GPL-3.0): motor de sonido de Dark Souls de PC.
+- [ds2-sotfs-recomp](https://github.com/Lazaer-YZY/ds2-sotfs-recomp) (GPL-3.0): esperas de la GPU en DS2 y giro de la imagen al presentar.
+- [DXVK](https://github.com/doitsujin/dxvk) (zlib): Direct3D de Dark Souls de PC sobre Vulkan.
 - AMD FidelityFX (CAS, FSR 1), ZeroFG, libadrenotools, Mesa Turnip y PanVK.
 
 ## Licencia
