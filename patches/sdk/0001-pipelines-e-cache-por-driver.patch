@@ -487,6 +487,27 @@ index 0000000000000000000000000000000000000000..fa61946f15adfad6c6dc29f1cc0afdd1
 +void ReportGpuLoss(const std::string& details);
 +
 +}  // namespace rex::ui
+diff --git a/include/rex/ui/vulkan/device.h b/include/rex/ui/vulkan/device.h
+index ba2f72257275c76a291f7c5e3dd88e11af56be4f..b7ce2d4c441ca334a8bd31c5be350ac86fd12067 100644
+--- a/include/rex/ui/vulkan/device.h
++++ b/include/rex/ui/vulkan/device.h
+@@ -21,6 +21,16 @@ namespace rex {
+ namespace ui {
+ namespace vulkan {
+ 
++// Nanoseconds per GPU timestamp tick. Bonfire: the counter of the Adreno 6xx and newer runs at 19.2 MHz (52.08 ns), but
++// Turnip T19 on the Adreno 610 reports 33.11, so a 48 ms frame was read as 30 ms and the dynamic resolution stayed high.
++inline double TimestampPeriodNs(const VkPhysicalDeviceProperties& properties) {
++  constexpr double kAdrenoNs = 1e9 / 19.2e6;
++  const double reported = double(properties.limits.timestampPeriod);
++  const bool wrong_adreno = properties.vendorID == 0x5143 && reported > 0.0 &&
++                            (reported < kAdrenoNs - 1.0 || reported > kAdrenoNs + 1.0);
++  return wrong_adreno ? kAdrenoNs : reported;
++}
++
+ class VulkanDevice {
+  public:
+   static std::unique_ptr<VulkanDevice> CreateIfSupported(const VulkanInstance* vulkan_instance,
 diff --git a/include/rex/ui/vulkan/instance.h b/include/rex/ui/vulkan/instance.h
 index ee2de931cb3b6c96dfe8f8bf251134f0a04e18c1..c8bc52402360b10bf730ad8df23b7eef8bdbe78a 100644
 --- a/include/rex/ui/vulkan/instance.h
@@ -686,7 +707,7 @@ index 719c6f95c66546a52f1935a0c172fa91965a6e71..7baa221ee5df33362f52adde6fc37c11
    uint32_t host_swizzle = 0;
    for (uint32_t i = 0; i < 4; ++i) {
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 1820c56ff2271e9e237191412c28cd1085d60f99..3a91db2640172ff4ee4566877adf88507288b7e6 100644
+index 1820c56ff2271e9e237191412c28cd1085d60f99..1db203fb4f7262f24ca158414743b96b64f55973 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -57,15 +57,20 @@
@@ -771,6 +792,15 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..3a91db2640172ff4ee4566877adf8850
  struct Reader {
    bool init_tried = false;
    VkDevice device = VK_NULL_HANDLE;
+@@ -3441,7 +3469,7 @@ void Init(const ui::vulkan::VulkanDevice* vulkan_device) {
+   rd.mask = bits >= 64 ? ~uint64_t(0) : ((uint64_t(1) << bits) - 1);
+   VkPhysicalDeviceProperties props;
+   ifn.vkGetPhysicalDeviceProperties(physical_device, &props);
+-  rd.ns_per_tick = double(props.limits.timestampPeriod);
++  rd.ns_per_tick = ui::vulkan::TimestampPeriodNs(props);
+   rd.device = vulkan_device->device();
+   auto write_timestamp = reinterpret_cast<PFN_vkCmdWriteTimestamp>(
+       ifn.vkGetDeviceProcAddr(rd.device, "vkCmdWriteTimestamp"));
 @@ -3537,8 +3565,13 @@ void FinishFrame(Reader& rd) {
    {
      // Bonfire (DRS): media movel do tempo de GPU por frame.
@@ -3042,7 +3072,7 @@ index 590f01070d9edc9f1e7f23fb08c4a848f7933790..719d06b8d041f3dec0467f6e9f009c42
    errno = 0;
    adrenotools_set_turbo(true);
 diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
-index b2d8047d6a57813e2b94517355b140c341a962ac..cbd1d356c14199611c7851ed0b3ee38026c07a5c 100644
+index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e15422ff74 100644
 --- a/src/ui/vulkan/vulkan_presenter.cpp
 +++ b/src/ui/vulkan/vulkan_presenter.cpp
 @@ -58,6 +58,11 @@
@@ -3358,6 +3388,15 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..cbd1d356c14199611c7851ed0b3ee380
    }
    const uint32_t async_slot =
        uint32_t(current_paint_submission_index % SoulsAsyncPresent::kSlots);
+@@ -3001,7 +3123,7 @@ bool VulkanPresenter::Dbz3EnsureFrameInterp(uint32_t width, uint32_t height) {
+           props.limits.timestampPeriod > 0.0f && fi.write_timestamp && fi.get_query_results) {
+         const uint32_t bits = families[family].timestampValidBits;
+         fi.timestamp_mask = bits >= 64 ? ~uint64_t(0) : ((uint64_t(1) << bits) - 1);
+-        fi.ns_per_tick = double(props.limits.timestampPeriod);
++        fi.ns_per_tick = TimestampPeriodNs(props);
+         VkQueryPoolCreateInfo query_info = {};
+         query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+         query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
 @@ -3712,6 +3834,211 @@ std::shared_ptr<VulkanPresenter::GuestOutputImage> VulkanPresenter::Dbz3RecordFr
    return fi.gen;
  }
