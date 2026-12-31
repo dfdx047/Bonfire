@@ -321,10 +321,12 @@ object GameFiles {
             File(dstRoot, "default.xex").delete()
             File(dstRoot, "Default.xex").delete()
         }
+        if (game.isPc) PcSaves.migrate(AppPaths.pcGameRootDir(game))
         val total = filtered.sumOf { it.first.length().coerceAtLeast(1L) }.coerceAtLeast(1L)
         var done = 0L
         val buf = ByteArray(1 shl 20)
         for ((doc, rel) in filtered) {
+            if (game.isPc && PcSaves.skipOnImport(AppPaths.pcGameRootDir(game), rel)) continue
             val outFile = File(dstRoot, rel)
             outFile.parentFile?.mkdirs()
             context.contentResolver.openInputStream(doc.uri)?.use { input ->
@@ -478,24 +480,14 @@ object GameFiles {
 
     private fun backupPcSaves(game: SoulsGame): File? {
         if (!game.isPc) return null
-        val saves = File(AppPaths.pcGameRootDir(game), "saves")
-        if (!saves.isDirectory) return null
-        val hold = File(AppPaths.appDir, "games/.pc_saves_hold_${System.currentTimeMillis()}")
-        hold.deleteRecursively()
-        return if (saves.renameTo(hold)) hold else {
-            runCatching { saves.copyRecursively(hold, overwrite = true); hold }.getOrNull()
-        }
+        return PcSaves.hold(
+            AppPaths.pcGameRootDir(game),
+            File(AppPaths.appDir, "games/.pc_saves_hold_${System.currentTimeMillis()}"),
+        )
     }
 
     private fun restorePcSaves(game: SoulsGame, hold: File?) {
-        if (hold == null || !hold.isDirectory) return
-        val dst = File(AppPaths.pcGameRootDir(game), "saves")
-        dst.parentFile?.mkdirs()
-        if (!dst.exists() && hold.renameTo(dst)) return
-        runCatching {
-            hold.copyRecursively(dst, overwrite = true)
-            hold.deleteRecursively()
-        }
+        if (hold != null) PcSaves.restore(hold, AppPaths.pcGameRootDir(game))
     }
 
     private fun checkZipFileOrThrow(ctx: Context, uri: Uri) {

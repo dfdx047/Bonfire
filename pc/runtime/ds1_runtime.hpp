@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,6 +77,8 @@ void set_game_root_dir(const std::string& dir);
 const std::string& get_game_root_dir();
 // Copias do save feitas pelo save_guard; fora de saves/ para nao entrar no exportar/importar do launcher.
 std::string save_copies_dir();
+std::string save_dir();
+std::filesystem::path redirect_save(const std::filesystem::path& p); // .sl2 solto na raiz do jogo -> save_dir()
 
 // Alocador de thunks COM sinteticos (0x7E000000..0x7EFFFFFF)
 // Permite criar vtables C++ na memoria guest que despacham direto para funcoes C++ host!

@@ -65,6 +65,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     ks.set_current_dir(game_dir);
+    ks.set_path_filter(ds1::redirect_save);
 
     // 3. Registra APIs HLE base + DS1 (Win32, Steam, FMOD, D3D9)
     dfd::rt::register_win32_hle_apis(rt);

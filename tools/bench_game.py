@@ -87,9 +87,13 @@ def put_save():
         for name in sorted(os.listdir(src)):
             t.add(os.path.join(src, name), arcname=name)
     app_write(f"mkdir -p {dst} && cd {dst} && tar xf -", buf.getvalue())
+    if not X360:
+        # Ate a v0.6.2 o jogo le o save da raiz; a v0.6.3 o leva de la para saves/ ao abrir. Na raiz serve para as duas.
+        app_write(f"cd {dst} && mv -f NBGI/DarkSouls/DRAKS0005.sl2 ../DRAKS0005.sl2 && rm -f ../saves_copias/*pasta-saves*", b"")
+        dst = pc_root()
     want = sorted(hashlib.md5(open(os.path.join(d, f), "rb").read()).hexdigest() for d, _, fs in os.walk(src) for f in fs)
     for _ in range(20):
-        found = re.findall(r"^[0-9a-f]{32}", sh(as_app(f"find {dst} -type f -exec md5sum {{}} +")), re.M)
+        found = re.findall(r"^[0-9a-f]{32}", sh(as_app(f"find {dst} -type f" + ("" if X360 else " -name DRAKS0005.sl2") + " -exec md5sum {} +")), re.M)
         if set(want) <= set(found):
             break
         time.sleep(0.5)
@@ -129,10 +133,11 @@ def in_world():
     if int(sh(f"stat -c %Y {EXT}/logs/{a.game}_last.log 2>/dev/null").strip() or 0) < started:
         return False, "sem log desta sessao"
     l = perf_lines(3)
-    d = [(float(m.group(1)), int(m.group(2))) for x in l for m in [re.search(r"fps=([\d.]+).*draws=(\d+)", x)] if m]
-    # Desenhos por quadro: o titulo e os menus ficam abaixo de 200; o mundo, acima de 400.
-    per = [n / max(f, 1) for f, n in d]
-    return len(per) == 3 and min(per) > 400, " ".join(f"{x:.0f}" for x in per)
+    d = [(float(m.group(1)), int(m.group(2)), int(m.group(3))) for x in l
+         for m in [re.search(r"fps=([\d.]+).*draws=(\d+) clears=(\d+)", x)] if m]
+    # Por quadro: titulo e menus tem menos de 200 desenhos e 2 ou 3 limpezas; o mundo, de 250 para cima e 8 ou 9.
+    per = [(n / max(f, 1), c / max(f, 1)) for f, n, c in d]
+    return len(per) == 3 and min(x for x, _ in per) > 200 and min(c for _, c in per) > 5, " ".join(f"{x:.0f}" for x, _ in per)
 
 
 def layer():

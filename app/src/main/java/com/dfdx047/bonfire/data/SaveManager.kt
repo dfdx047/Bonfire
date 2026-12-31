@@ -19,8 +19,11 @@ object SaveManager {
     fun saveRoot(game: SoulsGame): File = when (game) {
         // ReXGlue grava saves de DS1 e DS2 em <appDir>/ds1 e <appDir>/ds2 (runtimeUserDataDir).
         SoulsGame.DS1, SoulsGame.DS2 -> AppPaths.runtimeUserDataDir(game)
-        // DS1 PC (SHGetFolderPathW) grava em <pcGameRoot>/saves/NBGI/DarkSouls/DRAKS0005.sl2.
-        SoulsGame.DS1_PC -> File(AppPaths.pcGameRootDir(SoulsGame.DS1_PC), "saves")
+        // O runtime do DS1 PC grava em <pcGameRoot>/saves/NBGI/DarkSouls/DRAKS0005.sl2; ate a v0.6.2 era na raiz (PcSaves).
+        SoulsGame.DS1_PC -> AppPaths.pcGameRootDir(SoulsGame.DS1_PC).let {
+            PcSaves.migrate(it)
+            File(it, "saves")
+        }
         // DS3 grava em <appDir>/user_data/ds3/savedata.
         SoulsGame.DS3 -> AppPaths.userDataDir(SoulsGame.DS3)
     }

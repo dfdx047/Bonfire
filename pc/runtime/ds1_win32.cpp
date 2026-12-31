@@ -1058,7 +1058,7 @@ void advapi_GetUserNameW(X86Context& ctx, uint8_t* base) {
 void shell32_SHGetFolderPathW(X86Context& ctx, uint8_t* base) {
     uint32_t out = arg(ctx, base, 4);
     std::error_code ec;
-    fs::create_directories(g_game_root_dir + "/saves/NBGI/DarkSouls", ec);
+    fs::create_directories(save_dir(), ec);
     write_wstr(base, out, 260, "C:\\saves");
     ret_stdcall(ctx, 5, 0); // S_OK
 }
@@ -1348,8 +1348,23 @@ uint32_t write_wstr(uint8_t* base, uint32_t va, uint32_t cap_wchars, const std::
 void set_game_root_dir(const std::string& dir) { g_game_root_dir = dir; }
 const std::string& get_game_root_dir() { return g_game_root_dir; }
 std::string save_copies_dir() { return g_game_root_dir + "/saves_copias"; }
+std::string save_dir() { return g_game_root_dir + "/saves/NBGI/DarkSouls"; }
 
-std::string resolve_game_path(const std::string& win_path) {
+// O jogo pede "DRAKS0005.sl2" sem pasta, e o arquivo ia parar ao lado do executavel, onde o launcher e a nuvem nao olham.
+// Enquanto existir um save antigo la (a mudanca e do launcher, PcSaves.kt), continua a valer o antigo.
+std::filesystem::path redirect_save(const std::filesystem::path& p) {
+    std::string ext = p.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::error_code ec;
+    const fs::path root(g_game_root_dir);
+    if (ext != ".sl2" || p.lexically_normal().parent_path() != root.lexically_normal() || fs::exists(root / "DRAKS0005.sl2", ec)) return p;
+    return fs::path(save_dir()) / p.filename();
+}
+
+static std::string map_game_path(const std::string& win_path);
+std::string resolve_game_path(const std::string& win_path) { return redirect_save(map_game_path(win_path)).string(); }
+
+static std::string map_game_path(const std::string& win_path) {
     std::string p = win_path;
     std::replace(p.begin(), p.end(), '\\', '/');
     // Caminho do host ja resolvido (ex.: devolvido por outra API): nao prefixar a raiz de novo.

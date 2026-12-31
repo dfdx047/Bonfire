@@ -535,7 +535,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun clearCurrentGameFiles() {
         val game = selectedGame
         viewModelScope.launch(Dispatchers.IO) {
-            GameFiles.clearFiles(game)
+            try {
+                GameFiles.clearFiles(game)
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { message = UiMessage(R.string.saves_error, listOf(e.message ?: "erro")) }
+            }
             val info = GameFiles.inspect(game)
             withContext(Dispatchers.Main) {
                 installs = installs + (game to info)

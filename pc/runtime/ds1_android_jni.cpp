@@ -169,7 +169,9 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
         ALOGE("DARKSOULS.exe recusado (%s): %s", exe_error.c_str(), exe_detail.c_str());
         return fail(exe_error.c_str());
     }
-    ds1::save_guard::restore_if_broken(game_dir + "/saves/NBGI/DarkSouls/DRAKS0005.sl2", ds1::save_copies_dir());
+    for (const std::string& save : {game_dir + "/DRAKS0005.sl2", ds1::save_dir() + "/DRAKS0005.sl2"}) {
+        ds1::save_guard::restore_if_broken(save, ds1::save_copies_dir());
+    }
 
     auto& rt = dfd::rt::Runtime::instance();
     rt.set_trap_handler(android_trap_handler);
@@ -197,6 +199,7 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeStartDs1Pc(
         return fail("runtime");
     }
     ks.set_current_dir(game_dir);
+    ks.set_path_filter(ds1::redirect_save);
 
     dfd::rt::register_win32_hle_apis(rt);
     ds1::register_ds1_win32_apis();

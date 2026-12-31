@@ -21,6 +21,7 @@ import com.dfdx047.bonfire.data.AppPaths
 import com.dfdx047.bonfire.data.GameConfig
 import com.dfdx047.bonfire.data.GameOrientation
 import com.dfdx047.bonfire.data.LauncherPrefs
+import com.dfdx047.bonfire.data.PcSaves
 import com.dfdx047.bonfire.data.SoulsGame
 import com.dfdx047.bonfire.data.SoulsMeta
 import com.dfdx047.bonfire.drivers.DriverKind
@@ -704,6 +705,8 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             val gameDir = AppPaths.pcGameRootDir(game).absolutePath
             Thread({
                 try {
+                    val moved = PcSaves.migrate(File(gameDir))
+                    if (moved > 0) AppLog.i("saves", "Save do DS1 PC levado da raiz do jogo para saves/")
                     // O libds1pc escolhe e abre o DXVK (1.9.2b ou 2.7.1) no boot; ver ds1_d3d9.cpp.
                     System.loadLibrary("ds1pc")
                     libLoaded = true
