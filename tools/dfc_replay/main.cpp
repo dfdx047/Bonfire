@@ -68,6 +68,13 @@ class Player {
           }
           break;
         case kDraw:
+          // O resolve sai duas vezes na captura, como draw (no modo copia) e como kCopy. O jogo o faz uma vez so, e fazer
+          // os dois impedia os atalhos que contam com isso (dbz3_render_into_texture).
+          if ((regs_[XE_GPU_REG_RB_MODECONTROL] & 7) == uint32_t(rex::graphics::xenos::EdramMode::kCopy)) {
+            Bind(0, r.U64(24));
+            Bind(1, r.U64(32));
+            break;
+          }
           Bind(0, r.U64(24));
           Bind(1, r.U64(32));
           Draw();
@@ -141,6 +148,8 @@ class Player {
 
 }  // namespace
 
+REXCVAR_DEFINE_INT32(dfc_vezes, 1, "GPU", "dfc_replay: quantas vezes tocar a captura. Alguns atalhos do renderizador so "
+                     "comecam depois de ver o mesmo passe em varios quadros");
 REXCVAR_DEFINE_BOOL(dfc_shader_swap, true, "GPU", "dfc_replay: troca a ordem dos bytes dos shaders da captura");
 
 int main(int argc, char** argv) {
@@ -229,7 +238,7 @@ int main(int argc, char** argv) {
   std::condition_variable done_cv;
   bool done = false;
   gpu->command_processor()->CallInThread([&] {
-    player.Play(records);
+    for (int i = 0, n = std::max(1, std::atoi(rex::cvar::GetFlagByName("dfc_vezes").c_str())); i < n; ++i) player.Play(records);
     std::lock_guard lock(mutex);
     done = true;
     done_cv.notify_all();
