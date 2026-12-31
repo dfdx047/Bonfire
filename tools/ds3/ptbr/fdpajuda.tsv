@@ -1,0 +1,344 @@
+99c487d33e61e3c2 Usar o item selecionado
+d90d1b48917d2800 Deixar aqui o item selecionado
+779f538e36946d8b Descartar o item selecionado
+a05c13e991f56a59 Usar os itens selecionados
+97823bb19f6ec873 Deixar aqui os itens selecionados
+afab3d0dfed00458 Descartar os itens selecionados
+c5dc3dc4da9a1521 Escolha os itens que vai deixar aqui
+69e11fe954e4d3b2 Escolha os itens que vai descartar
+751c05162cf33103 Usar a quantidade escolhida de itens
+bdbb4e726fb9cfc9 Deixar aqui a quantidade escolhida de itens
+9214e91bd3c2f092 Descartar a quantidade escolhida de itens
+f1a2a4d215174af3 Comprar a quantidade escolhida de itens
+61114098370dae1e Vender a quantidade escolhida de itens
+c93ccc229fea8e47 Guardar a quantidade escolhida de itens
+e193faebd0adf3b5 Retirar a quantidade escolhida de itens
+014660b8480c88d3 Transpor a quantidade escolhida de itens
+542d5978f930a241 Escolha uma forma de ordenar
+a341fffa9bf3e699 Escolha um tópico para consultar
+e7b09f4a7632248e Confirmar as opções e continuar.
+fe55b2ac6e28f19d Restaurar as opções padrão.
+fb2cf8345f283504 Escolha um item
+f54398549dfa77a2 Escolha o espaço para equipar
+011a3928310cc4f3 Escolha o item para equipar
+a2ef9a62c11998f1 Ver o resumo do personagem
+9d0a5b69fbd833af Muda o movimento vertical da câmera.
+637af294da632183 Muda o movimento horizontal da câmera.
+77a99ec216bca75f Restaurar a câmera também restaura o eixo Y.
+8d16e85e2d0efc9c Define a velocidade da câmera.
+d25dd7631918ecd0 Passa a mira para outro alvo quando o atual morre.
+a3e5aaf2234bd467 Mira sozinho num inimigo próximo ao atacar sem travar a mira.
+a476c78c2c07957e Define se a câmera desvia sozinha das paredes.
+538e1a5e8896a943 Define os botões usados para saltar.
+54620e5184fbbd6c Permite mirar à mão com armas grandes mesmo com a mira travada.
+33a940cc396f9f3a Liga, desliga ou suaviza o sangue.
+f0967caab1aa8a31 Liga ou desliga as legendas do jogo.
+ca4f311f7cb0a95f Define como a interface aparece no jogo.
+1a5e7c655fd9b63a Define os efeitos cinematográficos dos ataques especiais.
+3086a86626fff879 Ajusta o volume da música.
+d7f9e5e0d3c7d99c Ajusta o volume dos efeitos sonoros.
+4aaa3bbfa690970e Ajusta o volume das vozes.
+2684a740e718e38b Ajusta o brilho da tela.
+77c0fd4da635702b Permite ou restringe o chat de voz.
+ba6557acf8bb613b Permite ou restringe sessões entre regiões.
+7a403ce3c7362627 Digite para encontrar jogadores com a mesma senha.
+679ebd2bd18176a2 Muda como os nomes dos jogadores aparecem.
+2796c05ced1a7ec3 Escolha começar o jogo em modo online ou offline
+933ff8381ceacd89 Restringe a visibilidade do seu sinal de invocação em outros mundos.
+4926b86b778668f4 Salvar o jogo e voltar ao menu inicial.
+3160bddc159931b9 Escolha a fogueira de destino. A brasa indica um Anfitrião das Brasas
+d0c17b9ff259bf5c Escolha o atributo que vai subir
+20631a1fb9dfdc7f Gastar almas e subir de nível
+d11ca597157fc98f Subir de nível sem gastar almas (só um nível)
+36418146c2f53431 Iniciar a redistribuição
+67a193be6c5d9739 Escolha a arma para reforçar
+47cec3894ddec416 Escolha a arma para infundir
+5b00a6b80560d340 Escolha a arma para criar
+f334fd54e8396884 Escolha o espaço de sintonia
+7ec5b0a2b32a70df Escolha o feitiço para sintonizar
+0b15445435fd8dde Escolha o item para reparar
+1c797c7e1501b498 Escolha o item para comprar
+4c2c9bd22792e09d Escolha o item para vender
+9543b0216037448c Consulta o rol de cavaleiros
+0f3afd7e0f545f6a Mostra as informações do cavaleiro
+392ff7b7381fed08 Escolha o item para transpor
+7ee0d4814ea7d19e Escolha o item para guardar no baú
+87d9b6581fec78b3 Escolha o item para tirar do baú
+d4b670a78d8e0bfb Escolha o gesto deste espaço
+0eeb98a1de39e43a Escolha o gesto para usar
+ae234d5e74570a8c Editar a mensagem.
+d146902241f86938 Mudar o gesto associado.
+f114d8170cc40fe2 Concluir a mensagem.
+8dc6efadcb359f2b Escolha o modelo.
+346ad146b56ac90d Escolha a categoria da palavra.
+40131ad1a6436fa5 Escolha a palavra.
+825a7fff90d87aa7 Escolha a conjunção.
+ddede6c7d6affbe9 Ver as suas mensagens.
+78cd4e794d7c3732 Ver as mensagens lidas há pouco.
+cf9792ab22b32412 Digite o nome
+c07115638d9158d2 Escolha o sexo
+42935afe81b65d46 Escolha a faixa de idade
+3dc1630ec4560e1b Escolha a classe
+325fcd46f05881b0 Escolha o presente fúnebre
+56417a0291f83a0e Personalizar a aparência
+4bbc39542d1a021e Finalizar o personagem
+0d28c19b66cf2ed7 Renascer com outra aparência
+2750c5d4ac2bbf27 Masculino\nO sexo não afeta as capacidades.
+c1969502e606413c Feminino\nO sexo não afeta as capacidades.
+407e9e2609aaf469 Jovem\nA idade só afeta a aparência, e não as capacidades.
+9cfb8cc3f1f968e1 Maduro\nA idade só afeta a aparência, e não as capacidades.
+574054f6c27f58bc Idoso\nA idade só afeta a aparência, e não as capacidades.
+e7e6d56b041a27b5 O rosto simples de um plebeu.\nTodos têm imperfeições, mas um plebeu\nsem defeitos é criatura bem rara.
+e4eb119e8ec57b3a O rosto de um guerreiro, como talhado em\npedra. Dizem, por brincadeira, que os do\nnorte já nascem velhos e castigados.
+25fe806986b419bd As feições de quem tem sangue nobre.\nOlhos azuis e cabelos claros, lembrança\nda antiga glória de Astora.
+f542e95ae981ef28 Rosto inteligente de traços finos,\nmotivo de troça por parecer um aprendiz.
+5b9afbd0dfcdb4f0 O rosto de um clérigo triste de Carim.\n"Noviço" é um termo um tanto pejorativo\npara os homens da Igreja.
+f474b3bbac5c85e1 Olhos e boca grandes dão a este rosto um\nar de alegria. É de Catarina, conhecida\npelo gosto de viver e de beber.
+afcf618e731b560c Um rosto incomum, de olhos estreitos e\nlábios finos. Há quem o louve como\na face de um verdadeiro dragão.
+2b1aa7fadfa9e5f1 Um rosto de deformação única. Ou só feio.\nO preconceito gera descontentes, e os\ndescontentes afluem ao Grande Pântano.
+f6fd4b765272fee5 Um rosto sem vida, quase de um Vazio.\nLondor é um reino de velhos e Vazios.
+884bd1a4e74b0f52 Os traços dos deuses antigos, como na\nlenda. Dizem que quem nasce assim está\nfadado a ser levado ao Vale Boreal.
+cf58a546ff65ed82 Rosto inteligente de traços finos, motivo de troça por parecer um aprendiz.
+f04118dea20f58d0 O rosto de uma clériga triste de Carim.\n"Noviça" é um termo um tanto pejorativo\npara as mulheres da Igreja.
+496f06c02e8e88b9 Um cavaleiro obscuro, de pouca fama, que\ntombou vagando pela terra. Resistente,\ngraças à vitalidade e à boa armadura.
+c668fe33d90523de Um mercenário, veterano dos campos de\nbatalha. A alta destreza lhe permite\nempunhar duas cimitarras com maestria.
+1359af3041ff0c1a Descendente dos guerreiros do norte,\nfamosos pelos músculos. Usa a força\npara brandir um pesado machado.
+466f981198b3f724 Um antigo arauto que partiu para concluir\numa missão. Empunha uma lança firme e usa\num suave milagre de cura.
+0885f136283e2ea0 Um ladrão comum e mísero desertor.\nEmpunha uma adaga, boa para golpes pelas\ncostas, e um arco militar.
+71c27392d0a78e6b Um assassino que persegue a presa das\nsombras. Prefere feitiçarias, além de espadas de estocada.
+ec1d9a3b94f2972c Um solitário que deixou a academia para\nseguir a própria pesquisa. Domina as\nfeitiçarias da alma com inteligência.
+866848b043479241 Um piromante de terra distante que manipula\nas chamas. Também luta bem de perto,\ncom um machado de mão.
+d5d86602d6ed3f74 Um clérigo viajante que tombou de\nexaustão. A alta fé lhe permite\nrealizar muitos milagres.
+1cef577a7d2551c9 Nu e de origem desconhecida.\nOu foi um tolo sem igual em vida, ou\nlhe tiraram tudo ao enterrá-lo.
+30370db1ef1d26ed Nenhum sinal de presente fúnebre.
+3857bca2ab26ec66 Anel com uma pequena joia vermelha.\nAumenta os PV máximos.
+2c3b506ed5f391ca Água benta morna e abençoada.\nRecupera todos os PV e cura males.
+4b080d230927aa0b Água benta pura e abençoada.\nRecupera todos os PF.
+6473a37510a80335 Bomba de fogo com uma pólvora negra especial.\nPresente grosseiro para os mortos.
+c3a2d08f6d327970 Um banquete maldoso de tortas de esterco.\nPara alguém tão detestável quanto elas.
+78522481fa06b7d7 Material para transformar armas em armas\nde fogo. Mais próprio para um guerreiro\ndo que belas bugigangas.
+e0a100952abcfd49 A alma sem soberano de alguém\nque dormia ao seu lado.\nUse para obter muitas almas.
+84e8b6ebd9c60644 Item de jogo online. Um só uso.\nTorne-se um espírito sombrio e invada outro mundo.
+9542edb6eaefe358 Ramo de uma jovem bétula branca, talvez\numa oferta de paz. Serve para se\ndisfarçar no ambiente, uma única vez.
+65add63a943502a7 Item fúnebre para dar sorte após a morte.\nAumenta muito a descoberta de itens\npor pouco tempo.
+abdc903d75534cbd Escolha o perfil para carregar.
+6371ce28445600ba Escolha o perfil para excluir.
+9fd5215549da861d Escolha a voz.
+81062da4fbe910e5 Escolha o físico.
+fa989820e1a1ab06 Ajustar o físico em detalhe.
+c832471826ea3cd8 Editar a cor de pele base.
+85254f156ff8a0fa Ajustar a cor da pele em detalhe.
+3f437bb3ce4a938e Escolha um rosto pronto.
+6398d279ae823ad6 Ajustar o rosto em detalhe.
+b4bfb7787e9a84cb Salvar as opções atuais como favorito.
+4ff03749af9df18c Carregar um favorito salvo.
+ffcaee31e7a72375 Editar o porte.
+1dfa0ead6e6d5fc9 Editar as feições do rosto.
+b5968656e20600a8 Editar o formato do rosto.
+bb2476a77b704780 Editar cabelo e pelos faciais.
+8975ade7968d5de4 Editar as pupilas.
+1d74c72a30fd54e8 Editar a tatuagem/marca.
+d199bedd01fd4759 Editar o equilíbrio do rosto.
+7c19b9bae3cf0df6 Editar a testa e a glabela.
+f5f4d5a40955c8ea Editar o arco da sobrancelha.
+f585ab44cd93117d Editar os olhos.
+00ff72f3ec6e0c05 Editar o dorso do nariz.
+c334786deb82122d Editar as narinas.
+265eed06e623c15c Editar as bochechas.
+c3152bcc05d83e11 Editar os lábios.
+7e850558813864bc Editar a boca.
+6a3b55d38368a5fb Editar o queixo.
+25d167f5a935f0eb Editar a mandíbula.
+83a10afb52950408 Editar a cor de cabelo/sobrancelha/barba.
+8ab3c263387f408e Escolha o penteado.
+9795c27832e746d0 Editar a cor do cabelo.
+9d1c496467b468cc Escolha o formato da sobrancelha.
+c44f351deec0ebda Editar a cor da sobrancelha.
+a4f09f16028408d3 Escolha o tipo de barba.
+ae77f4bd45b08cda Editar a cor da barba.
+183a9ca20cc5d28b Escolha o formato dos cílios.
+8bcf2a976c5c078d Editar a cor dos cílios.
+0a99867910982e06 Escolha o formato dos dois olhos.
+cb9260887b00d100 Editar a cor dos dois olhos.
+39f93a28f956203c Escolha o formato do olho direito.
+bcfe79efa456caeb Editar a cor da pupila direita.
+069c03481d7705c7 Escolha o formato do olho esquerdo.
+914c002ae5bf17d0 Editar a cor da pupila esquerda.
+21cb75c31a32d813 Escolha a tatuagem/marca.
+31f2203794981db5 Editar a cor da tatuagem/marca.
+49564454dc9355f9 Ajustar a posição da tatuagem/marca.
+a9b8b8f6f7720522 Escolha um rosto parecido com o atual.
+b8ead4504f011bb6 Editar a maquiagem
+d664b986a93e861b Escolha a musculatura
+ebd9f06fda8a41b2 Escolha a quantidade de pelos
+eb2575de931557d7 Voltar à aparência padrão.
+78756d9e0a47c54f Voz jovem.
+1afd2351be3eebf7 Voz madura.
+84738072f3e1d602 Voz idosa.
+2037e0505ea512fe Físico médio.
+9d3ee6cfdd0fe2a6 Físico magro.
+2da8dd497d0f8166 Físico muito magro.
+4affad591a6524af Físico musculoso.
+a363beb4faf9d476 Físico muito musculoso.\nCorpo largo.
+d37150af48305230 Físico musculoso,\ncom mais tronco.
+8e4000575cb0f04c Físico musculoso,\ncom mais pernas.
+13e4445f255c4790 Cabeça pequena para o corpo.
+460a6ed62142bce9 Cabeça grande para o corpo.\nDeve ter muito cérebro.
+8a12a7e86dc8a452 Porte médio.
+6481ceb4e418cc4b Porte musculoso.
+240d398d84d98437 Quantidade média de pelos.
+f1ded5e18108f84a Muitos pelos no corpo.
+c51c79e625a57ef5 Escolha um personagem.
+b42dba628f0a3bdd TENTAR DE NOVO
+0ce7e90b1779e614 CONTINUAR
+6cf90abfdf23751c VOLTAR AO TÍTULO
+2603735bb3e13c4b Faltam itens
+5bc249f2f071e162 Faltam itens ou almas
+14c935d64fca3872 Voltar às opções padrão.\nTudo bem?
+5b2317b8bd27e485 Restaurar todas as opções padrão.\nTudo bem?
+f788b8af3b4f2979 Deixar <?itemName?>.\nTudo bem?
+6f0fd0d231a54288 Descartar <?itemName?>.\nTudo bem?
+eb18d80c96da352f Deixar todos os itens selecionados.\nTudo bem?
+35109b48353808be Descartar todos os itens selecionados.\nTudo bem?
+561fbb26cbd203dc Isto passa do máximo de almas.\nAs almas que passarem serão perdidas.\nUsar mesmo assim?
+bd408abb089ccc47 Os atributos atuais não bastam para usar bem este item.
+b17b99ee9fa8bde2 Os atributos atuais não bastam para usar bem este item,\na não ser com as duas mãos.
+f01ed42241bccb79 Não é possível equipar: há um anel incompatível equipado.
+49c2619b3fb12658 Não é possível tirar o anel agora.
+0a68c6baa9a66138 Não é possível trocar o equipamento agora.
+a4e140110785ffdf Perder espaços de sintonia\nremove os feitiços que sobrarem.\nTudo bem?
+065b5f9c937e51ac Feitiços removidos.
+c7a7603704f5269c O anel se quebra ao ser tirado.\nTirar o anel?
+f771d09bda2c8a3c O equipamento se quebra ao ser tirado.\nTirar o equipamento?
+48f3be6b775b198d Salvar o jogo e voltar ao menu inicial?
+6b78983e73011262 Gastar <?demandSoul?> almas\ne subir de nível?
+a303f3359999fd97 Cancelar a subida de nível.\nTudo bem?
+4a544f1acf8df6d1 Escolha ao menos um atributo para subir.
+f2e789f5baac4fb3 Nível no máximo.\nNão é possível subir mais.
+9361c6fbad961851 Subir de nível?
+bf64100f6c984408 Você recebeu <?itemNum?> <?gdsparam@490?>.
+93ec61e029ed8353 Iniciar o renascimento?
+026d83f613039b6e Cancelar o renascimento.\nTudo bem?
+221846b0f5a6bb4f Redistribua os atributos até chegar ao nível original.
+226daeb9d9ecefb4 A magia será removida, pois há menos espaços de sintonia.\nSeguir com o renascimento?
+735d30c0f9a9a5d4 A magia que não cabia na sintonia foi removida.
+1e7c51867613b511 Reforçar <?itemNameBeforeForge?>\npara fazer <?itemNameAfterForge?>?
+32b469cbacc4eb69 Infundir <?itemNameBeforeForge?>\npara fazer <?itemNameAfterForge?>
+df8203f5b788a639 Reparar <?itemName?>\npor <?demandSoul?> almas.
+c5079753824c009b Comprar <?itemName?>\npor <?demandSoul?> almas?
+55698b86a439f5fe Os itens acima do máximo foram para o baú.
+95789e3599f18b7a Não é possível comprar.\nA quantidade passa do máximo que cabe\nno inventário e no baú.
+0f447df983833314 Estoque esgotado.\nNão é possível comprar mais.
+a6fd900f458e19e9 Vender <?itemName?>\npor <?sellSouls?> almas?
+2895d9c19b7aa22f Não é possível vender itens equipados.
+027040b20c6e3b5f Este item não pode ser vendido.
+5fb069c287877aef Falha ao obter o rol de cavaleiros.
+4fa7970170beaa0a Obtendo o rol de cavaleiros...
+50897c6998aed029 Obtendo as informações do cavaleiro...
+e687dc5d87020e44 Falha ao obter as informações do cavaleiro.
+d73a7403010cde57 Iniciar a divisão do Estus?
+0b76fa504e36bb44 Cancelar a divisão.\nTudo bem?
+80bc394258fc1216 Transpor <?itemName?>\npor <?demandSoul?> almas?
+3d79f47fc80bf121 Os itens transpostos acima do máximo foram para o baú.
+4ddd3e618bde76b2 Não é possível transpor.\nA quantidade produzida passa do máximo\nque cabe no inventário e no baú.
+001316a40c10bfe6 Não é possível guardar itens equipados.
+a112213c65198f88 O item escolhido não pode ir para o baú.
+60268bd728c8ba55 Não é possível guardar o item.\nO baú está cheio.
+eed57757cdda69c6 Não é possível retirar o item.\nO inventário está cheio.
+f72c7168ba23f734 Faltam espaços de sintonia.
+bc47ae3acc4a9345 Faltam espaços livres.
+e7561b8718d7474f Não é possível sintonizar feitiços repetidos.
+b030f7b6e13cbc59 Os atributos não bastam para usar este feitiço.
+10cc1bb4910dd30f Este feitiço não pode ser usado com o pacto atual.
+a39c4621bd04132b Excluir esta mensagem.\nTudo bem?
+575e923019d570ea Elogiar esta mensagem?
+e15c24a8db04ad89 Criticar esta mensagem?
+526860497c87166c A mensagem será escrita com o conteúdo atual.
+f03b0fe66cdd2b3a A mensagem em criação será apagada.\nTudo bem?
+7e5d31481ed5b7aa Excluir esta mensagem da lista?
+5e9ffa5d654b2ee6 Não foi possível pegar <?itemName?>:\ninventário ou baú no máximo.
+623e96eec96ba9a3 Não foi possível pegar todos: <?itemName?>.\nInventário ou baú no máximo.
+f44159986f2b3878 Alguns itens não puderam ser pegos, pois passariam\ndo máximo do inventário ou do baú.
+fccbb7e0856bb6d5 Cancelar a criação e voltar ao menu inicial?
+6c1e8382d80a73fb É preciso um nome.\n\nDigite um nome para concluir a edição.
+849d884cd9720237 Falha ao salvar as informações do personagem.
+db1b6c81ab346151 Voltar toda a aparência ao padrão?
+ca8fc59ac8657459 As mudanças serão descartadas.\nTudo bem?
+f8fd66ca58d14a9d O nome escolhido tem linguagem imprópria\ne não pode ser usado.\n\nDigite outro nome.
+34eaba546bd48b78 Mudar o sexo desfaz algumas mudanças.\n\nTudo bem?
+d6573e7150e22400 Cancelar as mudanças de aparência e o renascimento?
+b62d0e1476c78be4 Concluir as mudanças de aparência e seguir com o renascimento?
+1f55e7217ecb5849 Descartar as mudanças de aparência e voltar ao que era?
+0c5a9c6d82dbf096 Descartar as mudanças e voltar à página anterior?
+21a3f596e1937fb2 Começar com o perfil escolhido?
+338900ad06008326 Excluir o perfil escolhido e começar um novo jogo?
+8d8d6cd34e3d64ee Excluir o perfil escolhido?
+b485f1787e696f12 Salvar as opções atuais como favorito?
+383cfa328ac52e5d Substituir este favorito pelas opções atuais?
+11399d0c62834ff7 Descartar as mudanças e carregar o favorito?
+2968e5bc4dfc91a0 Não é possível carregar o porte do outro sexo.
+03020a378c284a01 Excluir o favorito escolhido?
+eb6b29b4a4c97ca0 Nenhum favorito salvo.
+4540248f5582cf5c Começar a jornada <?nextLoopCount?> no estado atual?\nA jornada <?nextLoopCount?> pode ser iniciada na\nfogueira do santuário, se não quiser começar agora.
+07fe32d2397028b4 Mandar este fantasma de volta ao mundo dele?
+425700eb686e068f Não há fantasma para mandar para casa.
+e73ec3f7b25daaeb As sessões multijogador terminaram de forma irregular muitas vezes,\ne a ligação entre os mundos foi cortada.\nSó um Diadema do Caminho Branco pode restaurá-la.
+6915a13a6ffa4bd0 Nenhum comando por algum tempo.\nVocê voltou ao seu mundo.
+9c022b4c5f8ed131 Começar o jogo com o personagem escolhido.\nTudo bem?
+81dcd6f9b87f8470 Voltar ao menu inicial?
+0a1f5f720210ce74 DADOS SALVOS
+9f95f1dd94a87f20 Define a força da vibração do controle sem fio DUALSHOCK®4.
+37bd4ea1f51a1eec Você saiu da PlayStation™Network.\nVoltando ao menu inicial.
+cb56e2dfe5352bb9 Sua assinatura do PlayStation®Plus expirou.\nVoltando ao menu inicial.
+a62da5a945b1e0b7 ID online
+3bb233a3c61ef919 Algumas funções estão restritas pelo controle parental.
+b54bc6374667ab1b Controle sem fio DUALSHOCK®4
+4e9a01b90397f134 Andamento da instalação
+eafd88265e28aee8 Comprar conteúdo adicional
+840bd7da299550fe A versão do jogo é diferente da versão dos dados salvos.\nSaia do jogo e entre na PlayStation™Network para\natualizar DARK SOULS Ⅲ para a versão mais recente.
+9a0fd26b30ecde1c Não é possível carregar este perfil, pois ele é de\numa versão mais nova do que a do jogo instalado.\nSaia do jogo e entre na PlayStation™Network para\natualizar DARK SOULS Ⅲ para a versão mais recente.
+204369024d3d450f Instalação do jogo incompleta.\nNão é possível carregar o perfil.
+c1f56db9161a32c7 Buscando dados no servidor de DARK SOULS III...
+84de6a72e35adadd Salvando dados no servidor de DARK SOULS III...
+ac8771a698368ba7 Começando o jogo em modo offline.\n\nPara usar as funções online, confira se\na conexão está bem configurada e\nescolha "Entrar" no menu inicial.
+84ec7b2c11bdd846 Você não está conectado à PlayStation™Network.\nEntre nela para começar em modo online.
+5530e2e2c1a94c7e Falha ao verificar a conexão.
+a1e2e0c8862e7ab9 Modo online indisponível por restrição de idade.
+960c469ca0e1a4c1 Há uma nova versão do software do sistema.\nPara começar em modo online, atualize o sistema.
+b65f4190a9ffc4bf Há uma atualização do jogo.\nPara começar em modo online,\nsaia do jogo e entre na PlayStation™Network para\natualizar DARK SOULS Ⅲ para a versão mais recente.
+196536e813fb6c6f Falha ao verificar as funções de rede.
+5fae095ddf394ec1 Falha ao obter as informações do controle parental.
+d12586892065b823 Você está offline.
+ff33864a0b8cadc5 Falha ao verificar o estado online.
+797d245d1c2344a3 Ocorreu um erro de rede.\nEscolha "OK" para tentar de novo.
+19f439895e2d5aa7 Sua conta da Sony Entertainment Network está impedida de\nacessar os serviços do servidor de DARK SOULS Ⅲ.
+8e95c8480744df93 Não foi possível verificar o PlayStation®Plus da sua conta.
+5405106aa7d1a05c Falha ao verificar a sua assinatura do PlayStation®Plus.\n\nAperte "OK" para verificar de novo.\n\nAperte "Cancelar" para continuar sem o PlayStation®Plus.\n\nSem a assinatura, o jogo começa em modo offline.
+1443c894a0e6b468 Ainda não foi possível verificar o PlayStation®Plus da sua conta.\nComeçando o jogo em modo offline.
+9de183576b8857dd Falha ao preparar o personagem para o modo online.\n\nEscolha "OK" para tentar de novo.
+20556b337055973a Buscando os ajustes mais recentes...
+513d91acd17fc6a3 Falha ao buscar os ajustes mais recentes.\nEscolha "OK" para tentar de novo.\n\nEscolha "Cancelar" para começar em modo offline.
+b69ce86da5d8e432 Buscando os ajustes mais recentes...\nAperte "Cancelar" para continuar sem eles.
+26abfbfca0c41589 Atualizando informações de troféus...
+8971467568f05f3b Escolha o tipo de partida
+7ebe460811acf89f Escolha o local da partida
+d2122e5c68c81ec2 Edita a senha da Partida dos Mortos-vivos. Só reúne quem usa a mesma senha.
+5cd4eafe3d842465 Entrar numa Partida dos Mortos-vivos e procurar oponentes
+dcbe74dfc892cd17 Cancelar a busca
+6eccf222a13ac7e8 Entrar na Partida dos Mortos-vivos com as opções atuais?
+f15b24a602fdc006 Busca cancelada
+667b8b8d0b8d3e96 A busca foi cancelada
+0b18a7d6e5bd5368 Cancelar a busca?
+64062b9e7269348a A busca falhou
+034923848a231462 A busca falhou.\nNão foi possível criar a sessão.
+37f112ef0a8df48c A busca falhou.\nNão foi possível entrar na sessão.
+c7997a16d66de18f Falha ao registrar o resultado da partida.\n\nPara tentar de novo, escolha SIM.\n\nPara continuar sem registrar, escolha NÃO.
+06745ead067d71a1 Você não tem a licença deste conteúdo adicional.\nVoltando ao menu inicial.
+5ee86369f5c15ec1 O conteúdo adicional não foi carregado direito.\nEle não pode ser usado no jogo.
+bba1da3843b51b71 Um novo conteúdo adicional foi instalado.\nVolte ao menu inicial para usá-lo.\nEscolha "OK" para voltar ao menu inicial.
+8684104cc6eb9879 Nas partidas em equipe, escolhe a equipe. Disponível quando a senha vale para "Todos".
+7d9c7bd666743846 Nas partidas em equipe, define se a mesma senha vale para as duas equipes ou só para uma. Disponível com senha em uso.
+c71ed812ce69baa1 Depois de 30 itens, cada item novo ocupa o lugar do mais antigo. Colocar mesmo assim?
+4e8b51b4353f304a Faltaram combatentes na equipe aliada, e a busca foi cancelada
+62e5d7c16405fba7 Disponível nas partidas em equipe quando a senha vale para "Todos"
+ee2abf89b14b6817 Disponível nas partidas em equipe com senha em uso

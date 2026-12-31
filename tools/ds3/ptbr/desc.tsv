@@ -1,0 +1,531 @@
+b37b88fd437a8d8f Inventário
+7a57592e3e4a501f Equipamento
+2ac4fad3b0777639 Estado
+0cdd0f70369a0ed5 Opções
+37476b6d5040fb90 Sistema
+97b31c2fc5667834 Brilho
+c5e32a547ca344ac Largar
+ae992732440717bd Mudar a ordem
+f8cc8efe5ff694a6 Restaurar a ordem
+6fefa962bb74fe83 Usar item
+7eab22d5fdc2232e Armadura
+f74971ce06810d85 Cabeça
+96be3487079dc964 Peito
+dbaeecec41947555 Mãos
+47a43dc0fedb1598 Pernas
+cae78567eb34e54c Armas
+c7b629ed61ca7d96 Mão direita
+0768cd9d6c59249d Mão esquerda
+fe3a2ca53be67e04 Flecha
+7d49b1f62c0bcc68 Virote
+cba9276c6a9d4377 Anel
+9444b32297ee235c Item de uso
+d54528323f8f00b9 Controles
+16fdd139febf7be6 Eixo X
+c500ffcdc59d2e77 Eixo Y
+408a67f5b37425d3 Velocidade da câmera
+d35d3ed159841a3f Vibração
+b499f7e84304c57f Troca automática de alvo
+947f1f6896466366 Câmera desvia das paredes
+aba7a8b43e6b0797 Exibição
+7147ff810704696c Mostrar sangue
+23e88b2c4e2388e2 Legendas
+c4dd24887689ec04 Interface
+9bd0d53137a6b9f0 Ajuste o brilho até a chama
+8c54f909d72ec222 aparecer e o dragão sumir
+c7c5e32d301b996e Som
+d1e6924ab0835ec4 Música
+07d5621c5f6a3ca5 Efeitos
+6a5ac76068a533bb Voz
+69cc6f23fd9e4e66 Entrar no placar
+57ab29ab025919b5 Restaurar
+6ac7f0bed97fc9d4 SIM
+8e8b08af6b77376a NÃO
+026f97dcfff76d96 Normal
+fac91fc609b97f35 Invertido
+d0b44d4793f16191 Suave
+2ce61296bfcede7a Sair do jogo
+cca924c522a38a9b Chamar
+45c4c4f8d4337c2a Apontar à frente
+1b07fb1bc57f1b58 Hurra!
+5a21e47e21a0fbff Reverência
+3adb74b08003b539 Alegria
+becc050d156d5496 Dar de ombros
+80f3906b3ddf4c10 Acenar
+e1112a5753662998 Louvar o Sol
+187f696ba115c974 Apontar para cima
+63634c4fc9a1fb4b Apontar para baixo
+7cb20ecab5cd9b2b Olhar o céu
+967ed713c85fc98a Ora! O que é!
+f5896a1e133bb800 Prostração
+cbd048c85238b7cd Reverência formal
+e0a441286146f460 Oração
+205e1acb46ca53b9 Menu de gestos
+4e5b2fa5bb0399a2 Menu do mapa
+9537f4ffcdd7707f Mandar o fantasma para casa
+54bfb2e1c59267aa <?conclusion?>:OK　<?cancel?>:CANCELAR
+b981bf7a88c47573 CANCELAR
+f1794a1a77a154a2 SIM
+0ca896c731526a4c NÃO
+4a95f8d7dc041fed PV
+ed7316d507455114 APERTE START
+bf28477cb5ad97df NOVO JOGO
+889402046cda259d CARREGAR JOGO
+ed85dd20b7395075 Aceitar
+91a31990e62b5a4b Não aceitar
+f69db6e52f9776fb Largar item.\nEscolha a quantidade.
+9af2e7da10337e94 Restaurar a ordem dos itens?
+0afafde81490dc71 Largar item
+63fe59208f98ebda Não é possível equipar anéis repetidos
+c6fa83be8faf40c1 Perder espaços de sintonia fará <?removeMagic?> ser removido
+e11c6891464258aa Falta força para usar esta arma com uma mão.\nSegure com as duas para usar bem.
+9347b08efe69df40 Os atributos atuais não bastam para usar bem esta arma
+a4d6ce5247a93333 Este anel se quebra ao ser tirado.\nEquipar este anel?
+cb46ef5e7ad19718 Este anel se quebra ao ser tirado.\nTirar este anel?
+dd472b4759bbbf91 Restaura todas as opções padrão
+721f895aac7c48ed Cancelar as mudanças e sair
+cb930c2141475920 Excluir a mensagem.
+34f8fb02cbd8ed5c Quer mesmo sair do jogo?
+a138723d65d70cb1 Restaurar a ordem dos gestos
+2f4c093a7bd534bd Alguns jogadores não foram avaliados
+e17e25c40dc6a3fd Você obteve <?getSoulNum?> almas
+6024dca948485460 Viajar para a fogueira escolhida
+343453d35825e2f2 Nenhuma fogueira disponível para viajar
+d1b79073a6a22161 Você está ligado ao Pacto <?pcOath?>
+1e867fb7de8bb13a Abandonar e entrar no Pacto <?pcOath?>?
+6f02d0166ce56bd8 Restaurar a sua humanidade?
+1696be3d9b6b1368 Oferecer a sua humanidade?
+a7c08a40778376a6 Mandar este fantasma para casa?
+adcb48e6b3369b0d Nenhum fantasma para mandar para casa
+aad6298cfe239e90 Não é possível usar a acusação
+e4bcdab48583b0dd Avaliar esta mensagem?
+53cd871912e64970 Confirmar o reforço
+4da8bab180ec3f8f O reforço será cancelado.\nTudo bem?
+8b0db2e76961d1ac Desfazer o reforço.\nTudo bem?
+bfc7482b17c7ce9b Trocar por humanidade
+853b0f9eded52c46 A troca será cancelada.\nTudo bem?
+36e0fbfa12e40e38 Os parâmetros serão restaurados.\nTudo bem?
+740655dcb977d9d0 Já sintonizado
+71e686d0d8d7783a Faltam espaços de sintonia
+13fecfd3c148cfc1 Nenhuma magia para sintonizar
+f56306fde56a1dfe Os atributos não bastam para esta magia
+215de7e0b8ec1db0 Pacto errado para esta magia
+242bf3370aca5f5b Não é possível guardar mais itens
+1426d34fa662146c Não é possível levar mais itens
+d82a0ec3a55ea8fc Comprar por <?demandSoul?> almas?
+03c6023f71b6af83 O seu estoque deste\nitem está no máximo
+f70995656d655cc2 Nenhum item para comprar
+a890210d6a176776 Escolha quanto alimentar.\nAlmas ganhas: <?sellSouls?>
+fff237d760719cbd Este item não serve de alimento
+3fbaf661806dde73 Nenhum item para alimentar
+eeae96caf2a590db Dar este item como alimento?
+f54d3e7a4ca70d9a Reparar por <?demandSoul?> almas?
+8c433e10b1f01f95 Nenhum equipamento precisa de reparo
+ad9f1a6b1ca8ab29 Não é possível reparar armas de cristal
+0f7314c822db035c Reforçar <?itemNameBeforeForge?>\npara fazer <?itemNameAfterForge?>?
+35b3a7f8bbdd7e30 Faltam materiais
+b09e5842cb695821 Nenhuma arma para reforçar
+6c95657d806830e7 Desfazer a ascensão?\nOs materiais usados serão perdidos.
+685832552b2b7ab6 Não é possível reforçar esta arma.\nO reforço passaria do limite do inventário.
+0f70c7c0d47c0d17 Não é possível restaurar armas de cristal
+236eb38884965f04 Nenhuma armadura para reforçar
+6fda664df88e237f Nenhuma arma para ascender
+c2d986cbc2442118 Ascender <?itemNameBeforeForge?>\npara <?itemNameAfterForge?>?
+d2cd87e9446908a7 Não é possível reforçar esta armadura.\nO reforço passaria do limite do inventário.
+12fd5716c24295b2 Não é possível ascender esta armadura.\nA ascensão passaria do limite do inventário.
+4dd7451878ef0ef1 <?itemNameBeforeForge?>\nreforçado: agora é <?itemNameAfterForge?>.
+2acf06953d6493eb <?itemNameBeforeForge?>\nrestaurado: agora é <?itemNameAfterForge?>.
+a09817ba560acd28 <?itemNameBeforeForge?>\nascendido: agora é <?itemNameAfterForge?>.
+1a56752995feb892 Cancelar a criação e voltar à tela de título?
+c448a1028fc893ca É preciso um nome de personagem
+04242473a11ce54b Digite o nome do personagem
+aaeb7a220f7a3ce6 Começar o jogo com este personagem?
+3269692adec9b178 Cancelar a criação e voltar\nà tela de título?
+cacca17c83936852 Mudar o sexo faz perder\no rosto editado.\nMudar o sexo?
+96192f267ecaaf3c Deixar esta mensagem?
+b33da512611664e3 Deixar uma mensagem?
+ca0aa7115b44e4ff Apagar esta mensagem?
+05e7debd28d3e4d0 <?selectLR?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Fechar
+4b4ddff73356efc2 <?selectAll?>:Escolher　<?conclusion?>:Confirmar　<?cancel?>:Fechar　<?commando?>:Mudar exibição　<?viewChange?>:Mudar estado　<?HelpMenu?>
+b5b900114f5ed704 <?selectAll?>:Escolher　<?conclusion?>:Menu do item　<?cancel?>:Fechar　<?commando?>:Mudar exibição　<?viewChange?>:Mudar estado　<?HelpMenu?>
+60c7d6f5bd52a39a <?selectUD?>:Escolher　<?conclusion?>:Confirmar　<?cancel?>:Cancelar　<?viewChange?>:Mudar estado
+61765441ceb7ea07 <?selectUD?>:Escolher　<?conclusion?>:Confirmar　<?cancel?>:Fechar
+e4d49b34be06d23c <?selectAll?>:Escolher　<?conclusion?>:Confirmar　<?cancel?>:Fechar　<?commando?>:Tirar item　<?viewChange?>:Mudar estado
+2ea9a888165b9a87 <?selectUD?>:Escolher　<?conclusion?>:Equipar　<?cancel?>:Voltar　<?commando?>:Mudar exibição　<?viewChange?>:Mudar estado
+012220c1799587b1 <?viewChange?>:Mudar exibição <?cancel?>:Fechar <?slectMenuSwitch?>:Explicação
+94578fa871569421 <?selectUD?>:Escolher <?selectLR?>:Mudar <?cancel?>:Voltar
+ed71a48e9559dcea <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar
+f6608f10582b1c30 <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar
+34a2dbb75e9570eb <?selectUD?>:Escolher　<?selectLR?>:Mudar　<?cancel?>:Voltar
+a7c12ddf52a17126 <?selectUD?>:Escolher　<?conclusion?>:Excluir　<?cancel?>:Fechar
+0f283f15ab33c6e7 <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Fechar
+103ea97892fa8a73 <?selectLR?>:Escolher <?conclusion?>:Confirmar <?viewChange?>:Trocar <?cancel?>:Fechar
+228107d825fccbec <?viewChange?>:Alternar
+ffe8670e1455f988 <?conclusion?>:Fechar
+319d33d796aa0c37 <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Cancelar
+25b1821532bc3d62 <?cancel?>:Fechar　<?viewChange?>:Mudar exibição
+987d0f915f712bc4 <?selectAll?>:Escolher <?cancel?>:Fechar
+6a74fe9c6d541cc2 <?slectMenuSwitch?>:Explicação
+a40dab499472595d <?selectUD?>:Escolher <?selectLR?>:Mudar <?conclusion?>:Confirmar <?cancel?>:Sair <?viewChange?>:Restaurar <?slectMenuSwitch?>:Explicação
+408ec8c0aab80e58 <?selectLR?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Cancelar
+294888ca41da309b <?selectLR?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Fechar <?commando?>:Remover <?viewChange?>:Mudar estado
+048723085c268700 <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Fechar <?commando?>:Mudar exibição <?viewChange?>:Mudar estado\n
+83d1b33f188f2474 <?selectAll?>:Escolher <?conclusion?>:Comprar <?cancel?>:Fechar <?commando?>:Mudar exibição
+4393683d07ee7b3d <?selectAll?>:Escolher <?conclusion?>:Alimentar <?cancel?>:Fechar <?commando?>:Mudar exibição
+701c4fdd4292c30f <?selectAll?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Fechar <?commando?>:Mudar exibição
+7f049dde5543df4a <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar <?commando?>:Mudar exibição
+54159cca0bf4b392 <?selectAll?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar <?commando?>:Mudar exibição
+00a942d83f495e60 <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar <?viewChange?>:Mudar exibição <?commando?>:Excluir
+89437d4329c96a11 <?conclusion?>:Confirmar <?cancel?>:Voltar <?viewChange?>:Mudar exibição <?commando?>:Excluir
+d7bbf4301e74d5d3 <?selectAll?>:Escolher <?conclusion?>:Editar <?cancel?>:Voltar <?spin?>:Girar
+1ce0467fef8f4ea7 <?selectAll?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar <?spin?>:Girar
+2b3ded92d76a83c0 <?selectUD?>:Escolher <?selectLR?>:Mudar item <?cancel?>:Voltar <?spin?>:Girar rosto
+3451ea200543d951 <?selectUD?>:Escolher <?conclusion?>:Executar <?cancel?>:Voltar <?spin?>:Girar rosto
+69915eb6f4079dde <?selectUD?>:Escolher <?selectLR?>:Mudar valor <?cancel?>:Voltar <?spin?>:Girar rosto
+48e810086984ad76 <?selectUD?>:Escolher <?conclusion?>:Selecionar <?cancel?>:Voltar <?spin?>:Girar rosto
+a851d37cf655b4d6 <?selectUD?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Voltar <?spin?>:Girar rosto
+27c5b72b95240402 <?selectLR?>:Mudar categoria <?cancel?>:Voltar <?spin?>:Girar rosto
+15f54ef09c9cfe39 <?selectUD?>:Escolher <?selectLR?>:Mudar atributo <?cancel?>:Voltar <?spin?>:Girar rosto
+54de797634165fe8 <?selectAll?>:Escolher <?conclusion?>:Confirmar <?cancel?>:Fechar <?commando?>:Mudar exibição <?categoryChangeL?><?categoryChangeR?>:Mudar <?shortCutL?>:Tirar tudo do baú <?shortCutR?>:Guardar tudo no baú
+08c4220a88b3ba4c <?selectUD?>:Escolher　<?selectLR?>:Mudar <?cancel?>:Voltar <?commando?>:Mudar exibição <?shortCutL?>:Tirar tudo do baú <?shortCutR?>:Guardar tudo no baú
+fc55eb361d5be292 <?selectUD?>:Escolher　<?selectLR?>:Mudar　<?conclusion?>:Confirmar <?cancel?>:Sair <?viewChange?>:Restaurar
+db163a1981c3b117 <?selectUD?>:Escolher　<?conclusion?>:Confirmar　<?cancel?>:Cancelar
+73af6a32fe5f500a <?cancel?>：Fechar <?categoryChangeL?><?categoryChangeR?>：Mudar nível
+981512a41eb4fa4d Anel de Havel
+ca18e097ad0a65b5 Anel da Pedra-lágrima Vermelha
+baf98a29828da0cc Anel do Pacto da Lâmina da Lua Negra
+b9792d8418e417a3 Anel do Pacto do Gato
+b4b85fd64e07e9af Anel de Clorântia
+e3cf821e845550fb Anel da Placa de Pedra do Fogo
+666946f25e71c184 Anel da Placa de Pedra do Trovão
+e95f73e41ad310fe Anel da Placa de Pedra dos Feitiços
+fcc5f1f5a520e2fb Anel da Placa de Pedra Salpicada
+667cfdf3972c961f Anel da Mordida Sangrenta
+96d8cb7b2b5ea0e1 Anel da Mordida Venenosa
+059ce21e4647ec46 Anel do Ser Minúsculo
+2e5c7a81d5c24def Anel da Mordida Maldita
+ddf9162dd0522117 Anel da Sessão Branca
+281f9f6bdf3ef3ba Anel do Brasão do Dragão que Ruge
+83f95607816cc291 Anel da Coroa do Crepúsculo
+7656d7cf68e4c92d Anel do Vespão
+2aa45a24f5091f72 Anel do Gavião
+1dc437e43d0733e6 Anel da Proteção de Aço
+d01b077ffd41c98e Anel da Serpente de Ouro Cobiçosa
+106d25b523013ff1 Anel da Serpente de Prata Cobiçosa
+c75aac8f37e39f2f Anel do Brasão do Dragão que Dorme
+01dce2449f1bbcc0 Anel da Névoa
+7874246d4c88bd24 Anel de Ferro Enferrujado
+708286aa3f96859d Anel do Sacrifício
+361bbefea67716a1 Raro Anel do Sacrifício
+d269cfdb74ed3ba3 Anel de Veios Escuros
+971eb4e1ed4ee7bc Anel da Princesa do Sol
+0c3a968dcdb1dc1b Anel da Condenação
+6733a97535e0b66f Anel dos Fantasmas Cegos
+21c5a70195dbb05d Anel da Velha Bruxa
+eb3bc3943679713f Pacto de Artorias
+903490980e863d54 Anel Laranja Chamuscado
+f6b7d306701a4b81 Anel do Deslocamento
+de17b711052c2c5e Anel do Brasão do Dragão que Perdura
+21c7c6317cc42510 Anel do Mau-olhado
+d4fccade92a0c3e2 Anel do Favor e da Proteção
+c4c9b1ed52df82f9 Anel do Leão
+f114471a49b07fa4 Anel de Veios do Oriente
+1c064025f490f9c5 Anel do Lobo
+74ed54b325d613f0 Anel da Pedra-lágrima Azul
+674431fc3cf664d8 Anel do Primogênito do Sol
+64287d6d223e7187 Anel da Sessão da Lua Negra
+25b452b8367efb3b Anel da Vida+1
+25aa20b8367651c0 Anel da Vida+2
+25ad86b8367934e9 Anel da Vida+3
+d7786a1f40f27997 Anel de Clorântia
+889cda5e36da1935 Anel de Clorântia+1
+88a0405e36dcfc5e Anel de Clorântia+2
+0ba55e4867b3d17f Anel de Havel+1
+0b9b2c4867ab2804 Anel de Havel+2
+fa9be894750767ba Anel do Favor
+4aec9be2dfb7aa48 Anel do Favor+1
+4af6cde2dfc053c3 Anel do Favor+2
+dc5ca76472bb3284 Anel da Proteção de Aço+1
+dc66d96472c3dbff Anel da Proteção de Aço+2
+2d2d37c736ec9b89 Anel da Placa de Pedra do Fogo+1
+2d309dc736ef7eb2 Anel da Placa de Pedra do Fogo+2
+a5d84cb8ec6deca6 Anel da Placa de Pedra do Trovão+1
+a5d4e6b8ec6b097d Anel da Placa de Pedra do Trovão+2
+0c6f3b50e0a9cb51 Anel da Placa de Pedra da Magia
+c396651e0e6952f3 Anel da Placa de Pedra da Magia+1
+c38c331e0e60a978 Anel da Placa de Pedra da Magia+2
+9a4bc59edfccb68c Anel da Placa de Pedra das Trevas
+f3ac194d031b9dbe Anel da Placa de Pedra das Trevas+1
+f3a8b34d0318ba95 Anel da Placa de Pedra das Trevas+2
+17e749e783724d89 Anel da Placa de Pedra Salpicada+1
+e8d3684def84592d Anel da Mordida Sangrenta+1
+91c5fd8834b08023 Anel da Mordida Venenosa+1
+1cd6d69021ad7ca1 Anel da Mordida na Carne
+e47f036f9f7bf7e3 Anel da Mordida na Carne+1
+6163073ebd102bd7 Anel de Veios de Madeira
+b44a3660b9d30f75 Anel de Veios de Madeira+1
+b44d9c60b9d5f29e Anel de Veios de Madeira+2
+0f2f445d087dd497 Anel do Erudito
+df3a7c35a98a260b Anel da Sacerdotisa
+6fc40883b01f6d87 Anel do Lobo+1
+6fb9d683b016c40c Anel do Lobo+2
+2e7031547fc675bc Anel do Jovem Dragão
+6793b27c3a7cfd82 Anel do Grande Pântano
+3def1641688c61ea Anel da Bruxa
+06de45c092132ed8 Anel de Morne
+77511da6c6fe7760 Anel do Primogênito do Sol
+bffd932ce0569f6c Anel do Brasão do Dragão que Perdura+1
+c007c52ce05f48e7 Anel do Brasão do Dragão que Perdura+2
+9a3654321cabae1f Anel do Sábio
+2c064120da20f12d Anel do Sábio+1
+2c09a720da23d456 Anel do Sábio+2
+cd3bcd50f1980c42 Anel do Santo
+692bbba207b90383 Anel Profundo
+d8fdb2d9b2adcf60 Anel da Lua Negra
+c8d628feef504cbc Anel da Serpente de Ouro Cobiçosa+1
+c8e05afeef58f637 Anel da Serpente de Ouro Cobiçosa+2
+cd6788d3328ff313 Anel da Serpente de Prata Cobiçosa+1
+cd5d56d332874998 Anel da Serpente de Prata Cobiçosa+2
+5e5b7559343e3fb4 Anel da Princesa do Sol
+0395a1b9152a2636 Anel do Gato de Prata
+d43cf9d114ea0ec2 Anel da Caveira
+5874ea8a62263f15 Falso Anel Branco
+b85007158dd19b3e Anel de Leite de Carthus
+e7a5767bba876ea4 Anel do Cavaleiro
+f4f93ce45f0bd0eb Anel do Caçador
+d2f0b56d929de45c Anel do Matador de Cavaleiros
+8d8265f46e09927b Anel da Garra Mágica
+1d140838c475b34a Anel da Garra de Raio
+0090f6887c9e9dd2 Anel da Garra de Fogo
+57e4c73eedb13e86 Anel da Garra Sombria
+6579c51fb1e03b35 Anel da Ave Funesta
+822d4dac0dfa5e48 Anel de Flynn
+011e3187c20b0852 Corrente do Prisioneiro
+a92c1d94834e460e Falso Anel Sombrio
+3f567e00c2225400 Anel de Yorgh
+bc087513f23e2575 Anel do Obscurecer
+2ef89a9d3d19ef92 Anel do Mau-olhado+1
+2ef5349d3d170c69 Anel do Mau-olhado+2
+9cd7e14cb376a579 Anel da Calamidade
+5b411ff6fb7b5a91 Anel de Farron
+52686940afb1f8b4 Rubi de Aldrich
+96b58653116f42f4 Safira de Aldrich
+69fc1403f8063124 Anel da Espada de Lloyd
+ec7b719eb4f5c286 Anel do Escudo de Lloyd
+9c4cf65a28291f6b Anel do Esconderijo
+6ec2e771b009c8a3 Anel de Estus
+05009c3848d0d862 Anel de Estus Cinzento
+3e4040fe43fbca52 Anel da Ferradura
+158a55de7043a8d7 Anel de Sangue de Carthus
+8ec7487576cd243f Anel da Inversão
+ca8f9cae56032ba4 Olho Direito do Pontífice
+7dcbc8a76a4dd47a Anel da Firmeza Constante
+35dc8343221a98b2 Anel da Energia Constante
+bef4e44fb421f4f1 Anel da Magia Constante
+1ecddc70f5c493a7 Olho Esquerdo do Pontífice
+eabac532109cef28 Anel da Essência Constante
+1dca1c1357f04ca7 Anel da Força Constante
+1c707846544af079 Anel da Fortuna Constante
+cfa30b7df1750d0e Anel de Escama de Dragão
+3b7cfccbaa3ccb50 Escudo Mágico Forte
+6acdff3534dee77b Silêncio
+59c5b234c9b9e765 Controle de Queda
+304d88f88502abbd Resistir à Maldição
+6f09b46d4fb527af Remédio
+1f95a086571150a3 Dardo da Alma
+3e18c2181a482e1b Grande Bola de Fogo
+1b9b8ed68055f0a3 Tormenta de Fogo
+8c41992a2ff6cb50 Encanto dos Mortos-vivos
+6fd4f2fafd8b6495 Grande Bola de Fogo do Caos
+37378d445860bcdd Açoite de Fogo do Caos
+55038e296a2d6edd Trecho da Grande Cura
+3984af48d7505357 Dança das Espadas do Lorde dos Túmulos
+650126b7bc0eb552 Dança das Espadas Grandes do Lorde dos Túmulos
+adf474ed6940f01e Negação
+9b9ac237e258381d Justiça Cármica
+7542492d9318b577 Caminhada Tranquila da Paz
+53793f1e0375be0d Lâmina da Luz Solar
+b096ae01d5fa962f Aumenta a carga máxima de equipamento
+c6debba08f8ebb54 Aumenta o ataque com poucos PV
+f59035fd6073c2f1 Atende à invocação de Gwyndolin, o Sol Negro
+5afae818a5cc0917 Atende à invocação de Alvina
+4cfb6c9e5bcaf632 Acelera a recuperação de energia
+6d7683ad6249f5ec Aumenta a defesa contra fogo
+d6a8f9cf731ef8b4 Aumenta a defesa contra raio
+b9218c80055356a5 Aumenta a defesa contra magia
+cd89f32dca0fa490 Aumenta um pouco a defesa contra magia, fogo e raio
+fd8beb7c213905c2 Aumenta a resistência a sangramento
+a5c82f3f45029b84 Aumenta a resistência a veneno
+b562e838a17c64ef Aumenta um pouco os PV
+1cd141ed2d11628a Aumenta a resistência à maldição
+7b61d1cff415294b Dá mais espaços de sintonia
+d6df97223ab52760 Fortalece feitiçarias
+faa88f0d6d2d4bdd Dá mais usos de feitiçaria, mas reduz os PV à metade
+43795c75eb6edd03 Fortalece ataques críticos
+ffe37e896b33c51d Aumenta o alcance dos arcos
+7692e0a411e213b4 Aumenta a defesa contra ataques físicos
+8f92831d2f988974 Aumenta a descoberta de itens
+78c512e83964935a Dá mais almas por inimigo morto
+cd6573444a1a703a Quem usa não faz nenhum ruído
+10310b0b8f1d5518 Reduz a presença para evitar ser visto
+6a58bb5542f7718b Melhora o equilíbrio em terreno ruim
+047d90620134a47c Nada se perde ao morrer, mas o anel se quebra
+408c7e9af867ae80 Ao morrer nada se perde; anula maldição e se quebra
+89a5952788388463 Muda o rolamento
+b0092d9255f4a243 Fortalece os milagres
+69c990ef4de67024 O anel ataca quando você sofre muito dano
+d6f3b1f4727d4037 Esconde você de fantasmas amaldiçoados
+0f57b6b15c945608 Um velho anel, sem uso conhecido
+45fc0aa45cbe30af Permite atravessar o abismo
+c98ea0a76de1eb37 Reduz o dano da lava
+7de231d6de3f8f50 Sofre o dano no seu lugar e pode se quebrar
+4175e0094cfee679 Aumenta a duração das feitiçarias
+388bcb82cae56cbf Absorve PV dos inimigos mortos
+4958cfb6576863d2 Mais PV, energia e carga. Quebra-se ao ser tirado.
+c2ab39483ddedbc8 Fortalece contra-ataques com armas de estocada
+71b10437c49e0620 Reduz o desgaste das armas
+70ed1f9b43282efb Aumenta a firmeza
+87b214c1b5ad52ed Aumenta a defesa com poucos PV
+4879227fdc562045 Fortalece milagres
+e9df50ac3ac636cb Jura lealdade ao pacto Lâmina da Lua Negra
+58b732594fa3ddbb Jura lealdade ao pacto Cães de Guarda de Farron
+553984d1899f4536 Jura lealdade ao pacto Fiéis de Aldrich
+646fc29131e9625f Jura lealdade ao pacto Guerreiro da Luz Solar
+8114f655022d0101 Jura lealdade ao pacto Fazedores de Montes
+26250e91635850ea Jura lealdade ao pacto Caminho do Azul
+0fb773bc8b99bfcd Jura lealdade ao pacto Sentinelas Azuis
+c4060b6b5e251fb1 Jura lealdade ao pacto Dedos de Rosaria
+b439eb87169d4cda Aumenta os PV máximos
+19cf392b7552dfb3 Acelera a recuperação de energia
+5545785f3a0210bc Aumenta a carga máxima
+3e6677b18f5a489a Aumenta PV, energia e carga máxima
+3a601949973bff9d Aumenta a absorção de dano físico
+4229f143b90e68f0 Aumenta a absorção de dano de fogo
+df469d020a58e8d0 Aumenta a absorção de dano de raio
+3e9138bcbab9b581 Aumenta a absorção de dano de magia
+a53593f4a4a655c4 Aumenta a absorção de dano de trevas
+ea54a516aa6ed15f Aumenta um pouco a absorção de magia, raio, fogo e trevas
+8537a21b88690bdb Aumenta a resistência a sangramento
+1b4b3dd9ada62d2d Aumenta a resistência a veneno
+2f53184132b20f7b Aumenta a resistência à maldição
+231fac3d2c1f3fa3 Mais resistência a veneno, sangramento, maldição e gelo
+9f0cab6cc305375f Reduz o desgaste do equipamento
+608e2f4359544c9f Aumenta a inteligência
+73e5fd2171acbf28 Aumenta a fé
+d869ed3133b5f77a Fortalece ataques com poucos PV
+f2c9566aeb80c14a Aumenta a absorção de dano com poucos PV
+0a0f5ff6eda9cc62 Aumenta a firmeza
+72af2fe0b5a2b8d1 Fortalece contra-ataques com armas de estocada
+53a1c814d23ccf97 Quebra-se na morte, mas nada se perde; anula maldição
+3bf9dd73e9e074de Fortalece feitiçarias
+cf4ed378a37888b6 Fortalece muito as feitiçarias
+a68fc016a78d6b99 Fortalece piromancias
+d6562c2738026981 Fortalece muito as piromancias
+6eeae95a6ba0252d Fortalece muito os milagres
+dc0a8b8b3dace83c Aumenta a duração dos feitiços
+611fdd4e9e329de9 Reduz o tempo de lançar feitiços
+cb0f9cd5529cf18a Abafa os ruídos de quem usa
+8b48cb506a41aa4d Feitiços gastam menos PF, mas reduz os PV
+917b97e5c8d52747 Permite sintonizar mais feitiços
+34bcb36aa38d7b9d Dá muitos espaços de sintonia
+4c477e7e9080cd86 Aumenta o alcance dos arcos
+d29e8d3809fae4a7 Inimigos mortos largam mais itens
+0ad34aa9490ac3a8 Inimigos mortos dão mais almas
+cd211495ded8b51b Recupera PV aos poucos
+b4ec71e06e4cbd02 Evita dano de queda
+ccc58eb646c38321 Os inimigos percebem você com mais facilidade
+1920d136e75b9200 Dá a aparência de um fantasma
+93fd96f70b12f81f Aumenta um pouco a destreza e oculta o rolamento
+a7b0e6b101cbead7 Aumenta a força
+be33938843e94914 Aumenta a destreza
+b173baf7a049902e Inimigos perdem mais energia ao defender
+20eb55ae1f1eb1d7 Mais ataque de magia, mas menos absorção de dano
+77a4a4562c4104de Mais ataque de raio, mas menos absorção de dano
+14ecdc19ca77043e Mais ataque de fogo, mas menos absorção de dano
+54b9e7eeaa0011aa Mais ataque de trevas, mas menos absorção de dano
+934afcddcc12faa0 Reduz a perda de energia ao defender com escudo
+3a9dc563c1cff6ff Menos carga de equipamento aumenta o ataque
+305d9cf2b0331fb8 Aumenta vigor, fôlego e vitalidade, mas você sofre mais dano
+b343b32e6c994559 Mantém a aparência humana enquanto Vazio
+dd612da9b495e640 Às vezes desvia feitiços
+b3e24c231805522b Oculta quem usa quando está longe
+c94b8690ff0540e9 Absorve PV de cada inimigo derrotado
+0f4d6d3e3b5ec350 Você sofre dano em dobro
+4f1d5c2dfae9b68c Reduz os PF gastos por habilidades
+0893309905130a5a Ataques críticos recuperam PV
+9cb45b698c198d44 Ataques críticos recuperam PF
+252662bd0d4d06d3 Fortalece os efeitos de estado
+409ad4661b460ae6 Aumenta o alcance dos milagres
+6a426433ab40d7bd Fortalece ataques com os PV cheios
+60f481435a5dace4 Aumenta a absorção de dano com os PV cheios
+0d820914859c24fa Oculta você de Espíritos Sombrios distantes
+d0fd0ecb2d796853 O Frasco de Estus recupera mais PV
+bb6290d484eb2254 O Frasco de Estus Cinzento recupera mais PF
+9884dc4016858c5e Fortalece o efeito dos chutes
+665857db7f681f19 Mais invencibilidade ao rolar, ao custo da defesa
+231740e561c7dfd4 Homens fazem gestos femininos e vice-versa
+794a7d755bbdbe6f Fortalece ataques enquanto você seguir atacando
+9306d48b4e05e486 Aumenta a defesa enquanto você seguir atacando
+e9e183ffc46c9135 Recupera energia mais rápido enquanto você ataca
+eb93276aeb8bcb59 Fortalece feitiços enquanto você seguir atacando
+13abd8bbd0dd875c Ataques seguidos recuperam PV
+602213305f20b1d7 Ataques seguidos recuperam PF
+d2a03c827078d566 Ataques seguidos somam dano extra
+3cf3207a907ca7a9 Ataques seguidos aumentam os itens largados
+230ddd0c45337457 Reduz o dano de golpes pelas costas
+eeae2a59bb4e25c2 Dispara uma flecha da alma forte
+d69feea9a5165189 Dispara uma flecha da alma pesada e forte
+26b5944e0f8c1fae Dispara massas da alma teleguiadas
+b322c32993130e6c Dispara massas da alma de cristal teleguiadas
+5b453daca6c07708 Dispara uma lança da alma perfurante
+8e4908f8968ecab0 Reforço mágico: arma direita
+f5c985cb9d3fc7fe Alto reforço mágico: arma direita
+026aec5e5780aa69 Alto reforço mágico + cristal: arma direita
+5102e3878070190e Reforço mágico: escudo esquerdo
+1e8601090e006380 Alto reforço mágico: escudo esquerdo
+ddbea0ae57f2255c Lança uma luz forte ao redor
+51e3a6dc3c6a1b1f Cria um som vindo de longe
+6a646bb4e6be8f27 Reduz o dano e o ruído da queda
+979ef048311ead1c Sacrifica humanidade para tirar a maldição
+332cb97710efa779 Cura todo sangramento e veneno
+0ded2aee9eebe991 Arremessa um orbe de fogo
+7ba46d463a34a240 Arremessa uma bola de fogo gigante
+16fda71e92de7569 Ergue pilares de fogo por perto
+d09e734ee45dbed4 Ergue pilares de fogo gigantes por perto
+230f704fc1b7c5a0 Cria um jorro de chamas na palma da mão
+4c32f1da893bf0b1 A carne de ferro aumenta defesa e resistência
+68d7a4150dec22a4 O suor intenso reduz o dano de fogo
+d053890cd0a985e8 Encanta Mortos-vivos, que viram aliados por um tempo
+2e234005e60f4923 Mais força/energia por pouco tempo, mas perde PV
+6e30ee702149543e Arremessa uma bola de fogo do caos gigante
+2e18b56338468387 Ergue pilares de fogo do caos por perto
+6bae8ff433a239c4 Varre os inimigos com um açoite de fogo do caos
+cb8394767e798246 Recupera PV
+f33ceb8be58c0110 Recupera muitos PV
+570abf44bfc8c50b Recupera muitos PV, seus e de quem está perto
+b239082e9463601d Recupera PV aos poucos
+f066a32df857b1f6 Recupera PV aos poucos, seus e de quem está perto
+f7f84b5f7c0fa454 Espadas do Lorde dos Túmulos brotam por perto
+86926b958f34ca29 Espadas gigantes do Lorde dos Túmulos brotam por perto
+feea02228fec7776 Enquanto ativo, nada se perde ao morrer
+a7602f8ecd58a8e9 Volta à última fogueira em que descansou
+39e46ae6046b0149 Emite uma onda de choque
+991b08ce1884eb0f Mostra mais orientação de outros mundos
+b0ff976af901345a Cobre o corpo com uma camada mágica de defesa
+77f9d43ebd267a8e Cobre o corpo com uma forte camada mágica de defesa
+227910cf3a67113e Contra-ataque automático por um tempo ao sofrer muito dano
+4f983fa52b442a3c Deixa lento quem anda na área do efeito
+6e3748b15ac4ec00 Impede o uso de magia na área do efeito
+4aa1c08998bec1d0 Reforça a arma direita com raios do Sol
+348c419a82e33727 Reforça a arma direita com raios da Lua Negra
+73a16934219ee05f Anel da Mordida Gélida
+bcc5f781fabdcb8d Aumenta a resistência ao gelo
+88a3a65e36dfdf87 Anel de Clorântia+3
+0b9e924867ae0b2d Anel de Havel+3
+4af367e2dfbd709a Anel do Favor+3
+dc63736472c0f8d6 Anel da Proteção de Aço+3
+6fbd3c83b019a735 Anel do Lobo+3
+c8dcf4feef56130e Anel da Serpente de Ouro Cobiçosa+3
+cd60bcd3328a2cc1 Anel da Serpente de Prata Cobiçosa+3
+2ef1ce9d3d142940 Anel do Mau-olhado+3
+ba800d3ce5e25eed Entra no pacto Lanças da Igreja

@@ -1,0 +1,910 @@
+58fd0a592984b44e Usar
+c56bfa6bd5069737 Descartar
+a71b90a45344baa7 Usar selecionados
+3eae104812d5e09f Deixar selecionados
+45e8be867e05e6b6 Descartar selecionados
+fe2659ff030bd4e2 Usar quantos?
+db2a81650bbbbc0a Deixar quantos?
+192133865b892beb Descartar quantos?
+4eaf33bba8550e32 Comprar quantos?
+ce7c605a84203677 Vender quantos?
+bfccac41c1fcea46 Guardar quantos?
+ce1172bb7c7c7e92 Retirar quantos?
+4abc3af649bb61d2 Transpor quantos?
+f798eff5130dff4e Explicação
+ac09166597bd5ac4 Ver controles
+f3a49d89c195ec98 Ordem padrão
+f4969adbb91b7843 Quantidade
+67c389dcb2a9ba45 Peso
+8f94654ed04326fb PF consumidos
+78ac83555f73c70d Espaços usados
+504fbe8e8f962b3a Poder de ataque
+e1660234f87e5479 Absorção na defesa
+7c7b8f803e3d0e29 Por efeito
+2f1764812529ad24 Absorção
+586c6ac653c2f4be Resistência
+f4ce0862aa45f482 Nome
+c3f259de1afac1fb Sexo
+b4f0cdd483600adb Classe
+eda10ee917960bf0 Presente fúnebre
+80107fcba70ba5bb Nível
+89b6851c854d0433 Almas
+b245e5ca3f519db2 Almas necessárias
+270a633d5c881cea Esvaziamento
+a867be9c6fbde017 Pacto
+7e8aee9ab5ba776e Idade
+5b6186e7a975f210 Vigor
+e8b1e45857e3e37c Fôlego
+1a5078e8c70a7580 Sintonia
+a835b8fa895b3cd0 Força
+22b6538ec596324b Destreza
+83cbbccb024f08f7 Vitalidade
+56f604564bae80c8 Inteligência
+4682fd758f0e1007 Fé
+fdd71ab378505874 Sorte
+0acb40847deac243 PF
+e60fe705312b7c70 Energia
+86788631fa294b23 Carga
+719bbdf48390d5cc Razão de peso
+708e686cbbdbf6d4 Arma D 1
+70989a6cbbe4a04f Arma D 2
+7095346cbbe1bd26 Arma D 3
+2b6299f369eb812a Arma E 1
+2b5f33f369e89e01 Arma E 2
+2b5bcdf369e5bad8 Arma E 3
+ea7eda2233ac2490 Físico
+720133bd8e9dc852  VS impacto
+ddf7615d8c7261f5  VS corte
+f4136a02ef1a54a4  VS perfuração
+5ed1687e8df2b204 Magia
+91eec9cfbc65b55d Fogo
+1a7948544ccdf635 Raio
+04ee90d7da37d129 Trevas
+41af2fbf0b491e81 Veneno
+1f4d299cb5199aef Sangramento
+556272dff569e6af Maldição
+9ec6ee18ee7f3e39 Gelo
+c9112775079fe86f Espaços de sintonia
+4aeec9444862b222 Descoberta de itens
+5effc9cd8e3ba0f7 Categoria da arma
+2d6d29ed9e5afe53 Categoria do feitiço
+d7940f76a66c4add Tipo de ataque
+f42ec30dddf2ea2f Em posse
+1a11fc755537827e Guardados
+a976b53be1f8fd74 Tipo de habilidade
+66a7cf99519ca116 Crítico
+c5c7d8861f6f6070 Estabilidade
+d82982b17e7f525a Alcance
+e417da5c25acc3fc Reforço de feitiço
+a4ef5b6dfdf42188 Custo de PF
+189bb657df36045d Postura
+d064b56f28706036 Consumível
+faf57035e9122a31 Uso ilimitado
+0bf25f6e72b417ac Durabilidade
+a6bb9f36bb0baf80 Tipo de item
+5265951b0c35a49b Valor em almas
+4609dd1b7e81768e Atributos exigidos
+a7468270b701c4bc Bônus de atributo
+74513f0483ab0290 Efeitos adicionais
+ad884b8f32e4fbd5 Resistências
+6106ef845befa137 Efeito do item
+06e7b1b53e6e5632 Atributos
+e149d7bad0e60a37 Poder base
+df9a44ac928eef7f Defesa
+65b0599e19786f16 Resistências da armadura
+8b6115b762937107 Nome do personagem
+5164ff95549441b7 Sexo do personagem
+ced3cd3398a84f6e Antiga ocupação do personagem
+c813de7e640a98c0 Item enterrado com este personagem
+331e9f50bcaabb2e Valor que indica a força geral\ndos atributos somados.\nUse almas para subir de nível.
+ff034de39fd1f118 Total de almas em posse.\nAlmas têm vários usos, mas\nficam para trás no local\nda morte.
+7a9ca49ba480569d Almas necessárias para subir de nível.\nSubir de nível aumenta um atributo.
+61ce1d97e618e957 O quanto este personagem\nestá amaldiçoado.\nEle se tornará um Vazio se a\nmaldição ficar forte demais.
+f19bdb34ec1d7cae Nome do Pacto atual
+190e98a36643996b Faixa de idade do personagem
+32c070ee9b39daa5 Atributo que rege os PV.\nTambém rege a resistência ao gelo.
+baca899b143a4547 Atributo que rege a energia.\nTambém rege a resistência a\nraio e sangramento.
+823f1da243641db7 Atributo que rege os PF.\nTambém define o número de\nespaços de sintonia.
+47d636b476359443 Atributo exigido por armas potentes e\npesadas. Também rege a resistência ao\nfogo e aumenta a força de ataque.
+efc8feff3d5d6590 Atributo exigido por armas avançadas.\nTambém aumenta a força de ataque,\nreduz o tempo de conjuração e o\ndano de queda.
+e7aa379c02a6091e Atributo que rege a defesa física,\nembora outros também a afetem.\nTambém rege a carga máxima e a\nresistência a veneno.
+e5fb98fdd3a39f6e Atributo exigido por feitiçarias e\npiromancias. Aumenta o poder delas.\n(A piromancia depende de fé e\ninteligência.) A defesa mágica\ntambém vem deste atributo.
+7dccee0d1e8485c0 Atributo exigido por milagres e\npiromancias. Aumenta o poder deles.\n(A piromancia depende de fé e\ninteligência.) A defesa contra trevas\ntambém vem deste atributo.
+10388b73ff50083e Atributo que rege a descoberta de itens.\nMelhora sangramento e veneno.\nTambém rege a resistência a maldição.
+47bbf1ffcff018e9 O ânimo, a vontade de viver.\nO personagem morre quando chega a zero.\nUse o Frasco de Estus\nou descanse numa fogueira para recuperar.
+8cb4fc43a4ae736b Necessário para feitiços e habilidades.\nUse o Frasco de Estus Cinzento\nou descanse numa fogueira para recuperar.
+067263ccd0987e14 Necessária para várias ações.\nDiminui ao agir, mas\nse recupera sozinha.
+3701b0072c3a6db2 Peso total das armas e armaduras\nequipadas. Quanto maior a carga, mais\nlento o movimento. Acima do número à\ndireita, fica muito lento.
+ff7b63186b6a4dfb Peso total das armas e armaduras\ndividido pela carga máxima. Quanto\nmaior, mais lento o movimento. Acima\nde 100%, fica extremamente lento.
+e4442b4504596516 Peso máximo de armas e armaduras\nequipáveis. Quanto maior a carga, mais\nlento o movimento. Acima deste número,\nfica muito lento.
+9943f77e45d306ab Poder de ataque da arma no\nespaço 1 da mão direita
+9939c57e45ca5d30 Poder de ataque da arma no\nespaço 2 da mão direita
+993d2b7e45cd4059 Poder de ataque da arma no\nespaço 3 da mão direita
+940ad953d91a1b38 Poder de ataque da arma no\nespaço 1 da mão esquerda
+94150b53d922c4b3 Poder de ataque da arma no\nespaço 2 da mão esquerda
+9411a553d91fe18a Poder de ataque da arma no\nespaço 3 da mão esquerda
+7068cf78707a0852 Defesa do personagem contra\nataques físicos comuns
+6f303da67113f48e Defesa do personagem contra\nataques físicos de impacto
+31f794cc812d84dc Defesa do personagem contra\nataques físicos de corte
+57f32bee9982dba5 Defesa do personagem contra\nataques físicos de perfuração
+a86fe8c94586a915 Defesa do personagem contra\nataques mágicos
+ed7bf14a182d93bc Defesa do personagem contra\nataques de fogo
+bf0227ab5c7086b4 Defesa do personagem contra\nataques de raio
+5367036f24846b48 Defesa do personagem contra\nataques de trevas
+25fc05486e7dcea9 Resistência do personagem a venenos.\nQuanto maior, mais tempo\nele resiste ao envenenamento.
+58c82da0f9fff6e0 Resistência do personagem a sangramento.\nQuanto maior, mais tempo\nele resiste a sangrar.
+62febebac4955203 Resistência do personagem a maldição.\nQuanto maior, mais tempo\nele resiste a ser amaldiçoado.
+1de9f5f5482ac07d Resistência do personagem ao gelo.\nQuanto maior, mais tempo\nele resiste ao congelamento.
+7c40287fa4232549 Número de espaços de sintonia.\nOs feitiços são feitiçarias,\npiromancias e milagres.
+7ee1aa3df72b3718 Rege a chance de achar itens\nnos corpos dos inimigos derrotados
+1051bff2c1935e6c Defesa e absorção contra dano físico\ncomum. A defesa vem dos atributos do\npersonagem; a absorção soma as peças\nequipadas e os efeitos adicionais.
+1488f84f0710ec60 Defesa e absorção contra dano físico\nde impacto. A defesa vem dos atributos;\na absorção soma as peças equipadas e\nos efeitos adicionais.
+dc55a5f07f1c1e32 Defesa e absorção contra dano físico\nde corte. A defesa vem dos atributos;\na absorção soma as peças equipadas e\nos efeitos adicionais.
+8c560c89dc9db98b Defesa e absorção contra dano físico\nde perfuração. A defesa vem dos atributos;\na absorção soma as peças equipadas e\nos efeitos adicionais.
+de9b8bd4f737cbbb Defesa e absorção contra dano mágico.\nA defesa vem dos atributos; a absorção\nsoma as peças equipadas e os\nefeitos adicionais.
+28ae99ab3b0b9ee2 Defesa e absorção contra dano de fogo.\nA defesa vem dos atributos; a absorção\nsoma as peças equipadas e os\nefeitos adicionais.
+e7ae5ada6033152a Defesa e absorção contra dano de raio.\nA defesa vem dos atributos; a absorção\nsoma as peças equipadas e os\nefeitos adicionais.
+6d7162f7c974f256 Defesa e absorção contra dano de trevas.\nA defesa vem dos atributos; a absorção\nsoma as peças equipadas e os\nefeitos adicionais.
+54fafe3d494b4b52 Resistência total das peças equipadas a venenos.\nQuanto maior, mais difícil é ser envenenado.
+d3f3b16bbc61cb66 Resistência total das peças equipadas a sangramento.\nQuanto maior, mais difícil é começar a sangrar.
+9ca1151e2510cf7e Resistência total das peças equipadas a maldição.\nQuanto maior, mais difícil é ser amaldiçoado.
+a2f2d21ea31fc6c0 Resistência total das peças equipadas ao gelo.\nQuanto maior, mais difícil é sofrer congelamento.
+7981c75c677e2dea Categoria da arma.\nArmas da mesma categoria\ntêm propriedades\nparecidas.
+3c21f97b12503169 Categoria do feitiço.\nOs feitiços são feitiçarias,\npiromancias e milagres.
+7fcb06271b818845 Tipos de dano físico da arma.\nAlém do comum, há dano de\nimpacto, corte e perfuração.
+17d90e31d2df70c4 Quantidade deste item em posse.\nO número à direita é o máximo\nque se pode carregar.
+8a20e7ffbd820553 Quantidade deste item no baú.\nO número à direita é o máximo\nque se pode guardar.
+cf9d6762bf740da9 Tipos de habilidade disponíveis.\nUsar habilidades consome PF.
+3f1cd7898764334a Dano físico causado\npelos seus ataques
+f18454108317a91e Dano mágico causado\npelos seus ataques
+6e59d2b9dec7e4bf Dano de fogo causado\npelos seus ataques
+43adf217fbe4bb97 Dano de raio causado\npelos seus ataques
+0e43bee0a3d7c1eb Dano de trevas causado\npelos seus ataques
+67338420b5b4665c Quanto do dano físico\né reduzido ao defender
+21bd2d8600165f58 Quanto do dano mágico\né reduzido ao defender
+8b5ca9a4b9f5e701 Quanto do dano de fogo\né reduzido ao defender
+58b8839030948609 Quanto do dano de raio\né reduzido ao defender
+b60f3dedf8d0bdb5 Quanto do dano de trevas\né reduzido ao defender
+3d7a9107daa8104c Define o poder dos ataques críticos,\ncomo golpes pelas costas e\ncontra-ataques após aparar
+d60b5dc09f2b6e18 Estabilidade da defesa.\nQuanto maior, menos energia\né gasta ao bloquear ataques.
+595c699379fc66cd Alcance das armas de longa distância
+19fdc9c127c0b591 Quanto os feitiços são fortalecidos.\nOs feitiços são feitiçarias,\npiromancias e milagres.
+37abdc55fc34eb7e PF consumidos ao\nusar uma habilidade
+878301311dbe50f3 Espaços necessários para sintonizar o feitiço
+d744aaaa485af364 PF consumidos ao\nconjurar o feitiço
+e3cf0e485928affa Força do efeito de veneno.\nQuanto maior, mais rápido\no veneno age.
+a0355781982bd6f9 Força do efeito de sangramento.\nQuanto maior, mais rápido\no sangramento age.
+7997451f301bd133 Força do efeito de gelo.\nQuanto maior, mais rápido\no congelamento age.
+248a48a618626245 Quanto do dano físico comum\nserá reduzido
+a30e678675ebe558 Quanto do dano físico de impacto\nserá reduzido
+c17efac637358a3a Quanto do dano físico de corte\nserá reduzido
+967d09ef456912f3 Quanto do dano físico de perfuração\nserá reduzido
+04d975ac756403cb Quanto do dano mágico\nserá reduzido
+26dd29699e76fe42 Quanto do dano de fogo\nserá reduzido
+076bbe19c78f03c2 Quanto do dano de raio\nserá reduzido
+eb4af5644a4c0756 Quanto do dano de trevas\nserá reduzido
+8604c9ae81f7501c Resistência a venenos.\nQuanto maior, mais tempo\nse resiste ao envenenamento.
+1ad9667a832e7eea Resistência a sangramento.\nQuanto maior, mais tempo\nse resiste a sangrar.
+4b21bec1d8a3ef42 Resistência a maldição.\nQuanto maior, mais tempo\nse resiste a ser amaldiçoado.
+6533d91d71566b68 Resistência ao gelo.\nQuanto maior, mais tempo\nse resiste ao congelamento.
+25b2ab371a47df87 Capacidade de receber golpes\nsem perder a postura
+7cb7f68751d4c96d Força mínima exigida\npara equipar este item
+e2f29ab261aa7236 Destreza mínima exigida\npara equipar este item
+aca7fe9559e3cc05 Inteligência mínima exigida\npara equipar este item
+f90a8e8da7c8a69a Fé mínima exigida\npara equipar este item
+4d7f0bc33e76ba3a Quanto a força aumenta\no poder de ataque da arma
+569caf8edf91ce69 Quanto a destreza aumenta\no poder de ataque da arma
+bbfeb4516dcc0222 Quanto a inteligência aumenta\no poder de ataque da arma
+589d7f7ddeb18f25 Quanto a fé aumenta\no poder de ataque da arma
+004cd74cf3a9e7d0 Quanto o poder ou efeito\naumenta com a força
+541417a2e3d0954b Quanto o poder ou efeito\naumenta com a destreza
+c97e14d062408bc8 Quanto o poder ou efeito\naumenta com a inteligência
+b864f629abea1307 Quanto o poder ou efeito\naumenta com a fé
+8457996c5362a3a0 Durabilidade. Cai com o uso.\nA eficácia diminui muito\nabaixo de certo limite.
+e8412ff22be00186 Peso das armas e\narmaduras equipadas
+2ffc86aa981aa0bd Tipo de item.\nMostra se ele é\nconsumido ao ser usado.
+73760c367885a99f Almas necessárias para comprar o item
+05e893a958d756dc Almas necessárias para reforçar
+fa8260ab38697b7b Almas necessárias para infundir
+9609f9140a3e6c84 Almas necessárias para reparar
+76f2f362905e3d52 Almas necessárias para transpor
+16875419a090dcf5 Almas recebidas pela venda do item
+79f434d0350e2c07 Confirmar
+5ecf6d66d31b1827 Preenchimento incompleto
+6a5b30bed92364b4 Ligado
+8d15c7a4a2f1abaa Desligado
+b192cdd77189fe2a Automático
+279c0aca093c36f9 Invertido
+d7ad4ebc9a1aebc5 Permitido
+2ad44697ded808a8 Restrito
+9eec0d1efce372a5 Padrão
+47e00069c151579a Próximo
+8025c468df6a9470 Busca de sessão LIGADA
+c13f15ff250917ae Busca de sessão DESLIGADA
+027a42add8824f9b Sem senha
+64b5f98143d138ee Jogar online
+360ebfe9595f8210 Jogar offline
+751b109df0e3ec83 Sem restrição
+5bb6cfe35bc5a3c6 Ferramentas
+23623f12c06b2218 Armas corpo a corpo
+6b2b0d595731964f Armas de longo alcance
+3819b65f32c8cc03 Catalisadores
+aa51d14ba9ea4449 Escudos
+5ca4e0210ba447a4 Anéis
+f90e592e81d59628 Feitiços
+c89c1ced544b2d6e Flechas/Virotes
+a63caf02aa741a8d Materiais
+8cd2d6e6d3cb9a44 Itens-chave
+2b11b372ed12d927 Lâminas rituais
+2b65a5544f356c6a Todos os itens
+c7d47d4d158b546b Estado do equipamento
+86e1b9b12e5f89a4 Estado dos itens
+0490008df1c4b5b2 Estado do jogador
+70f8a341b80f92de Informações do item
+9c310d43d0e2bc1c Lâmina da Lua Negra
+b22565dd4d6855b8 Guerreiro da Luz Solar
+a264ee74832fc99e Fazedores de Montes
+056ba8320c0bb056 Dedos de Rosaria
+6b06bc5ff3b038cc Cães de Guarda de Farron
+8d40a98ad5bc5541 Fiéis de Aldrich
+8294b36a1bf31525 Caminho do Azul
+53d0a1dda65e8a62 Sentinelas Azuis
+3652778aab03118f Nenhum
+d3fe545cddedf556 Comum
+0917a0988e6a2d57 Impacto
+c90aa7a0bd456d93 Comum/Impacto
+c8581661486487e8 Corte
+844342f80d766a0c Comum/Corte
+ba6538f7606e65ad Impacto/Corte
+aff2f3d87d999329 Comum/Impacto/Corte
+da50302762c4c9f1 Perfuração
+72899a2b68acf135 Comum/Perfuração
+a29ca95b524b356c Impacto/Perfuração
+5b599f68c4bff488 Comum/Impacto/Perfuração
+65c1353355e102bb Corte/Perfuração
+7321344567c0397f Comum/Corte/Perfuração
+01fe70c7188f2f76 Impacto/Corte/Perfuração
+f871351481f15552 Comum/Impacto/Corte/Perfuração
+57ecad35eea6f3f7 Adaga
+0a79411afbd6760d Adaga (Par)
+f40fd22989f4584e Espada Reta
+8e07f522368e88b2 Espada (Par)
+4e5dff194194a8f5 Espada Grande
+52830938a4b1067b Espada Ultragrande
+09417a7143239cf1 Espada Ultragrande (Única)
+a6cf03cb426ec493 Espada Curva
+39c664cbbc2eecc9 Espada Curva (Par)
+d35cee6e66a1f03e Espada Grande Curva
+6b829de727556aad Katana
+66c5447acf775927 Katana (Par)
+b44d53b5689877c4 Espada de Estocada
+1df1576b20e88ea1 Machado
+ad0626a01949b36b Machado (Par)
+58239a35e60fcac4 Machado Grande
+782feac746747c1b Martelo
+29bc1abd11b2c3e1 Martelo (Par)
+cddadc52902932e6 Martelo Grande
+0ac95482963e5978 Lança
+3ac608a89165280a Lança (Par)
+0916ced4529ef7e2 Pique
+20e51afdf9233a01 Alabarda
+aa04cbc88bc5cdbc Foice
+343c2fd81494baf5 Punho
+059a3ce977046eb4 Garra
+15f1fb6181e025aa Arco Grande
+3a2ec8c38dd77f71 Besta
+7254c4fb22b0483b Cajado
+ce0219867d504ec2 Chama de Piromancia
+03cf25cc16db2e1c Talismã
+96eed68b497c31ed Sino Sagrado
+afc1e2fede5a4e45 Escudo Pequeno
+f1eae02adfee9c52 Escudo
+2cb73fbba2df6a0f Escudo Grande
+eb60ddf48e7a27f3 Chicote
+8416266ed855e471 Flecha Grande
+31ab1ff3a66a0c1f Tocha
+53802b82156f28a6 Feitiçaria
+c3c0b48566dd14a1 Piromancia
+bbdcf08c6abcf888 Milagre
+219638dbd31264dd Aparar
+14ee71c77343e943 Guarda
+9441acd414f280f1 Grito de Guerra
+4a52e0922b1311b2 Golpe de Escudo
+2b9504c5b1b97844 Corte Giratório
+b5829d00254fc9fe Habilidade da Arma
+b30cb9889b88348b Canto Firme
+4433c86dcc04d507 Investida
+5f0190d979bcf504 Perseverança
+ac00cd416c7cc388 Pisotear
+80cfba18b01edd92 Passo Rápido
+0b73220098e31039 Encontrão
+4f77484877d69041 Prece Suave
+0fe82c39d008539b Fende-escudo
+a1a729b22a81010b Prece Inabalável
+e97c1d0ad1509655 Varredura Giratória
+75a44d8c14a71522 Sustentar
+f531555a89544499 Pancada Giratória
+dea653649bfae747 Impacto Forte
+0288f42d6e3edb83 Tiro Rápido
+63d779f348917088 Galvanizar
+71bc5873a330779b Trespassar
+daa6fdba9ad9fbf0 Ponto Cego
+d93c56df59250e96 Golpe no Pescoço
+f1784aaa968587be Afiar
+97a1b0b0ed9b7d74 Luz Guia
+d3beac484cce5204 Combustão
+e3a8091924e6969b Aparar Feitiço
+97c6fe11908a4407 Raio Descendente
+638c3ef92f492ca4 Soltar o Dragão
+5adf03ff307a93d4 Giro em Cadeia
+a4551fcc7bc3fa76 Labareda Demoníaca
+96ae9cebfad5f687 Tiro Triplo de Pharis
+557f33c3c3f67518 Corte Saltado
+4fd6af6743b8613b Fúria de Morne
+7a4449ea8e536e4f Estocada e Avanço de Ricard
+597775ca51b2cab8 Chama de Lorian
+57d349c0287a9796 Luz Sagrada de Lothric
+e521ef383f6ebadb Flecha da Lua Negra
+309486b2111c8cf4 Deriva Sombria
+7fb47bc7df0b0059 Roda do Destino
+8b1d6936a4369884 Investida do Campeão
+9b9f73209a11055a Turbilhão de Chamas
+3fb75e23730ed708 Chicote de Chamas
+87ce0ae66d72e8da Chama Punitiva
+7bdc03c2af784edd Perseverança Derretida
+3e32d1f5e1e0456f Flecha Trespassante
+bb4d9067ca223dda Carne de Pedra
+86807bba0c576d8d Mata-Onis
+94b6df71c311de43 Drenar Vida
+9d9cf952fe835d40 Lâmina Crescente
+68457442b8075419 Sede de Sangue
+2b3872a52150e982 Vórtice do Luar
+43b444e6e5dfc1b4 Guarda do Julgamento
+89a83a3704d96d93 Chama Profanada
+5abd322293388ec8 Brasa
+8da8b81bc5495dd0 Pancada de Escudo
+86f447b53863e7ef Sino do Banquete
+0b12158bfad059f2 Ira dos Deuses
+fa59eb5874166bc9 Luz e Chama Sagradas
+ab418457c8b88a68 Juramento da Luz Solar
+c110db1bb48f0bb2 Investida Incandescente
+da0134a8e80c85de Rajada Incandescente
+475eda47da21edd9 Esporos Venenosos
+6357a3d8d6517ad4 Dança Encadeada
+0b5e1d50721d4479 Apaziguar
+cb5ac63fa85290dc Graça da Dançarina
+07e0125626d469ef Investida de Raio
+c6312781d9d2c239 Rei da Tempestade
+6e8120322000edd0 Tornado
+a89b33c3cec01e67 Lâmina Gélida
+f52b42fc56a682b2 Espada do Lobo
+fa4ba13be9e97267 Salto do Lobo
+d9da30a7b6d6b700 Gemido
+815dd4ba555c9cd6 Mensagem
+0f68c6e3a06888b2 Cinto de ferramentas
+33bd8dc512d599a5 Arma da mão direita 1
+33c0f3c512d87cce Arma da mão direita 2
+33c459c512db5ff7 Arma da mão direita 3
+c0238531230e0cf6 Arma da mão esquerda 1
+c0201f31230b29cd Arma da mão esquerda 2
+c01cb931230846a4 Arma da mão esquerda 3
+b397ee789c687926 Flechas 1
+b39488789c6595fd Flechas 2
+55898d41d96ed06a Virotes 1
+55862741d96bed41 Virotes 2
+2701727a02339bd4 Item rápido 1
+270ba47a023c454f Item rápido 2
+27083e7a02396226 Item rápido 3
+26f7407a022af259 Item rápido 4
+26f3da7a02280f30 Item rápido 5
+26fe0c7a0230b8ab Item rápido 6
+26faa67a022dd582 Item rápido 7
+2720087a024d9845 Item rápido 8
+271ca27a024ab51c Item rápido 9
+d07a61e555472384 Item rápido 10
+f2eaa29a0b58f28e Anel 1
+f2e73c9a0b560f65 Anel 2
+f2e3d69a0b532c3c Anel 3
+f2e0709a0b504913 Anel 4
+9cd286cff18f434b Cinto 1
+9cc854cff18699d0 Cinto 2
+9ccbbacff1897cf9 Cinto 3
+9cdcb8cff197ecc6 Cinto 4
+9ce01ecff19acfef Cinto 5
+4fd1c0e75d3c7c43 Opções de jogo
+75d8ac5d4fea11cc Opções de câmera
+24a7469c577fd0e3 Eixo Y da câmera
+969411ef40f5e132 Eixo X da câmera
+308a1b43a445a8fe Restaurar eixo Y da câmera
+d0c36dc0f363a7b3 Velocidade da câmera
+d16436d5edde1f2e Mira automática
+e54c5228d382ea0b Vibração do controle
+534167e618e7a89b Controle do salto
+effe4d1aaf06710a Mira manual de ataque
+1eca0558dbc9dc87 Som e imagem
+c137f7f2c7c13a5f Sangue
+3eda4549e686741a Efeitos cinematográficos
+f0d5e3b56795af62 Efeitos sonoros
+27c8dce4d9ae5959 Ajuste o brilho até a chama aparecer e o dragão sumir.
+af8b9f3ade40d1d1 Ajustar brilho
+83d963671f57ebc3 Rede
+2eb7d41e91f7265d Chat de voz
+98c6306894b8d692 Jogo entre regiões
+717f256e4b7cccc9 Busca por senha
+4f994d24896bebd3 Exibição do nome do jogador
+78146081f589a18e Opção de início
+caebbe1191412d0f Visibilidade dos sinais
+baee0f4e971aead2 Digite a senha
+fb58a8a91e373820 Local
+cd775e9e1f69cff4 Tempo de jogo
+ab43a8029828b030 Nível da fogueira
+636686761f787f92 Cemitério das Cinzas
+f8e1ea7a22a90fdb Grande Muralha de Lothric
+6a7b8c4aec002457 Assentamento dos Mortos-vivos
+86fb73d6596162fc Estrada dos Sacrifícios
+fe1dab10f5292a29 Catedral das Profundezas
+138eccab38c1d289 Catacumbas de Carthus
+ba3e0bf69c35a2f6 Irithyll do Vale Boreal
+84be1073464a6d5e Masmorra de Irithyll
+57a811385dbcf40e Castelo de Lothric
+6f2f999546df49eb Pico do Arquidragão
+edcbb9a910d63054 Fornalha da Primeira Chama
+e025159975d5241e Santuário do Elo do Fogo
+7685ba9d24663dd0 Túmulos Abandonados
+3a8f268c02b1b5ab Iudex Gundyr
+01ee2c1303906e41 Campeão Gundyr
+e19a0238755563a0 Torre na Muralha
+2f66bed1b8821f46 Dançarina do Vale Boreal
+ef4d5d968c24fe0a Vordt do Vale Boreal
+9f7e4535640a4855 Oceiros, o Rei Consumido
+5988db540934003d Quartel do Dragão
+01364ec2cae9b312 Grandes Arquivos
+aa5e36923772b63a Armadura Mata-Dragões
+f14a410de6a01001 Príncipes Gêmeos
+34592945eb551aa0 Sob o Penhasco
+d5f615e6a227b563 Ponte Arruinada
+429c3e0783d27e07 Pé da Grande Muralha
+c428443fe6332315 Poço dos Vazios
+6545a60e744d389e Grande Campanário
+79821c6fcea88189 Mausoléu do Povo Dragão
+7fc7d6347715fc18 Rei sem Nome
+a1f417ebf8e2a699 Fortaleza do Meio do Caminho
+4ed4ea2a47e43540 Fortaleza de Farron
+4506bc50539ddf05 Ruínas da Fortaleza
+61b6631ae9c68047 Velho Lobo de Farron
+54423ddb2d3784fa Túmulo do Lobo Divino Apodrecido
+b3f9c566079ae367 Sábio de Cristal
+c3f5ffbcb6a51dfc Bosque da Crucificação
+5a2eb5d96c1977ed Perímetro da Fortaleza de Farron
+a4fe1491415cd45a Vigilantes do Abismo
+b70797af535a24e0 Capela da Purificação
+acc65d7a3eb56000 Diáconos das Profundezas
+41d3d9a39ea6a025 Aposento de Rosaria
+44fcd3eafb275c9e Igreja de Yorshka
+7b03a84220f656a9 Anor Londo
+31774dc46ecfb0a9 Irithyll Central
+69c28b0ec3f48bfb Solar Distante
+85a1031802eb8fb0 Reserva de Água
+49ab61ed1c4806bb Pontífice Sulyvahn
+7bd5749aa9ee43d7 Torre da Prisão
+f24dc93b21e4fafe Aldrich, Devorador de Deuses
+ebca1b129c2c7e41 Tumba Abandonada
+8311b7c5d7c42331 Antecâmara do Velho Rei
+9c96fcd510ef673b Ruínas Demoníacas
+aea40b0891fc09a4 Velho Rei Demônio
+39e5151d77dc8a1f Alto Lorde Wolnir
+91706d45d8d32a8a Capital Profanada
+d025aea689b326a0 Yhorm, o Gigante
+dc6a4a81d74707c4 Santuário sem Chama
+a4a73962c021b725 A Primeira Chama
+6aaa88a1730d98d6 Subir de nível
+bc2b4e4b77ded8f0 Reforçar
+c569ce5f82b3d302 Itens necessários
+c4ba7071385bfaa7 Infundir
+0c19031361c96158 Reparar
+2ba41704ce6d4940 Comprar itens
+60d3c513c25eb9e3 Limite de compra
+5e01f4b2810c41b5 Vender itens
+76b997cdc67fa114 Almas recebidas
+3654f7b5aa10cac7 Sintonizar feitiços
+ed456cd8a263f667 Espaços vazios
+6f3911ee00872a25 Rol de Cavaleiros
+d98b3fc085e066cd Número do cavaleiro
+b74a538b0911c069 Contribuição
+739390604c2be0dc Dividir usos entre os Frascos de Estus
+d47ea02c6c40c593 Transposição de almas
+29821349d66565c2 Organizar baú
+574ed88e78a24431 Baú
+5c54607a5be75931 Gestos
+06847a5336aafc20 Pular de alegria
+319acca26da09e47 Reverência de duelo
+29ba99cf116fe58b Meus agradecimentos!
+46354abe21a79f70 Regozijo
+5f7c5f842ec15d4d Descanso
+6a66e575ceaf7b47 Pela minha espada
+e961d4cff1d9af64 Reverência digna
+99019cca48f3e528 Encolher-se
+e7992ba8ba072ecc Espreguiçar
+13aff75fba9b30f9 Chamar
+b95ca0afc6915a0e Desabar
+cd074063398de8f5 Determinação silenciosa
+5bee9c3fc560363f Agachar do Patches
+1f5cf9d0af01315a Aplauso
+83b62a2f40c09171 Caminho do Dragão
+18b7fc294eb6740f Etiqueta da Legião
+18839ae120a0133f Boas-vindas
+a632dc7a0a418618 Lealdade à Lua Negra
+50e8867339a3dbfe Reverência sem modos
+fd8a3d8c2b357a42 Dormir
+3e45babbb6e67478 Brinde
+da79b976e8898eac Aliado silencioso
+a8e6130f41ea616a Criar mensagem
+cf8fd48d521d6a20 Mensagens escritas
+e86621d3e31e7b85 Mensagens lidas
+8726d1231f3dbefb Avaliações
+3b04eaf116c1e3ae Bom
+4dfaf499923881bf Ruim
+3ce553f0c4568dc8 Avaliada: bom
+e417e35a3615e6d9 Avaliada: ruim
+9e92a13b2fc99f5e Modelos
+4ab7aa8554958b00 Palavras
+da11439391ba4222 Conjunções
+7d266228de8db2c1 Modelos (2ª linha)
+c88345519884131f Palavras (2ª linha)
+a2596789bf637196 Concluir
+aefa0d74f0cd876a Anfitrião das Brasas
+e9bc5b25b6732275 Invocador
+a1730b278641d5d2 APERTE QUALQUER BOTÃO
+cbc4841825bc1ab4 Continuar
+51edab520bb4109d Carregar jogo
+2513b38a4e4bc73f Novo jogo
+d017a419c9854519 Informações
+3c796cdfd975ee0e Entrar
+82aa8bb3076a259c Trocar perfil
+d517de29b924d40c Ajuda
+689c43b6302e567a Online
+69f62ee185306f44 Offline
+f0a12b3061d95173 Versão do app
+6bbcf8199ce5269f Versão do servidor
+c781035206a95e4e Versão das regras
+1f93fbd7701ea1f6 Não há novas informações.
+1e859e76eb617636 Contrato de uso do Serviço Online de Dark Souls™ Ⅲ
+0a6fa10c6a9bed95 BETA FECHADO
+cb1243cc963af6c2 Este jogo ainda está em desenvolvimento
+7f9af30cd0ac75b4 Versão de DEMONSTRAÇÃO
+97e516ebb438fdac É preciso conexão online para jogar o BETA FECHADO.
+50806d5af7ee5d30 Criar personagem
+ebc2b3a408669912 Sexo
+32a9b86da684d310 Presente fúnebre
+cbdfcda037ded31b Aparência
+3659330ef4b3d9fe Finalizar criação
+eac3e60f60c503df Renascimento
+b18b4d8f80fdf780 Masculino
+e80d0b1fee82814b Feminino
+02d9fa5c043fa19f Jovem
+901429da2c969797 Maduro
+0394cd60607eee9a Idoso
+cad7652002b64a4f Plebeu
+d6d3130e16a01301 Guerreiro do Norte
+88b286f790673765 Nobre de Astora
+9f432ca4384807bb Aluno da Academia do Dragão
+7e3a9ba077d62a11 Noviço de Carim
+31e74b76ba64e4bf Festeiro de Catarina
+d00ed4616a4a655b Viajante Serpentino
+43bf7d87ea7ea65b Pária do Grande Pântano
+ecabf2525b18d49a Sombra da Morte de Londor
+fe69362329219304 Irithylliano
+a90b17f1249e56aa Cavaleiro
+12704816288f59c5 Mercenário
+12f388fffdba91df Guerreiro
+731451dae6056f93 Arauto
+799a9a4b16b0c2f3 Ladrão
+1eda3bd5853f4a0a Assassino
+a1b3235146c84a08 Feiticeiro
+7676a2a6eee11ef7 Piromante
+caf1f6dca316cfaf Clérigo
+2901bc4d0a1d8c40 Desprovido
+aba99eef4acd9c89 Anel da Vida
+0a7fc028d63e5e17 Bênção Divina
+8769b8e789d034fc Bênção Oculta
+7ce359cdb0e8c9d8 Bomba de Fogo Negra
+b7bc4b9b1eaaf0af Banquete de Tortas de Esterco
+9cfa4a19b804ce32 Gema de Fogo
+815d8fc04f356919 Alma sem Soberano
+b97e76d024c29be1 Orbe do Olho Vermelho Rachado
+8a5ee72907be1074 Ramo Branco Jovem
+af87bd17c34a3697 Moeda de Ouro Enferrujada
+36cedb45046c46c4 Digite o nome
+cf5ede05095cc933 Físico
+37edf9856ea8f40a Detalhes do físico
+74865267a44cbd62 Cor de pele base
+c956235cf48ab1e7 Cor da pele
+eb4e9ccb88a923ca Rostos prontos
+60a9587ed585d0d5 Detalhes do rosto
+57499f7edec51888 Salvar nos favoritos
+ee74fb3cf2368ab7 Carregar favorito
+591938dd9008ba97 Porte
+12710e221a6d1d82 Feições
+05fd37b3c3d81433 Formato do rosto
+71b5c9982700979b Região dos olhos
+186c6d9279ba9c16 Batom
+1583a1ca16ead3da Cabelo e pelos faciais
+a2752dc979bb01de Pupilas
+c44e15ad0a52e472 Tatuagem/Marca
+9bc0b9ce3b733a6b Equilíbrio do rosto
+8d266ad7b5e82430 Testa/Glabela
+20fc629a77ece220 Arco da sobrancelha
+7e55666107464d0f Olhos
+23cdeba18d029c27 Dorso do nariz
+2cc8861460a4c4ff Narinas
+b267ef535de196e6 Bochechas
+5add9bfa1b658673 Lábios
+707a07eb49e24b86 Boca
+7b96915cf17f5b99 Queixo
+fd0ca89fd56bfc09 Mandíbula
+9b049cb3a24d7872 Cor de cabelo/sobrancelha/barba
+687074c6e084f42f Cabelo
+0fe97e2c7a9c5f4a Cor do cabelo
+89e35b2308a08185 Sobrancelha
+b077badeabf0cf90 Cor da sobrancelha
+b9e1b2486399d705 Barba
+1782f44aea08ed10 Cor da barba
+d324eed92d500cd4 Cílios
+66c7352258d8f1bf Cor dos cílios
+86f603b91ade45d2 Cor das pupilas
+5d3c9b53329a3795 Pupila direita
+4b55c105dc4cd2c0 Cor da pupila direita
+b47b31ef8c9b6ca6 Pupila esquerda
+791799970f1500c3 Cor da pupila esquerda
+40bb7a7e9fcd04f7 Cor da tatuagem/marca
+dca3dfb61e93d8be Ajustar tatuagem/marca
+d3e10148fe01e92d Rosto parecido
+c9ce9e283c1c6aff Maquiagem
+62bcd8ea83ca4edb Musculatura
+d9a7138b9ac73fe7 Pelos do corpo
+09fd448a46100479 Voz jovem
+f9d01e562fba9e11 Voz madura
+1f29000a31bbdafc Voz idosa
+cce380a7127860f6 Magro
+b400366b1227f156 Muito magro
+5014a1ffe900ea25 Corpulento
+df36412574e062c5 Muito corpulento
+1c0102d7e3925962 Tronco corpulento
+a2961fbaf86bd94b Pernas corpulentas
+5b1f5e1faadcd8b2 Cabeça pequena
+cad00785f2cc92f8 Cabeça grande
+0ef4ebeaf44a9927 Musculoso
+3b39ac3a6b9ce1e0 Grosso
+44b4d464d3f6f6f2 Pequeno
+583b795eab7d4e18 Grande
+3f342c46940c237b Claro
+1f9ff406e61ab51d Laranja
+73fad8c952432703 Azul
+d3b0976b1534062b Roxo
+9fefc85106005bf1 Amarelo
+5cf39441051f544e Vermelho
+98accb77e80fb016 Verde
+c3dc8203a103f7c1 Lívido
+43a9b8b3053f5e42 Rosado
+8c95fbd71f0d2afd Pálido
+f8204796ccc090c2 Branco
+f0e63fa8525c2b22 Masculino
+7a4a4b4617f7ee2e Feminino
+16dbc38dcb10a62d Fraco
+d294c7a5535304b6 Forte
+fd79b6714f9c0390 Azul-claro
+296579339c73eb5a Vermelho-escuro
+a41837b4194652b7 Azul-escuro
+05bed4de8e5a348c Vermelho-vivo
+7e3d5a980e6cf3b2 Estreito
+abd244581711b20a Largo
+54bc787c6e43c422 Nariz
+3c94aecb0f23175b Testa
+f688439c2cc2e406 Côncavo
+71eb441ef922c2a4 Convexo
+eed7db174f8266bf Baixo
+2a193cf0de48f080 Cima
+ff8c212f22a6a8d0 Leve
+5b81b8def43d7689 Fundo
+8f1bf7e2f6e3ad01 Baixo
+10ba5ddfd7b76a73 Alto
+ab1c70cf863c1b72 Dentro
+6d8a9f38425f848b Fora
+3128caff88c8574f Curto
+c7e3853c5cca937f Longo
+0c074b387d96b14e Fino
+09a10e93f8345824 Franzir
+46ad81ff7635d233 Triste
+66a45cefd96f22d5 Feliz
+805621272b38c554 Frente
+71ae7a27b4b84d8e Voltar
+a89adbb8a9725966 Esquerda
+f4745a550b1df435 Direita
+7a46d74dee989987 Girar p/ esquerda
+b9d9abcc86b9fb6c Girar p/ direita
+45e80e45a1b3eee3 Abdômen
+a51bd9232956d9b0 Braços
+198c2ba9017efc52 Tom da pele
+ced371e9d9cc80b5 Cor da pele, camada 1
+ced6d7e9d9cf63de Cor da pele, camada 2
+ceda3de9d9d24707 Cor da pele, camada 3
+4bd8cd241a13cc00 Cor do dorso do nariz
+1fc315d01dd3b810 Cor das bochechas
+0951c0fdc389cf27 Linhas do sorriso
+cec273e9d9be10e8 Cor da pele, camada 4
+53e34da9e1cac14b Idade aparente
+e24872d51496dbed Estética do rosto
+965a834a370dcfbb Ênfase das formas
+2dbfff3d407e2fcc Tom ao redor dos olhos
+55a0361d018fd918 Brilho das órbitas
+d87b232c647296bc Brilho das pálpebras
+d0e23a1aa28caec0 Cor das pálpebras
+444d46ecb8cd4138 Delineador
+0164255f1355015a Sombra dos olhos
+9f6bb528786cd32f Batom 1
+9f618328786429b4 Batom 2
+5555cf259d6d2287 Tamanho do nariz
+6a669492aa2dbe12 Proporção nariz/testa
+af078f33d7eacc71 Saliência do rosto
+6041dd0c8570cd57 Espaço vert. do rosto
+26332daebc57985d Inclinação das feições
+a70b61009eff5ec4 Espaço horiz. do rosto
+478699ad3c91d5e6 Profundidade da testa
+9ee01e5a316264e6 Saliência da testa
+9c004c59a0144692 Altura do dorso
+de9254c7e664db4e Saliência do dorso 1
+de8eeec7e661f825 Saliência do dorso 2
+52481718470d0c3b Largura do dorso
+3d3159f01417a69f Altura do arco
+6aeb7ab8f4cd8fe6 Arco interno
+7a2e2f5cf7b597b9 Arco externo
+8095aa3def2cf195 Posição dos olhos
+634fcd5813f6deb1 Tamanho dos olhos
+c6035b27f71443d0 Inclinação dos olhos
+32b58421ed5239c5 Distância dos olhos
+84ea26cb18bb6c3a Profundidade do dorso
+565087ac9dacc673 Comprimento do dorso
+6ffb3c5204488603 Posição do nariz
+f0ddb8b285e57cf8 Altura da ponta do nariz
+cd5a8b2f6c2045f7 Saliência do nariz
+a754076f062666ed Altura do nariz
+842adb4049d801f6 Inclinação do nariz
+88cf9687a54e61e0 Inclinação das narinas
+f05d6b8773d3fd01 Tamanho das narinas
+d8fbcf15cabe84ca Largura das narinas
+967a47d86c22dd91 Tamanho nasal
+5087ce569a1edc14 Altura da maçã do rosto
+781ce73955fce5de Profundidade da maçã
+50aebb8511ac24cd Largura da maçã do rosto
+05aaac740636b22e Saliência da maçã
+b9cd38f351ddabff Formato dos lábios
+6f449bd871902d64 Expressão da boca
+413e2ba5e2da25e8 Volume dos lábios
+90116d9d7710293d Tamanho dos lábios
+043e0e6c1906e44d Saliência dos lábios
+27127326ed4e56ae Espessura dos lábios
+3d7a04b6f75392f3 Saliência da boca
+7df3acc5eaf88a12 Inclinação da boca
+aa767b02a7d4bf40 Oclusão
+db4ab7bd0ba76c47 Posição da boca
+4836be93b405ddd8 Largura da boca
+db7436351088ad44 Distância boca-queixo
+005c156b7b7c83b5 Posição da ponta do queixo
+a305fd968fa4d3ad Comprimento do queixo
+9cf8558c4a7fa894 Saliência do queixo
+048e89438cc18fe4 Profundidade do queixo
+ae1c0c5b46e2b604 Tamanho do queixo
+b978a0856502918e Altura do queixo
+307b7a203e2b0267 Largura do queixo
+da9cf7c2b25c9b44 Saliência da mandíbula
+2ff8e0b86ed368d7 Largura da mandíbula
+44e51bf2eafa4482 Mandíbula inferior
+53eb665c9d09fb97 Contorno da mandíbula
+20cb4f6d74df7e2f Posição (vertical)
+d2be456f3d086a0b Posição (horizontal)
+2f7631ef7c2578f4 Ângulo
+8b76eaa139410144 Expansão
+4519d5b31ff77f9f Mandar fantasma para casa
+ad32d3051c619e62 Vitórias multijogador
+7ee9447028162b74 SELEÇÃO DE PERSONAGEM
+0a1f55a8aa4b4749 Cavaleiro Errante
+b8b0b8c1b7b6d397 Carrasco da Academia de Magia
+e53246bbfe822ffc Apóstolo do Caminho Branco
+a3e10f4ca1f96bed Arauto Branco
+42e7413ea0a42d2c Assassino da Academia
+8677ccc43506b4ff Espada Reta Especial
+9f7dbc6af3520d0d Espada de Estocada Especial
+ad8014a31f23fb97 Guarda do Leão
+bcedaa61882b6f7d Chama Negra de Elfriede
+3ccc6da342f4b13a Cunha Aberta
+53fdbc9a3887ec3b Dardo de Pena
+0746cb6e2c45c90c Ira da Terra
+f144cb23f5cf0028 Soprar Fogo
+11ec5b615573510e Tremor
+3dc9310243ed828b Arremessar Lança
+dcfa5802c2fbb6a7 Guarda de Elfriede
+3191491fce4036d1 Rajada da Ave de Rapina
+c9dec064ebcda0bf Perfurar a Terra
+e0d0e76d6f0ebf02 Despertar
+a929ce9711c75669 Chama da Despedida
+644ce3f3f9b45c9c O Mundo Pintado de Ariandel
+8640ff0a8853a4a6 Irmã Friede
+39c284e413b2dc32 Campo Nevado
+01693020e1fd8c73 Caverna da Ponte de Corda
+5bef39585366580e Vilarejo dos Corvianos
+bb4eccc700eca35b Passagem da Montanha Nevada
+bd4260e4278383fe Capela de Ariandel
+bb233a36fd81a13d Guarda-túmulo do Campeão
+a11f80c4d3f28f79 Profundezas da Pintura
+a0562fc0c833b890 Combatente
+a35ffaae2c6c2ad7 Vitórias seguidas
+c916811fc19c2125 Formato da partida
+39a958abf1f6501c Arena
+654b4476e7f5d5d6 Busca por senha
+b311b5778ced76f6 Entrar na partida
+fad16bd35c10c831 Honra em duelos
+14110c265f3be9e1 Honra em brigas/equipes
+246da40dd2f1e855 Duelo
+21894728272b726e Briga de 2 jogadores
+9860ac3c5ccc2188 Briga de 4 jogadores
+7e9e5da816faaeaa Briga de 6 jogadores
+d78f78e7bd5cf4d9 2 contra 2
+7c910fdf6d5c8561 3 contra 3
+2913fb123dfed161 Briga (grupo)
+5d43a23b653d7cc6 Partida em equipe (grupo)
+1032b0620f0274ae Aleatório
+235dd5aff0682577 Grande Telhado
+e1105173c7c2baff Ruínas do Dragão
+5d51cfe82d946f4f Fornalha das Chamas
+895e9c79674f1521 Um contra um, até a queda de um dos dois.\nO Frasco de Estus é proibido.\nO Frasco de Estus Cinzento é limitado.
+6949d5ff36cbb68e Cada um por si.\nVence quem derrotar mais no tempo dado.\nOs dois Frascos de Estus são limitados.
+6ca90d77f4cf3713 Os combatentes se dividem em duas equipes.\nVence quem derrotar mais no tempo dado.\nOs dois Frascos de Estus são limitados.
+b691a287d9aa6999 Entrar numa briga de 4 ou de 6 jogadores.
+bbaa5521766ee5d3 Entrar num 2 contra 2 ou 3 contra 3.
+0a650b925585bd7b Maior combatente: <?mvpName?>
+cf75aaf5a68b185e PF consumidos a cada uso
+c01f08d0c5fa843c Lanças da Igreja
+54116750dc91dec1 Espada Ultragrande (Par)
+937b5be03df6d775 Escudo Grande (Par)
+4372755a75dbcfd1 Lâmina de Cristal
+f42aa6b1e1215fa0 Lâmina do Perigo
+4f1dc67dd8c15d52 Decepar
+c0aa18dc116627df Chamado à Pedra
+824243978ace2292 Estandarte de Guerra de Lothric
+4c52eea160a99c9a Roda de Vento
+557027884e2f29ba Loucura do Rei Insano
+599a5eca3f277348 Bloqueio
+ca8905d4e2dc02c2 Flecha Invisível
+4b3b7fdee96bac5a Tiro Repetido
+80e8c956b804f524 Canto das Profundezas
+5443f7473f1a9204 Ramo do Banquete
+2ba16076d28bcce0 Prece por Favor
+03715f4193a0ce3c Sopro do Dragão
+ff66296ea835469a Rugido do Dragão
+11c2a02edcfe63b4 O Monte de Restos
+f4bff270923bb3b0 A Cidade Anelada
+b43efa4f01cb4bba O Príncipe Demônio
+a316f1a1471eb038 Ruínas do Pico de Terra
+f8018dc6e99c979c Dentro das Ruínas do Pico de Terra
+545655d531261781 Ruínas de Lothric
+51b35bc533333d6e Igreja de Filianore
+1fe84cd2182cee9d Midir, Devorador das Trevas
+bb35fdfc3a0003a8 Mirante do Mausoléu
+7e8fc020e63e55ce Muralha Interna Anelada
+de99b6008dba3b6b Ruas da Cidade Anelada
+216f7d7bdb05deb3 Túmulo Compartilhado
+c80b413382f51a08 Cavaleiro Escravo Gael
+1622a95d2324da0c Repouso de Filianore
+8c296d8bc028c597 Lança da Igreja
+c84cfd2498372d3b Perturbador do Sono
+9b7359404690de35 Contrato de uso do Serviço Online de Dark Souls™ Ⅲ: The Fire Fades™ Edition
+e702b5ec74aad9c5 Equipe preferida
+98a207502cfa373b A senha vale para
+dd33c6d5102ec2fb Qualquer
+f06e79e8cced2831 Equipe A
+f071dfe8ccf00b5a Equipe B
+9f3200c4656bba64 Todos
+ff697ba7a1c1fc6b Só a equipe aliada
+167082665b699564 Aliados e inimigos são reunidos\npela mesma senha escolhida antes
+870053f796546b47 A equipe aliada é reunida pela própria senha,\ne a inimiga, por outra
+8f205e03651b83d1 Praça Redonda
