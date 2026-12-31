@@ -15,9 +15,19 @@
 - **Captura de quadros (`.dfc`)** no menu do jogo, na aba Sessão. A última captura vai no pacote de logs.
 - **Remover ou reimportar o Dark Souls de PC não apaga mais o save:** o jogo gravava o save fora da pasta que o launcher guarda, exporta e sincroniza. Por isso, restaurar um backup também não tinha efeito. O save muda de lugar sozinho na primeira abertura.
 - **Saves do Dark Souls de PC protegidos:** cada gravação completa ganha cópia e um histórico curto, e um save cortado volta para a última cópia boa ao abrir.
+- **Atualização 1.03 do Dark Souls III pela launcher:** escolha o `.PKG` da atualização em Jogos > Dark Souls III. Ela fica ao lado do jogo, sem mudar os arquivos dele, e pode ser desligada ou removida. O APK já leva o código das versões 1.00 e 1.03.
+- **Dark Souls III em português do Brasil:** textos, itens, diálogos e menus, com tradução feita para o Bonfire. O idioma se troca na página do jogo. Os arquivos do jogo não mudam.
+- **Saves de todos os jogos:** Mais > Saves exporta e importa o progresso de cada jogo, com uma pasta sua para cada um e cópia automática ao sair, se quiser. Antes de importar, os saves atuais são guardados.
+- **Dark Souls III mais rápido na Mali:** no Poco X6 Pro, a mesma cena foi de 13,7 para 17,8 FPS. Galhos finos muito distantes podem sumir. Ainda não chega a 30.
 - **Dark Souls III mais frio:** o limite de FPS baixa em degraus quando o aparelho esquenta e volta quando esfria. Há a opção de 40 FPS nas telas que a comportam.
 
 ### Correções (Issues e Comunidade)
+- **Saves e Station-Z:** o envio para a nuvem acontecia ao abrir o jogo, e não ao sair. Agora acontece ao sair.
+- **Instalação do Dark Souls III:** trocar de aba não cancela nem repete mais a extração; cópias de ISO e DLC cortadas no meio dão erro em vez de parecerem prontas.
+- **Dark Souls III aberto com a tela bloqueada ou em pé:** o jogo parava num retângulo estreito. Agora espera a tela.
+- **Teclado:** não cobre mais o campo de texto no Dark Souls III e no Dark Souls de PC.
+- **Editor de controles:** trocar de layout não descarta mais o que você já mudou.
+- **Drivers:** um pacote ruim com o mesmo nome não apaga mais o driver que funcionava.
 - **Dark Souls (Xbox 360) com pacote de tradução completo:** os pacotes que trazem os arquivos `dvdbnd` inteiros trocavam também as regras do jogo pelas de outra revisão: o chefe do Asilo não dava a chave e a fogueira ficava sem "subir de nível". Agora só os textos, as vozes e os filmes do pacote são usados.
 - **Importar ISO:** uma ISO boa podia ser recusada com o armazenamento ocupado por outra cópia. Agora o app tenta de novo antes de recusar.
 - **Faixa azul ou escura no fim da imagem (#24):** abaixo de 100% de resolução o Dark Souls de Xbox 360 perdia as últimas linhas; a 100%, algumas GPUs mostravam uma faixa escura.
@@ -29,7 +39,7 @@
 - **Outra revisão do disco (#19, #26):** o app reconhece as revisões que nunca abrem, diz qual Media ID serve e não abre mais uma tela preta. Cópias diferentes com o mesmo código não geram mais aviso.
 - **Dark Souls (PC) (#26, #27):** erro de script não fecha mais o jogo; brilhos azuis nas paredes molhadas corrigidos; volta do segundo plano sem travar; falha ao abrir explicada na tela; todos os quadros desenhados chegam à tela (no Mi A3, de 5,9 para 11,7 FPS).
 - **Relógio da GPU preso (Adreno):** depois de um jogo de Xbox 360, a GPU podia ficar no relógio mínimo e deixar o jogo seguinte lento.
-- **Dark Souls III (#22, #28):** usa o driver escolhido na aba Drivers; recusa o pacote de atualização antes de extrair e diz a versão aceita; registra o pipeline que derruba o driver da Mali e evita repeti-lo; perfil próprio para Adreno 610/618/619.
+- **Dark Souls III (#22, #28):** usa o driver escolhido na aba Drivers; recusa antes de extrair um pacote de versão sem suporte e diz as aceitas; registra o pipeline que derruba o driver da Mali e evita repeti-lo; perfil próprio para Adreno 610/618/619.
 - **Trocar de driver não apaga mais os caches de shader (#8):** cada driver tem o seu.
 - **Modo seguro (#8):** não desliga mais as otimizações para sempre.
 - **GPU que para de responder:** o app fecha o jogo com um relatório e abre a próxima vez num perfil seguro, uma única vez.

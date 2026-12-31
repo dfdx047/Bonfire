@@ -899,3 +899,15 @@ O replay do PC deixava a memória do guest em `/dev/shm` quando era morto. Só a
 - Os jogos abrem só com as ISOs (DS3: só a pasta). Tabela em `reports/16-v0.6.3.md`; ReNut nos dois aparelhos em `reports/17-estudo-renut.md`.
 - Odin 3: 74 arquivos do backup conferidos; `fan_mode` 4. RP5, Mi A3 e RG Cube ainda têm o candidato anterior.
 - Lição: save posto pelo shell precisa de 666/777, senão o DS2 para em "Falha ao salvar o jogo". `bench_game.py` já faz isso.
+
+### DS3 1.03, PT-BR, saves e correções da launcher (31/12, noite)
+- **Atualização 1.03:** o `.PKG` vai para `<jogo>-update`; `Ds3Overlay` junta dump, atualização e tradução numa pasta de atalhos. O APK leva dois AOT.
+  Odin 3: instalar (5 s), trocar de aba no meio, abrir, sair, remover e voltar à 1.00. Lá o teste vai só até o menu do título.
+- **PT-BR:** 17.333 textos (`tools/ds3/ptbr`). `build/lab` não vai para o git; para achar textos sem tradução, comparar as chaves de `ptbr.bin` com os FMG.
+  Lição: a tabela dita completa não tinha as mensagens de sistema do PS4. Só apareceu com o jogo aberto.
+- **Saves:** os quatro jogos exportam e importam com o mesmo conteúdo (CRC contra o backup inicial). O shell não lê saves gravados pelo app: usar o exportador.
+- **Defeito antigo achado no caminho:** o resultado do `StationCloudGate` chega antes do `onResume`; a volta do jogo era marcada ao abrir.
+- **Poco:** a bancada apagava a tela para esfriar e o aparelho se bloqueou. `bench_ds3.py` não apaga mais a tela e avisa se houver bloqueio.
+- **Lição do adb:** `exec-in` guarda em RAM tudo o que ainda não enviou (chegou a 17 GB). Mandar em lotes pequenos e esperar cada um.
+- **30 FPS no Poco: não atingido.** A GPU fica 92% ocupada a ~580 MHz, de 1400 MHz. Falta medir a compactação de vértices (`DS3_LOD_COMPACT`, desligada),
+  repetir o modo permissivo e ver por que o sistema não sobe o relógio.

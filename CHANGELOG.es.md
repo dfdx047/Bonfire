@@ -15,9 +15,19 @@
 - **Captura de cuadros (`.dfc`)** en el menú del juego, pestaña Sesión. La última captura va en el paquete de registros.
 - **Quitar o reimportar Dark Souls de PC ya no borra la partida:** el juego la guardaba fuera de la carpeta que el launcher conserva, exporta y sincroniza, así que restaurar una copia tampoco tenía efecto. La partida cambia de lugar sola la primera vez que se abre.
 - **Partidas de Dark Souls de PC protegidas:** cada guardado completo tiene una copia y un historial corto, y una partida cortada vuelve a la última copia buena al abrir.
+- **Actualización 1.03 de Dark Souls III desde el lanzador:** elige el `.PKG` de la actualización en Juegos > Dark Souls III. Queda junto al juego sin cambiar sus archivos, y se puede desactivar o quitar. El APK incluye el código de las versiones 1.00 y 1.03.
+- **Dark Souls III en portugués de Brasil:** textos, objetos, diálogos y menús, traducidos para Bonfire. El idioma se cambia en la página del juego. Los archivos del juego no cambian.
+- **Partidas de todos los juegos:** Más > Partidas exporta e importa el progreso de cada juego, con una carpeta tuya para cada uno y copia automática al salir, si quieres. Antes de importar se guardan las partidas actuales.
+- **Dark Souls III más rápido en Mali:** en el Poco X6 Pro la misma escena pasó de 13,7 a 17,8 FPS. Las ramas finas muy lejanas pueden desaparecer. Aún no llega a 30.
 - **Dark Souls III más frío:** el límite de FPS baja por escalones cuando el dispositivo se calienta y vuelve cuando se enfría. Hay una opción de 40 FPS en las pantallas que la admiten.
 
 ### Correcciones (Issues y Comunidad)
+- **Partidas y Station-Z:** el envío a la nube ocurría al abrir el juego, no al salir. Ahora ocurre al salir.
+- **Instalación de Dark Souls III:** cambiar de pestaña ya no cancela ni repite la extracción; las copias de ISO y DLC cortadas dan error en vez de parecer completas.
+- **Dark Souls III abierto con la pantalla bloqueada o en vertical:** el juego se detenía en un rectángulo estrecho. Ahora espera a la pantalla.
+- **Teclado:** ya no tapa el campo de texto en Dark Souls III ni en Dark Souls de PC.
+- **Editor de controles:** cambiar de diseño ya no descarta tus cambios.
+- **Drivers:** un paquete malo con el mismo nombre ya no borra el driver que funcionaba.
 - **Dark Souls (Xbox 360) con un paquete de traducción completo:** los paquetes que traen los archivos `dvdbnd` enteros también cambiaban las reglas del juego por las de otra revisión: el jefe del Asilo no daba la llave y la hoguera no tenía "subir de nivel". Ahora solo se usan los textos, las voces y las películas del paquete.
 - **Importar una ISO:** una ISO correcta podía ser rechazada con el almacenamiento ocupado por otra copia. Ahora la app lo intenta de nuevo antes de rechazarla.
 - **Franja azul u oscura al final de la imagen (#24):** por debajo del 100% de resolución, Dark Souls de Xbox 360 perdía las últimas líneas; al 100%, algunas GPU mostraban una franja oscura.
@@ -29,7 +39,7 @@
 - **Otra revisión del disco (#19, #26):** la app reconoce las revisiones que nunca abren, dice qué Media ID sirve y ya no abre una pantalla negra. Las copias distintas con el mismo código ya no muestran aviso.
 - **Dark Souls (PC) (#26, #27):** un error de script ya no cierra el juego; corregidos los brillos azules en las paredes mojadas; volver del segundo plano ya no lo bloquea; si no abre, la pantalla explica por qué; todos los cuadros dibujados llegan a la pantalla (Mi A3: de 5,9 a 11,7 FPS).
 - **Reloj de la GPU atascado (Adreno):** después de un juego de Xbox 360, la GPU podía quedarse en el reloj mínimo y ralentizar el juego siguiente.
-- **Dark Souls III (#22, #28):** usa el driver elegido en la pestaña Drivers; rechaza el paquete de actualización antes de extraerlo e indica la versión aceptada; registra el pipeline que cierra el driver de Mali y evita repetirlo; perfil propio para Adreno 610/618/619.
+- **Dark Souls III (#22, #28):** usa el driver elegido en la pestaña Drivers; rechaza antes de extraer un paquete de versión no compatible e indica las aceptadas; registra el pipeline que cierra el driver de Mali y evita repetirlo; perfil propio para Adreno 610/618/619.
 - **Cambiar de driver ya no borra las cachés de shaders (#8):** cada driver tiene la suya.
 - **Modo seguro (#8):** ya no desactiva las optimizaciones para siempre.
 - **GPU que deja de responder:** la app cierra el juego con un informe y abre la siguiente sesión, una sola vez, en un perfil seguro.
