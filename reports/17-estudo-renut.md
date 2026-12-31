@@ -17,6 +17,10 @@ Mesmo APK, mesma cena, 60 s por rodada, uma rodada de cada:
 | RG Cube, 360p | DS1 | 30,0 FPS, GPU 26,5 ms | 30,0 FPS, GPU 26,5 ms |
 | Mi A3, 360p | DS2 | **22,2 FPS** | 19,4 FPS |
 | Mi A3, 360p | DS1 | **30,0 passos**, 15,0 imagens novas | 27,5 passos, 13,7 imagens novas |
+| Odin 3, 720p | DS2 | 60,0 FPS (teto), GPU 9,9 ms | 60,0 FPS (teto), 1% pior 58,9 contra 53,1 |
+| Odin 3, 720p | DS1 | 30,0 FPS (teto) | 30,0 FPS (teto) |
+| Poco X6 Pro, 540p | DS2 | 31,9 FPS sem o limite de 30 | **40,5 FPS** sem o limite de 30 |
+| Poco X6 Pro, 540p | DS1 | 30,0 FPS (teto) | 30,0 FPS (teto) |
 
 Memória do processo menor no nativo em todos os casos: cerca de 1 GB a menos no RG Cube, 130 a 260 MB nos outros dois.
 O tempo de GPU do Xenos e o do nativo vêm de medidores diferentes; servem de ordem de grandeza, o FPS é a comparação direta.

@@ -893,3 +893,9 @@ O replay do PC deixava a memória do guest em `/dev/shm` quando era morto. Só a
 - Lição: a bancada mede FPS mesmo com a cena preta. Olhar a captura de cada rodada antes de anotar o número.
 - `external/renut` fica fora do git: `patches/renut/0070` a `0072` são refeitos com `build/lab/renut/patches.sh`.
 - Aparelhos devolvidos: saves originais por MD5 e `Bonfire-v0.6.3-candidato` instalado no RP5, no Mi A3 e no RG Cube.
+
+### Poco X6 Pro e Odin 3 (31/12, noite)
+- Candidato novo em `APK/teste` (MD5 `742d23ce…`), com o pacote de tradução, a leitura de ISO e o aviso do DS3. `verifyReleaseEngines` e `unzip -l` OK.
+- Os jogos abrem só com as ISOs (DS3: só a pasta). Tabela em `reports/16-v0.6.3.md`; ReNut nos dois aparelhos em `reports/17-estudo-renut.md`.
+- Odin 3: 74 arquivos do backup conferidos; `fan_mode` 4. RP5, Mi A3 e RG Cube ainda têm o candidato anterior.
+- Lição: save posto pelo shell precisa de 666/777, senão o DS2 para em "Falha ao salvar o jogo". `bench_game.py` já faz isso.
