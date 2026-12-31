@@ -1,0 +1,563 @@
+From 09f4ca88fba43e1767a26b13b1fd6152b32b8863 Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 23:04:28 +0000
+Subject: [PATCH 6/7] bonfire: runtime reconhece o DS3 1.00 e o 1.03 pelo eboot
+
+HUD, limitador de passo e modo de teste usavam enderecos fixos da 1.00. A tabela
+de cada versao fica em ds3_version.h e e escolhida ao carregar o jogo.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/ds3_version.h         | 19 +++++++++
+ src/probe.c               | 66 ++++++++++++++++--------------
+ src/runtime_ds3_version.c | 84 +++++++++++++++++++++++++++++++++++++++
+ src/runtime_godmode.c     | 32 ++++++++++-----
+ src/runtime_hud.c         | 47 ++++++++++++++--------
+ src/runtime_pacer.c       | 13 +++---
+ 6 files changed, 198 insertions(+), 63 deletions(-)
+ create mode 100644 src/ds3_version.h
+ create mode 100644 src/runtime_ds3_version.c
+
+diff --git a/src/ds3_version.h b/src/ds3_version.h
+new file mode 100644
+index 0000000..a65bd01
+--- /dev/null
++++ b/src/ds3_version.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Bonfire: the Dark Souls III eboot versions this runtime knows (1.00 and 1.03, both CUSA07439). The port's addresses are
++ * image offsets of 1.00; ds3_at() gives the same place in the running image. The table was made by tools/ds3/version_map.py
++ * of the Bonfire repository (sister functions of both images; data by the vote of every matched reference), only offsets.
++ * An address without a row stays as it is, and the byte checks at its use refuse it on 1.03. */
++#pragma once
++#include <stdint.h>
++#include <string.h>
++
++/* 100 or 103; decided once, from the image as loaded (before any patch), by ds3_version_detect(). */
++extern int ds3_version;
++void ds3_version_detect(const unsigned char *image, uint64_t image_size);
++uint32_t ds3_at(uint32_t rva_100);
++/* Offsets inside PlayerIns: from +0x18c0 on, 1.03 has 8 more bytes in front. */
++static inline uint32_t ds3_player_at(uint32_t offset) { return offset + (ds3_version == 103 && offset >= 0x18c0 ? 8u : 0u); }
++/* `code` (1.00's bytes) with 1.03's bytes in its place when that build runs. */
++static inline int ds3_code_is(const unsigned char *at, const void *code_100, const void *code_103, uint32_t n) {
++    return !memcmp(at, ds3_version == 103 && code_103 ? code_103 : code_100, n);
++}
+diff --git a/src/probe.c b/src/probe.c
+index f06058b..7bc53f7 100644
+--- a/src/probe.c
++++ b/src/probe.c
+@@ -12,6 +12,7 @@
+ #include "runtime.h"
+ #include "runtime_godmode.h" /* DS3 port (0251): DS3_GODMODE */
+ #include "runtime_hud.h" /* DS3 port (0273): DS3_HUD_PROBE */
++#include "ds3_version.h" /* Bonfire: 1.00 and 1.03 addresses */
+ #include "guest_cpu.h"
+ #include "gpu/bbgpu.h"
+ #if !defined(__GNUC__) || (!defined(__x86_64__) && defined(_WIN32))
+@@ -730,8 +731,8 @@ static void apply_patches(const char *path, Segment *segments, uint64_t ns, cons
+  * Only the sizes the native code library has a variant of device init for (the DS3 repo's
+  * data/ds3_patches/ds3-scene.txt, with both sites): a function patched any other way has no native code
+  * and the game would stop at its first call. */
+-#define DS3_VIEW_SIZE_SITE 0x210f237u
+-#define DS3_DEPTH_SIZE_SITE 0x210f4a0u
++#define DS3_VIEW_SIZE_SITE ds3_at(0x210f237u)
++#define DS3_DEPTH_SIZE_SITE ds3_at(0x210f4a0u)
+ static void ds3_scene_size(uint64_t image_size) {
+     static const unsigned char original[12]={0x83,0xc1,0x03,0x83,0xc0,0x03,0x83,0xe1,0xfc,0x83,0xe0,0xfc};
+     static const unsigned char depth_original[21]={0x48,0x8b,0x84,0x24,0x20,0x01,0x00,0x00,
+@@ -785,16 +786,20 @@ static void ds3_scene_size(uint64_t image_size) {
+  *   16:9 in the middle of the height, so the markers' y factor becomes -0.5 * (16:9) / aspect and x stays 0.5.
+  *   Accepted from 1:1 to 4:1.
+  * Every byte is checked before the first is written; any difference (another build of the game) writes nothing. */
+-#define DS3_ASPECT_SITE 0x15ad20du
+-#define DS3_ASPECT_BRANCH 0x15ad229u
+-#define DS3_ASPECT_VALUE 0x4c97b40u
+-#define DS3_MARKER_VECTOR_A 0x403c7a0u
+-#define DS3_MARKER_VECTOR_B 0x4014a80u
++#define DS3_ASPECT_SITE ds3_at(0x15ad20du)
++#define DS3_ASPECT_BRANCH ds3_at(0x15ad229u)
++#define DS3_ASPECT_VALUE ds3_at(0x4c97b40u)
++#define DS3_MARKER_VECTOR_A ds3_at(0x403c7a0u)
++#define DS3_MARKER_VECTOR_B ds3_at(0x4014a80u)
+ static void ds3_aspect(uint64_t image_size) {
+     static const unsigned char original[22]={0xc5,0xfa,0x5e,0xd1,                         /* vdivss xmm2,xmm0,xmm1 */
+                                              0xc5,0xfa,0x10,0x0d,0x87,0xac,0xad,0x02,     /* vmovss xmm1,[16:9] */
+                                              0xc4,0xc1,0x7a,0x11,0x56,0x54,               /* vmovss [r14+0x54],xmm2 */
+                                              0xc5,0xf8,0x2e,0xca};                        /* vucomiss xmm1,xmm2 */
++    static const unsigned char original_103[22]={0xc5,0xfa,0x5e,0xd1,0xc5,0xfa,0x10,0x0d,0xcf,0xad,0xad,0x02,
++                                                 0xc4,0xc1,0x7a,0x11,0x56,0x54,0xc5,0xf8,0x2e,0xca};
++    static const unsigned char code_103[22]={0xc5,0xfa,0x10,0x15,0x5b,0xd4,0x6e,0x03,0xc4,0xc1,0x7a,0x11,0x56,0x54,
++                                             0xc5,0xf8,0x2e,0x15,0xc5,0xad,0xad,0x02}; /* +0x4c9fbd0, +0x408d548 */
+     static const unsigned char code[22]={0xc5,0xfa,0x10,0x15,0x2b,0xa9,0x6e,0x03,             /* vmovss xmm2,[+0x4c97b40] */
+                                          0xc4,0xc1,0x7a,0x11,0x56,0x54,                       /* vmovss [r14+0x54],xmm2 */
+                                          0xc5,0xf8,0x2e,0x15,0x7d,0xac,0xad,0x02};            /* vucomiss xmm2,[16:9] */
+@@ -813,7 +818,7 @@ static void ds3_aspect(uint64_t image_size) {
+                 marker=tall ? -0.5f*(16.0f/9.0f)/aspect : 0.5f*aspect/(16.0f/9.0f);
+     const size_t marker_at=tall ? sizeof(float) : 0;
+     if (image_size<DS3_ASPECT_VALUE+sizeof(zero) ||
+-        memcmp(image+DS3_ASPECT_SITE,original,sizeof(original)) ||
++        !ds3_code_is(image+DS3_ASPECT_SITE,original,original_103,sizeof(original)) ||
+         image[DS3_ASPECT_BRANCH]!=0x76 || image[DS3_ASPECT_BRANCH+1]!=0x3e ||
+         memcmp(image+DS3_ASPECT_VALUE,zero,sizeof(zero)) ||
+         memcmp(image+DS3_MARKER_VECTOR_A,vector_a,sizeof(vector_a)) ||
+@@ -825,7 +830,7 @@ static void ds3_aspect(uint64_t image_size) {
+     memcpy(image+DS3_ASPECT_VALUE,&aspect,sizeof(aspect));
+     memcpy(image+DS3_MARKER_VECTOR_A+marker_at,&marker,sizeof(marker));
+     memcpy(image+DS3_MARKER_VECTOR_B+marker_at,&marker,sizeof(marker));
+-    memcpy(image+DS3_ASPECT_SITE,code,sizeof(code));
++    memcpy(image+DS3_ASPECT_SITE,ds3_version==103 ? code_103 : code,sizeof(code));
+     image[DS3_ASPECT_BRANCH]=0x73; /* jae */
+     runtime_code_patch_note((uintptr_t)(image+DS3_ASPECT_SITE),sizeof(code),"ds3-aspect");
+     runtime_code_patch_note((uintptr_t)(image+DS3_ASPECT_BRANCH),1,"ds3-aspect");
+@@ -843,8 +848,8 @@ static void ds3_aspect(uint64_t image_size) {
+  * DS3_LOD_LEVEL=0..20 writes that field once the object exists (a heap object: there is nothing to write at
+  * load); DS3_LOD_LEVEL=watch writes nothing and logs the level, the remote players and the frame rate the
+  * balancer sees. The object is told by its vtable (+0x4828148), read without faulting. */
+-#define DS3_LOAD_BALANCER 0x4ae8060u
+-#define DS3_LOAD_BALANCER_VTABLE 0x4828148u
++#define DS3_LOAD_BALANCER ds3_at(0x4ae8060u)
++#define DS3_LOAD_BALANCER_VTABLE ds3_at(0x4828148u)
+ static int ds3_lod_read(uint64_t address, void *out, size_t bytes) {
+     struct iovec local = {out, bytes}, remote = {(void *)(uintptr_t)address, bytes};
+     return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)bytes;
+@@ -978,6 +983,7 @@ static void *ds3_lod_watch(void *arg) {
+     return NULL;
+ }
+ static void ds3_lod_write(uint64_t image_size, uint32_t at, int is_float, uint32_t bits, uint32_t expected, const char *name) {
++    at = ds3_at(at);
+     if (image_size < (uint64_t)at + 4 || ds3_lod_write_count >= (int)(sizeof(ds3_lod_writes) / sizeof(ds3_lod_writes[0]))) {
+         printf("LOD: %s: the image is too small (%#llx): not applied\n", name, (unsigned long long)image_size);
+         return;
+@@ -1072,12 +1078,12 @@ static void ds3_lod_settings(uint64_t image_size) {
+  * changes it while the game runs (DS3_CTRL_LIVE; a missing name puts the game's own value back). Caveat, as with
+  * the game's own debug switch: a pipeline torn down while off skips releasing its velocity buffer from the post
+  * effects (+0x227e220). */
+-#define DS3_RENDERER 0x4c791a0u
+-#define DS3_RENDERER_VTABLE 0x492ddc0u
++#define DS3_RENDERER ds3_at(0x4c791a0u)
++#define DS3_RENDERER_VTABLE ds3_at(0x492ddc0u)
+ #define DS3_RENDERER_PIPELINES 0x4e08u
+-#define DS3_PIPELINE_VTABLE0 0x492e080u
+-#define DS3_PIPELINE_VTABLE1 0x492e0c0u
+-#define DS3_PIPELINE_VTABLE2 0x492e108u
++#define DS3_PIPELINE_VTABLE0 ds3_at(0x492e080u)
++#define DS3_PIPELINE_VTABLE1 ds3_at(0x492e0c0u)
++#define DS3_PIPELINE_VTABLE2 ds3_at(0x492e108u)
+ #define DS3_PIPELINE_FEATURES 0x50u
+ #define DS3_PIPELINE_BLUR_FEATURES 0x420u
+ #define DS3_PIPELINE_MOTION_BLUR 0x3e89u
+@@ -1197,8 +1203,8 @@ static void ds3_motion_blur(uint64_t image_size) {
+         memcpy(&entry_pipeline, image + DS3_PIPELINE_VTABLE0 + 0x20, 8);
+         memcpy(&entry_renderer, image + DS3_RENDERER_VTABLE, 8);
+     }
+-    if (image_size < DS3_RENDERER + 8 || memcmp(image + 0x2371d89u, read_byte, sizeof(read_byte)) ||
+-        entry_pipeline != (uint64_t)(uintptr_t)image + 0x227ff00u || entry_renderer != (uint64_t)(uintptr_t)image + 0x22687f0u) {
++    if (image_size < DS3_RENDERER + 8 || memcmp(image + ds3_at(0x2371d89u), read_byte, sizeof(read_byte)) ||
++        entry_pipeline != (uint64_t)(uintptr_t)image + ds3_at(0x227ff00u) || entry_renderer != (uint64_t)(uintptr_t)image + ds3_at(0x22687f0u)) {
+         puts("Motion blur: the renderer's code is not as expected (another build of the game?): DS3_MOTION_BLUR not applied");
+         return;
+     }
+@@ -1484,10 +1490,10 @@ static void ds3_quality(uint64_t image_size) {
+     static const int32_t levels_a[8] = {2, 3, 3, 3, 3, 3, 3, 3}, levels_b[4] = {3, 3, 3, 3};
+     uint64_t entry_renderer = 0;
+     if (image_size >= DS3_RENDERER + 8) memcpy(&entry_renderer, image + DS3_RENDERER_VTABLE, 8);
+-    if (image_size < DS3_RENDERER + 8 || memcmp(image + 0x22c9b36u, compare, sizeof(compare)) ||
+-        memcmp(image + 0x2373bb1u, dof_gate, sizeof(dof_gate)) || memcmp(image + 0x231f140u, ssao_test, sizeof(ssao_test)) ||
+-        memcmp(image + 0x4090ea0u, levels_a, sizeof(levels_a)) || memcmp(image + 0x4071880u, levels_b, sizeof(levels_b)) ||
+-        entry_renderer != (uint64_t)(uintptr_t)image + 0x22687f0u) {
++    if (image_size < DS3_RENDERER + 8 || memcmp(image + ds3_at(0x22c9b36u), compare, sizeof(compare)) ||
++        memcmp(image + ds3_at(0x2373bb1u), dof_gate, sizeof(dof_gate)) || memcmp(image + ds3_at(0x231f140u), ssao_test, sizeof(ssao_test)) ||
++        memcmp(image + ds3_at(0x4090ea0u), levels_a, sizeof(levels_a)) || memcmp(image + ds3_at(0x4071880u), levels_b, sizeof(levels_b)) ||
++        entry_renderer != (uint64_t)(uintptr_t)image + ds3_at(0x22687f0u)) {
+         puts("Quality: the renderer's code is not as expected (another build of the game?): DS3_Q_* not applied");
+         return;
+     }
+@@ -1521,7 +1527,7 @@ typedef struct {
+     long low, high;
+     const char *name;
+ } Ds3CtrlStatic;
+-static const Ds3CtrlStatic ds3_ctrl_statics[] = {
++static Ds3CtrlStatic ds3_ctrl_statics[] = { /* `at` becomes this build's in ds3_ctrl_live */
+     {"DS3_LOD_OVERRIDE", 0, 0x4a16424u, 0, 0xffffffffu, -1, 2, "LOD level override"},
+     {"DS3_LOD_BIAS", 0, 0x4adf3ccu, 0, 0, -2, 2, "LOD level bias"},
+     {"DS3_LOD_DIST_BIAS", 0, 0x4adf3b0u, 1, 0, -10000, 10000, "LOD switch distance bias Lv0<->Lv1"},
+@@ -1669,7 +1675,8 @@ static void ds3_ctrl_live(uint64_t image_size) {
+     strcpy(ds3_ctrl_path, path);
+     int usable = 0;
+     for (int i = 0; i < DS3_CTRL_STATICS; ++i) {
+-        const Ds3CtrlStatic *s = &ds3_ctrl_statics[i];
++        Ds3CtrlStatic *s = &ds3_ctrl_statics[i];
++        s->at = ds3_at(s->at);
+         if (image_size < (uint64_t)s->at + 4) continue;
+         uint32_t now;
+         memcpy(&now, image + s->at, 4);
+@@ -1694,8 +1701,8 @@ static void ds3_ctrl_live(uint64_t image_size) {
+  * its own .bss pair (guard +0x4bee8f0, flag +0x4bee8f8). Setting both to 1 at load gives the pacer the Pro
+  * behaviour while the rest of the game (GPU mode, tile modes, GNM init) stays base PS4. A data write: no native
+  * code changes, no variant needed. Our limiter (fps_limit) then caps the rate. */
+-#define DS3_FLIPPER_NEO_GUARD 0x4bee8f0u
+-#define DS3_FLIPPER_NEO_FLAG  0x4bee8f8u
++#define DS3_FLIPPER_NEO_GUARD ds3_at(0x4bee8f0u)
++#define DS3_FLIPPER_NEO_FLAG  ds3_at(0x4bee8f8u)
+ static void ds3_fps_unlock(uint64_t image_size) {
+     const char *env=getenv("DS3_FPS_UNLOCK");
+     if (!env || strcmp(env,"1")) return;
+@@ -1819,7 +1826,7 @@ static void ds3_spin_nap(uint64_t image_size) {
+     if (getenv("BB_SPIN_YIELD")) printf("CPU: BB_SPIN_NAP=1 is set: BB_SPIN_YIELD is ignored\n");
+     int set = 0;
+     for (size_t i = 0; i < sizeof(ds3_spin_sites) / sizeof(*ds3_spin_sites); ++i) {
+-        const uint32_t at = ds3_spin_sites[i].at;
++        const uint32_t at = ds3_at(ds3_spin_sites[i].at);
+         if (image_size < (uint64_t)at + ds3_spin_sites[i].code_len || memcmp(image + at, ds3_spin_sites[i].code, ds3_spin_sites[i].code_len))
+             printf("CPU: BB_SPIN_NAP=1: the barrier's %s at +%#x is not the expected code (another build of the game?): not hooked\n", ds3_spin_sites[i].what, at);
+         else if (guest_cpu_hook((uintptr_t)image + at, ds3_spin_sites[i].len, ds3_spin_nap_hook)) ++set;
+@@ -1954,7 +1961,7 @@ static int ds3_join_audit(uint64_t image_size) {
+     const char *every = getenv("BB_JOIN_AUDIT_S");
+     if (every && *every) { const long v = strtol(every, NULL, 10); if (v >= 1 && v <= 3600) ds3_ja_every_s = (unsigned)v; }
+     if (getenv("BB_SPIN_NAP") || getenv("BB_SPIN_YIELD")) printf("CPU: BB_JOIN_AUDIT=1 is set: BB_SPIN_NAP and BB_SPIN_YIELD are ignored\n");
+-    const uint32_t at = ds3_spin_sites[0].at;
++    const uint32_t at = ds3_at(ds3_spin_sites[0].at);
+     int set = 0;
+     if (image_size < (uint64_t)at + ds3_spin_sites[0].code_len || memcmp(image + at, ds3_spin_sites[0].code, ds3_spin_sites[0].code_len))
+         printf("CPU: BB_JOIN_AUDIT=1: the barrier's check-in loop at +%#x is not the expected code (another build of the game?): not hooked\n", at);
+@@ -1983,7 +1990,7 @@ static void ds3_spin_yield(uint64_t image_size) {
+     }
+     int set = 0;
+     for (size_t i = 0; i < sizeof(ds3_spin_sites) / sizeof(*ds3_spin_sites); ++i) {
+-        const uint32_t at = ds3_spin_sites[i].at;
++        const uint32_t at = ds3_at(ds3_spin_sites[i].at);
+         if (image_size < (uint64_t)at + ds3_spin_sites[i].code_len || memcmp(image + at, ds3_spin_sites[i].code, ds3_spin_sites[i].code_len))
+             printf("CPU: BB_SPIN_YIELD=1: the barrier's %s at +%#x is not the expected code (another build of the game?): not hooked\n", ds3_spin_sites[i].what, at);
+         else if (guest_cpu_hook_slot((uintptr_t)image + at, ds3_spin_sites[i].len, ds3_spin_hook, NULL)) ++set;
+@@ -2353,6 +2360,7 @@ int main(int argc, char **argv) {
+         patch_count = 0;
+     }
+     for (int i=0;i<patch_count;++i) apply_patches(patch_files[i], segments, ns, relocs, nr);
++    if (runtime_game() == RUNTIME_GAME_DS3) ds3_version_detect(image, size); /* before any patch */
+     if (runtime_game() == RUNTIME_GAME_DS3) ds3_scene_size(size); /* DS3 port: DS3_SCENE_RES */
+     if (runtime_game() == RUNTIME_GAME_DS3) ds3_aspect(size); /* DS3 port (0431): DS3_ASPECT, fill screen */
+     if (runtime_game() == RUNTIME_GAME_DS3) ds3_fps_unlock(size); /* DS3 port: DS3_FPS_UNLOCK */
+diff --git a/src/runtime_ds3_version.c b/src/runtime_ds3_version.c
+new file mode 100644
+index 0000000..436169a
+--- /dev/null
++++ b/src/runtime_ds3_version.c
+@@ -0,0 +1,84 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Bonfire: see ds3_version.h. */
++#include "ds3_version.h"
++#include <stdio.h>
++
++int ds3_version = 100;
++static const struct { uint32_t v100, v103; } table[] = { /* sorted by the first column */
++    {0xa00301, 0xa00c21},
++    {0xa08812, 0xa09132},
++    {0xc4f4e9, 0xc50459},
++    {0xc6f26d, 0xc7021d},
++    {0xeaa5af, 0xeac13f},
++    {0x1226d1c, 0x122b01c},
++    {0x125ec8c, 0x1262f9c},
++    {0x125eca3, 0x1262fb3},
++    {0x15ad20d, 0x15b276d},
++    {0x15ad229, 0x15b2789},
++    {0x17fea50, 0x18042f0},
++    {0x17fedf8, 0x1804698},
++    {0x17feec1, 0x1804761},
++    {0x17fef1e, 0x18047be},
++    {0x210f237, 0x2115687},
++    {0x210f4a0, 0x21158f0},
++    {0x21331cd, 0x213961d},
++    {0x2133200, 0x2139650},
++    {0x22687f0, 0x226ede0},
++    {0x227ff00, 0x22864f0},
++    {0x22c9b36, 0x22d0126},
++    {0x231f140, 0x2325730},
++    {0x2371d89, 0x2378489},
++    {0x2373bb1, 0x237a2b1},
++    {0x4014a80, 0x401a0c0},
++    {0x403c7a0, 0x4041e10},
++    {0x4071880, 0x4077000},
++    {0x4087ea0, 0x408d548},
++    {0x4090ea0, 0x4096560},
++    {0x4740000, 0x4748000},
++    {0x47abfc8, 0x47b3fc8},
++    {0x47f8180, 0x4800370},
++    {0x4828148, 0x4830418},
++    {0x492ddc0, 0x4936090},
++    {0x492e080, 0x4936350},
++    {0x492e0c0, 0x4936390},
++    {0x492e108, 0x49363d8},
++    {0x49b8000, 0x49c0000},
++    {0x4a16424, 0x4a1e454},
++    {0x4a9fde8, 0x4aa7e38},
++    {0x4aacc38, 0x4ab4c78},
++    {0x4ac8b50, 0x4ad0b90},
++    {0x4ac8c68, 0x4ad0ca8},
++    {0x4ac8c70, 0x4ad0cb0},
++    {0x4ac8c7e, 0x4ad0cbe},
++    {0x4ad8268, 0x4ae02a8},
++    {0x4adf3b0, 0x4ae7410},
++    {0x4adf3b4, 0x4ae7414},
++    {0x4adf3c0, 0x4ae7420},
++    {0x4adf3c4, 0x4ae7424},
++    {0x4adf3c8, 0x4ae7428},
++    {0x4adf3cc, 0x4ae742c},
++    {0x4ae5258, 0x4aed2b8},
++    {0x4ae8060, 0x4af00e0},
++    {0x4bee8e8, 0x4bf6968},
++    {0x4bee8f0, 0x4bf6970},
++    {0x4bee8f8, 0x4bf6978},
++    {0x4c791a0, 0x4c81220},
++    {0x4c97b40, 0x4c9fbd0},
++};
++void ds3_version_detect(const unsigned char *image, uint64_t size) {
++    /* The view's rounding in device init: the same 12 bytes in both, at different places. */
++    static const unsigned char code[12] = {0x83,0xc1,0x03,0x83,0xc0,0x03,0x83,0xe1,0xfc,0x83,0xe0,0xfc};
++    ds3_version = 100;
++    if (size > 0x2115687u + sizeof(code) && !memcmp(image + 0x2115687u, code, sizeof(code)) &&
++        memcmp(image + 0x210f237u, code, sizeof(code))) ds3_version = 103;
++    printf("Game build: Dark Souls III %s (Bonfire's address table)\n", ds3_version == 103 ? "1.03" : "1.00");
++}
++uint32_t ds3_at(uint32_t rva) {
++    if (ds3_version == 100) return rva;
++    size_t lo = 0, hi = sizeof(table) / sizeof(*table);
++    while (lo < hi) {
++        const size_t mid = (lo + hi) / 2;
++        if (table[mid].v100 < rva) lo = mid + 1; else hi = mid;
++    }
++    return lo < sizeof(table) / sizeof(*table) && table[lo].v100 == rva ? table[lo].v103 : rva;
++}
+diff --git a/src/runtime_godmode.c b/src/runtime_godmode.c
+index 644d8e3..daea84c 100755
+--- a/src/runtime_godmode.c
++++ b/src/runtime_godmode.c
+@@ -33,6 +33,7 @@
+ #define _GNU_SOURCE
+ #include "runtime_godmode.h"
+ #include "runtime.h"
++#include "ds3_version.h"
+ #include <inttypes.h>
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -53,26 +54,35 @@ void runtime_memory_read_backing(uintptr_t address, void *data, uint64_t size);
+ int runtime_memory_write_backing(uintptr_t address, const void *data, uint64_t size);
+ 
+ enum {
+-    WorldChrManSlot = 0x4ac8b50, WorldChrManDbgSlot = 0x4ac8c68, PlayerNoDeadFlag = 0x4ac8c70, NoWearFlag = 0x4ac8c7e,
+-    PlayerAt = 0x80, ModulesAt = 0x18c0, DataAt = 0x18, OwnerAt = 0x8, HpAt = 0xd8, MaxHpAt = 0xdc, BaseMaxHpAt = 0xe0,
++    PlayerAt = 0x80, DataAt = 0x18, OwnerAt = 0x8, HpAt = 0xd8, MaxHpAt = 0xdc, BaseMaxHpAt = 0xe0,
+     FpAt = 0xe4, MaxFpAt = 0xe8, DataBytes = 0xf0,
+-    RoStart = 0x4740000, RoEnd = 0x49b8000, /* the image's read-only data (PT_SCE_RELRO): the vtables */
+     MaxPlausibleHp = 99999,
+     TickMs = 50, IdleMs = 500, ProbeEveryMs = 2000, SummaryEveryMs = 30000, ProbeRefillLines = 20
+ };
+ 
++/* Places of 1.00, in this build's image (ds3_version.h). */
++#define WorldChrManSlot ds3_at(0x4ac8b50u)
++#define ModulesAt ds3_player_at(0x18c0u)
++#define RoStart ds3_at(0x4740000u) /* the image's read-only data (PT_SCE_RELRO): the vtables */
++#define RoEnd ds3_at(0x49b8000u)
++#define WorldChrManDbgSlot ds3_at(0x4ac8c68u)
++#define PlayerNoDeadFlag ds3_at(0x4ac8c70u)
++#define NoWearFlag ds3_at(0x4ac8c7eu)
++
+ /* The code the chain and the flags come from: if any differs, this is another build and nothing is done. */
+-static const struct { uint32_t at; uint8_t len; uint8_t code[32]; const char *what; } godmode_sites[] = {
+-    {0xa00301u, 7, {0x48,0x8b,0x05,0x48,0x88,0x0c,0x04}, "WorldChrMan's instance load"},
+-    {0xa08812u, 17, {0x48,0x8b,0x80,0xc0,0x18,0x00,0x00,0x48,0x8b,0x40,0x18,0x8b,0x80,0xd8,0x00,0x00,0x00},
++static const struct { uint32_t at; uint8_t len; uint8_t code[32], code_103[32]; const char *what; } godmode_sites[] = {
++    {0xa00301u, 7, {0x48,0x8b,0x05,0x48,0x88,0x0c,0x04}, {0x48,0x8b,0x05,0x68,0xff,0x0c,0x04}, "WorldChrMan's instance load"},
++    {0xa08812u, 17, {0x48,0x8b,0x80,0xc0,0x18,0x00,0x00,0x48,0x8b,0x40,0x18,0x8b,0x80,0xd8,0x00,0x00,0x00}, {0x48,0x8b,0x80,0xc8,0x18,0x00,0x00,0x48,0x8b,0x40,0x18,0x8b,0x80,0xd8,0x00,0x00,0x00},
+      "the HUD's HP read (+0x18c0, +0x18, +0xd8)"},
+     {0xc6f26du, 31, {0x49,0x8b,0x8e,0xc0,0x18,0x00,0x00,0x48,0x8b,0x79,0x18,0xb9,0x01,0x00,0x00,0x00,0x0f,0x4f,0xca,
++                     0x89,0x97,0xe0,0x00,0x00,0x00,0x89,0x8f,0xdc,0x00,0x00,0x00}, {0x49,0x8b,0x8e,0xc8,0x18,0x00,0x00,0x48,0x8b,0x79,0x18,0xb9,0x01,0x00,0x00,0x00,0x0f,0x4f,0xca,
+                      0x89,0x97,0xe0,0x00,0x00,0x00,0x89,0x8f,0xdc,0x00,0x00,0x00}, "the max-HP update (+0xdc, +0xe0)"},
+-    {0x125ec8cu, 7, {0x4c,0x39,0xb8,0x80,0x00,0x00,0x00}, "IsNoDead's player test"},
+-    {0x125eca3u, 7, {0x80,0x3d,0xc6,0x9f,0x86,0x03,0x00}, "IsNoDead's PlayerNoDead test"},
++    {0x125ec8cu, 7, {0x4c,0x39,0xb8,0x80,0x00,0x00,0x00}, {0x4c,0x39,0xb8,0x80,0x00,0x00,0x00}, "IsNoDead's player test"},
++    {0x125eca3u, 7, {0x80,0x3d,0xc6,0x9f,0x86,0x03,0x00}, {0x80,0x3d,0xf6,0xdc,0x86,0x03,0x00}, "IsNoDead's PlayerNoDead test"},
+     {0x1226d1cu, 32, {0xc7,0x83,0xd8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0x89,0xdf,0xe8,0x12,0x7f,0x03,0x00,0x84,
++                      0xc0,0x74,0x0a,0xc7,0x83,0xd8,0x00,0x00,0x00,0x01,0x00,0x00,0x00}, {0xc7,0x83,0xd8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0x89,0xdf,0xe8,0x22,0x7f,0x03,0x00,0x84,
+                       0xc0,0x74,0x0a,0xc7,0x83,0xd8,0x00,0x00,0x00,0x01,0x00,0x00,0x00}, "the damage code's HP 0 -> 1"},
+-    {0xc4f4e9u, 7, {0x80,0x3d,0x8e,0x97,0xe7,0x03,0x00}, "the durability loss's flag test"},
++    {0xc4f4e9u, 7, {0x80,0x3d,0x8e,0x97,0xe7,0x03,0x00}, {0x80,0x3d,0x5e,0x08,0xe8,0x03,0x00}, "the durability loss's flag test"},
+ };
+ 
+ static unsigned char *gm_image;
+@@ -333,9 +343,9 @@ void runtime_godmode_start(unsigned char *image, uint64_t size) {
+     if (!env_is("DS3_GODMODE", "1")) return;
+     if (!image) return;
+     for (size_t i = 0; i < sizeof(godmode_sites) / sizeof(*godmode_sites); ++i) {
+-        const uint32_t at = godmode_sites[i].at;
++        const uint32_t at = ds3_at(godmode_sites[i].at);
+         const uint8_t len = godmode_sites[i].len;
+-        if (size < (uint64_t)at + len || memcmp(image + at, godmode_sites[i].code, len)) {
++        if (size < (uint64_t)at + len || !ds3_code_is(image + at, godmode_sites[i].code, godmode_sites[i].code_103, len)) {
+             printf("God mode: DS3_GODMODE=1 but %s at +%#x is not the expected code (another build of the game?): "
+                    "off\n", godmode_sites[i].what, at);
+             fflush(stdout);
+diff --git a/src/runtime_hud.c b/src/runtime_hud.c
+index 6753bd6..2bea869 100755
+--- a/src/runtime_hud.c
++++ b/src/runtime_hud.c
+@@ -56,6 +56,7 @@
+ #define _GNU_SOURCE
+ #include "runtime_hud.h"
+ #include "runtime.h"
++#include "ds3_version.h"
+ #include <inttypes.h>
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -73,17 +74,22 @@ int runtime_memory_vma_info(uintptr_t address, int *prot, int *type, uintptr_t *
+ void runtime_memory_read_backing(uintptr_t address, void *data, uint64_t size);
+ 
+ enum {
+-    WorldChrManSlot = 0x4ac8b50, PlayerAt = 0x80, ModulesAt = 0x18c0, DataAt = 0x18, OwnerAt = 0x8,
+-    SoloParamSlot = 0x4ae5258, SoloParamBytes = 0x400,
+-    RoStart = 0x4740000, RoEnd = 0x49b8000,
++    PlayerAt = 0x80, DataAt = 0x18, OwnerAt = 0x8, SoloParamBytes = 0x400,
+     TickMs = 200, IdleMs = 500, FlushMs = 1000, BaselineMs = 15000, SnapshotMs = 60000, LinesPerFlush = 80,
+     NREG = 9, MaxWords = 0x2000 / 4
+ };
+ 
++/* Places of 1.00, in this build's image (ds3_version.h). */
++#define WorldChrManSlot ds3_at(0x4ac8b50u)
++#define ModulesAt ds3_player_at(0x18c0u)
++#define RoStart ds3_at(0x4740000u) /* the image's read-only data (PT_SCE_RELRO): the vtables */
++#define RoEnd ds3_at(0x49b8000u)
++#define SoloParamSlot ds3_at(0x4ae5258u)
++
+ /* The code the chain comes from (the god mode's first two sites): another build does nothing. */
+-static const struct { uint32_t at; uint8_t len; uint8_t code[17]; } hud_sites[] = {
+-    {0xa00301u, 7, {0x48,0x8b,0x05,0x48,0x88,0x0c,0x04}},
+-    {0xa08812u, 17, {0x48,0x8b,0x80,0xc0,0x18,0x00,0x00,0x48,0x8b,0x40,0x18,0x8b,0x80,0xd8,0x00,0x00,0x00}},
++static const struct { uint32_t at; uint8_t len; uint8_t code[17], code_103[17]; } hud_sites[] = {
++    {0xa00301u, 7, {0x48,0x8b,0x05,0x48,0x88,0x0c,0x04}, {0x48,0x8b,0x05,0x68,0xff,0x0c,0x04}},
++    {0xa08812u, 17, {0x48,0x8b,0x80,0xc0,0x18,0x00,0x00,0x48,0x8b,0x40,0x18,0x8b,0x80,0xd8,0x00,0x00,0x00}, {0x48,0x8b,0x80,0xc8,0x18,0x00,0x00,0x48,0x8b,0x40,0x18,0x8b,0x80,0xd8,0x00,0x00,0x00}},
+ };
+ 
+ static unsigned char *hud_image;
+@@ -165,7 +171,7 @@ static int read_chain(Chain *c) {
+     if (!heap_read(c->modules + DataAt, &c->data, 8) || !object_vt(c->data)) { c->why = "no data module"; return 0; }
+     if (!heap_read(c->data + OwnerAt, &owner, 8) || owner != c->player) { c->why = "data module's owner"; return 0; }
+     uint64_t g = 0;
+-    if (heap_read(c->player + GameDataGuessAt, &g, 8) && object_vt(g)) c->game = g;
++    if (heap_read(c->player + ds3_player_at(GameDataGuessAt), &g, 8) && object_vt(g)) c->game = g;
+     return 1;
+ }
+ 
+@@ -803,7 +809,8 @@ static void hud_publish(uint32_t flags, uint64_t player, uint32_t serial, const
+  * B+0x3001 (3 normal, 0 or 2 with a menu window open) and the skip byte S+0x3265 (the filler is skipped while it is
+  * not 0). heap_read takes 8-byte-aligned addresses only: the qword holding each byte is read. "menu=<level>;
+  * menuskip=<byte>;" in the body, or nothing when the chain is not readable (title screen, loading). */
+-enum { HudMenuSlot = 0x4aacc38, HudMenuLevelAt = 0x170 + 0x3001, HudMenuSkipAt = 0x3265 };
++#define HudMenuSlot ds3_at(0x4aacc38u)
++enum { HudMenuLevelAt = 0x170 + 0x3001, HudMenuSkipAt = 0x3265 };
+ static int hud_menu_byte(uint64_t s, uint32_t at) {
+     uint64_t q = 0;
+     const uint64_t a = s + at;
+@@ -896,7 +903,7 @@ static void *hud_publish_thread(void *arg) {
+             if (now - slow_ms >= 1000 || qs != quick_sig) {
+                 slow_ms = now;
+                 quick_sig = qs;
+-                if (!heap_read(c.player + 0x1908, &map_id, 4)) map_id = 0;
++                if (!heap_read(c.player + ds3_player_at(0x1908), &map_id, 4)) map_id = 0;
+                 have_inv = heap_read(c.game + 0x800, inv, sizeof(inv));
+             }
+             BODY("map=%08x;", map_id);
+@@ -1022,12 +1029,16 @@ static void hud_publish_start(const char *path) {
+  * between them). "FE probe: no block (<why>)" when the chain is not there (title screen, loading). Same reads as the
+  * reader above (the backing view, the pipe for statics, every pointer checked); nothing is written to the game. */
+ enum {
+-    FeMenuSlot = 0x4aacc38, FeMenuSlot2 = 0x4ad8268, FeGameDataMan = 0x4a9fde8, FeBlockAt = 0x170, FeSBytes = 0x3278,
++    FeBlockAt = 0x170, FeSBytes = 0x3278,
+     FeTickMs = 250, FeLogMs = 2000, FeBuffs = 19, FeBuffAt = 0x2bd0, FeBuffSize = 0x38
+ };
+ /* The filler's call and the next instruction (the 0431 hook site), as in section 6.5: another build, no probe. */
++#define FeMenuSlot ds3_at(0x4aacc38u)
++#define FeMenuSlot2 ds3_at(0x4ad8268u)
++#define FeGameDataMan ds3_at(0x4a9fde8u)
+ static const uint8_t fe_site_code[12] = {0xe8, 0x2c, 0x94, 0x5e, 0x00, 0x48, 0x8d, 0x05, 0x6d, 0x6e, 0x8b, 0x03};
+-static const uint32_t fe_site_at = 0xeaa5afu;
++static const uint8_t fe_site_code_103[12] = {0xe8, 0xec, 0xc3, 0x5e, 0x00, 0x48, 0x8d, 0x05, 0xdd, 0xd2, 0x8b, 0x03};
++#define fe_site_at ds3_at(0xeaa5afu)
+ static const uint16_t fe_show[] = {0x00, 0x0c, 0x18, 0x24, 0x32c, 0x51c, 0x70c, 0x8fc, 0xaec, 0xce4,
+                                    0x65, 0xa8, 0xb4, 0xbc, 0x138, 0x2ff8, 0x29a0, 0x2a29, 0x3001};
+ enum { FeNShow = sizeof(fe_show) / sizeof(*fe_show) };
+@@ -1142,7 +1153,7 @@ static void *fe_probe_thread(void *arg) {
+ #undef FE
+ 
+ static void fe_probe_start(unsigned char *image, uint64_t size) {
+-    if (size < (uint64_t)fe_site_at + sizeof(fe_site_code) || memcmp(image + fe_site_at, fe_site_code, sizeof(fe_site_code))) {
++    if (size < (uint64_t)fe_site_at + sizeof(fe_site_code) || !ds3_code_is(image + fe_site_at, fe_site_code, fe_site_code_103, sizeof(fe_site_code))) {
+         printf("FE probe: the code at +%#x is not the filler's call of DS3 1.00: off\n", fe_site_at);
+         fflush(stdout);
+         return;
+@@ -1193,7 +1204,8 @@ static void fe_probe_start(unsigned char *image, uint64_t size) {
+ 
+ int runtime_memory_write_backing(uintptr_t address, const void *data, uint64_t size);
+ 
+-enum { HideTickMs = 250, HideFileMs = 1000, HideMenuVt = 0x47f8180, HideMaxBytes = 16 };
++#define HideMenuVt ds3_at(0x47f8180u)
++enum { HideTickMs = 250, HideFileMs = 1000, HideMaxBytes = 16 };
+ static const uint16_t hide_default[] = {0x0c, 0x18, 0x24, 0x32c, 0x51c, 0x70c, 0x8fc, 0xb4, 0x65};
+ static const uint16_t hide_test_ok[] = {0x00, 0xa8, 0xaec, 0xce4, 0x2ff8}; /* DS3_FE_CLEAR's choices */
+ static uint16_t hide_list[HideMaxBytes];
+@@ -1393,7 +1405,7 @@ static void hud_hide_start(unsigned char *image, uint64_t size, const char *star
+         printf("HUD hide: DS3_HUD_HIDE=%s is not 0 or 1: off at start\n", start);
+         hide_start_value = 0;
+     }
+-    if (size < (uint64_t)fe_site_at + sizeof(fe_site_code) || memcmp(image + fe_site_at, fe_site_code, sizeof(fe_site_code))) {
++    if (size < (uint64_t)fe_site_at + sizeof(fe_site_code) || !ds3_code_is(image + fe_site_at, fe_site_code, fe_site_code_103, sizeof(fe_site_code))) {
+         printf("HUD hide: the code at +%#x is not the filler's call of DS3 1.00: off\n", fe_site_at);
+         fflush(stdout);
+         return;
+@@ -1455,9 +1467,10 @@ void runtime_hud_start(unsigned char *image, uint64_t size) {
+     const int fe_probe = fe && !strcmp(fe, "1"); /* 0430 */
+     if ((!probe && !fe_probe && !(hide && *hide) && !(file && *file)) || !image) return;
+     for (size_t i = 0; i < sizeof(hud_sites) / sizeof(*hud_sites); ++i) {
+-        if (size < (uint64_t)hud_sites[i].at + hud_sites[i].len ||
+-            memcmp(image + hud_sites[i].at, hud_sites[i].code, hud_sites[i].len)) {
+-            printf("HUD: the code at +%#x is not DS3 1.00's: the HUD reader is off\n", hud_sites[i].at);
++        const uint32_t at = ds3_at(hud_sites[i].at);
++        if (size < (uint64_t)at + hud_sites[i].len ||
++            !ds3_code_is(image + at, hud_sites[i].code, hud_sites[i].code_103, hud_sites[i].len)) {
++            printf("HUD: the code at +%#x is not DS3 1.00's or 1.03's: the HUD reader is off\n", at);
+             fflush(stdout);
+             return;
+         }
+diff --git a/src/runtime_pacer.c b/src/runtime_pacer.c
+index 051c2c5..28098a0 100755
+--- a/src/runtime_pacer.c
++++ b/src/runtime_pacer.c
+@@ -27,6 +27,7 @@
+  * the interval between two frames' start times, and the pacer's target), napping only with BB_PACER_NAP. */
+ #define _GNU_SOURCE
+ #include "runtime.h"
++#include "ds3_version.h"
+ #include "guest_cpu.h"
+ #include <inttypes.h>
+ #include <stdio.h>
+@@ -54,12 +55,12 @@ static double speed_game_s;
+ #define PACER_STEP      0x268u                /* flipper: the step handed to FD4TaskManager (float s) */
+ static uint64_t watch_last_start, watch_seq, watch_work_us; /* main thread writes; seq/work read by the ADPF */
+ 
+-#define PACER_CODE_LO   0x17fea50u            /* movq [+0x4bee8e8],r14 ... */
+-#define PACER_CODE_HI   0x17fef1eu            /* ... the loops' common exit */
+-#define PACER_CODE_FNV  0x0aa55fd7f641e611ull /* FNV-1a 64 of the bytes above in the DS3 eboot of this port */
+-#define PACER_FLIPPER   0x4bee8e8u            /* SprjFlipper* singleton */
+-#define PACER_RET_SPIN  0x17fedf8u            /* after the poll in the loop without sleep */
+-#define PACER_RET_SLEEP 0x17feec1u            /* after the poll in the loop with sceKernelUsleep */
++#define PACER_CODE_LO   ds3_at(0x17fea50u)            /* movq [+0x4bee8e8],r14 ... */
++#define PACER_CODE_HI   ds3_at(0x17fef1eu)            /* ... the loops' common exit */
++#define PACER_CODE_FNV  (ds3_version == 103 ? 0x6dd8ab8aa06eb0faull : 0x0aa55fd7f641e611ull) /* FNV-1a 64 of the bytes above in the DS3 eboot of this port */
++#define PACER_FLIPPER   ds3_at(0x4bee8e8u)            /* SprjFlipper* singleton */
++#define PACER_RET_SPIN  ds3_at(0x17fedf8u)            /* after the poll in the loop without sleep */
++#define PACER_RET_SLEEP ds3_at(0x17feec1u)            /* after the poll in the loop with sceKernelUsleep */
+ 
+ static unsigned char *pacer_image;
+ static uintptr_t pacer_ret[2];
+-- 
+2.56.1
+

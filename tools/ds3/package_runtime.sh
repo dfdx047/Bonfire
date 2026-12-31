@@ -80,5 +80,19 @@ elif [ "${BONFIRE_REQUIRE_DS3_AOT:-0}" = "1" ]; then
     echo "ERRO: AOT DS3 obrigatorio ausente em $aot_dir (libbbaot.so + libbbaot.json)" >&2
     exit 1
 fi
+# O mesmo para o eboot.bin da atualizacao 1.03 (tools/ds3/version_map.py e port_aot_data.py fazem as entradas dela).
+aot103_dir=${BONFIRE_DS3_AOT103_DIR:-$root/build/lab/ds3/aot103-v80/aot}
+if [ "$aot103_dir" != off ] && [ -f "$aot103_dir/libbbaot.so" ] && [ -f "$aot103_dir/libbbaot.json" ]; then
+    cp "$aot103_dir/libbbaot.so" "$out/libbbaot103.so"
+    cp "$aot103_dir/libbbaot.json" "$assets_out/libbbaot103.json"
+    if "$bin/llvm-readelf" -d "$out/libbbaot103.so" | grep -q 'libc++_shared.so'; then
+        echo "ERRO: libbbaot103.so tem NEEDED libc++_shared.so" >&2
+        exit 1
+    fi
+    echo "AOT DS3 1.03 incluido: $aot103_dir/libbbaot.so ($(stat -c%s "$out/libbbaot103.so") bytes)"
+elif [ "${BONFIRE_REQUIRE_DS3_AOT:-0}" = "1" ]; then
+    echo "ERRO: AOT da 1.03 obrigatorio ausente em $aot103_dir" >&2
+    exit 1
+fi
 chmod 755 "$out"/*.so
 du -ch "$out"/*.so | tail -n 1

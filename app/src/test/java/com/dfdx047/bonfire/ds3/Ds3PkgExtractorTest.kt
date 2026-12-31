@@ -157,12 +157,14 @@ class Ds3PkgExtractorTest {
     }
 
     @Test
-    fun onlyTheBaseGameOf100AndDlcPassTheVersionCheck() {
+    fun onlyVersionsWithNativeCodeAndDlcPassTheVersionCheck() {
         val ok = Ds3PkgExtractor.VersionFit.OK
         assertEquals(ok, Ds3PkgExtractor.versionFit("gd", "01.00"))
         assertEquals(ok, Ds3PkgExtractor.versionFit("ac", "01.05"))
         assertEquals(ok, Ds3PkgExtractor.versionFit(null, null))
-        assertEquals(Ds3PkgExtractor.VersionFit.UPDATE, Ds3PkgExtractor.versionFit("gp", "01.03"))
+        assertEquals(ok, Ds3PkgExtractor.versionFit("gp", "01.03"))
+        assertEquals(Ds3PkgExtractor.VersionFit.UPDATE, Ds3PkgExtractor.versionFit("gp", "01.15"))
+        assertEquals(Ds3PkgExtractor.VersionFit.UPDATE, Ds3PkgExtractor.versionFit("gp", null))
         assertEquals(Ds3PkgExtractor.VersionFit.OTHER_VERSION, Ds3PkgExtractor.versionFit("gd", "01.15"))
     }
 }

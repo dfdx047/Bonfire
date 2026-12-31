@@ -1,5 +1,6 @@
 package com.dfdx047.bonfire.ds3
 
+import com.dfdx047.bonfire.data.msg
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -30,16 +31,19 @@ object Ds3PkgExtractor {
     private val PROGRESS_RE = Regex("""^Progress-bytes:\s+(\d+)\s+(\d+)\s*$""")
     private val LAST_NAMES = setOf("eboot.bin", "sce_sys", "param.sfo")
 
+    /** UPDATE: atualizacao de uma versao sem codigo nativo; OTHER_VERSION: o mesmo para um jogo base. */
     enum class VersionFit { OK, UPDATE, OTHER_VERSION }
 
     /**
      * D6 (issue #22): o que o pacote faz com a versao do jogo. CATEGORY "gp" e o update, que troca o eboot.bin; "ac" e
-     * DLC, que nao mexe nele. So vale para o AOT embutido: quem importou o proprio AOT sabe de que versao ele e.
+     * DLC, que nao mexe nele. So roda a versao que tem codigo nativo no APK; quem importou o proprio AOT sabe de que
+     * versao ele e.
      */
     fun versionFit(category: String?, appVer: String?): VersionFit = when {
         category.equals("ac", ignoreCase = true) -> VersionFit.OK
-        category.orEmpty().startsWith("gp", ignoreCase = true) -> VersionFit.UPDATE
-        appVer != null && appVer != Ds3Runtime.AOT_GAME_VERSION -> VersionFit.OTHER_VERSION
+        category.orEmpty().startsWith("gp", ignoreCase = true) ->
+            if (appVer in Ds3Runtime.AOT_VERSIONS) VersionFit.OK else VersionFit.UPDATE
+        appVer != null && appVer !in Ds3Runtime.AOT_VERSIONS -> VersionFit.OTHER_VERSION
         else -> VersionFit.OK
     }
 
@@ -82,23 +86,23 @@ object Ds3PkgExtractor {
 
     /** Le o cabecalho big-endian do .PKG (magic 0x7F 'C' 'N' 'T') e o param.sfo interno. */
     fun inspectPkg(file: File): PkgInfo {
-        if (!file.isFile) throw PkgProblem("Arquivo .PKG não encontrado: ${file.path}")
+        if (!file.isFile) throw PkgProblem(msg("Arquivo .PKG não encontrado: ${file.path}", ".PKG not found: ${file.path}"))
         val fileLen = file.length()
-        if (fileLen < 0x440L) throw PkgProblem("Arquivo .PKG incompleto ou muito pequeno (${file.name})")
+        if (fileLen < 0x440L) throw PkgProblem(msg("Arquivo .PKG incompleto ou muito pequeno (${file.name})", "The .PKG is incomplete or too small (${file.name})"))
         RandomAccessFile(file, "r").use { raf ->
             val head = ByteArray(0x440)
             raf.readFully(head)
             if (head[0] != 0x7f.toByte() || head[1] != 'C'.code.toByte() ||
                 head[2] != 'N'.code.toByte() || head[3] != 'T'.code.toByte()
             ) {
-                throw PkgProblem("${file.name} não é um arquivo .PKG de PS4 válido")
+                throw PkgProblem(msg("${file.name} não é um arquivo .PKG de PS4 válido", "${file.name} is not a valid PS4 .PKG"))
             }
             var end = 0x40
             while (end < 0x64 && head[end] != 0.toByte()) end++
             val contentId = String(head, 0x40, end - 0x40, Charsets.ISO_8859_1).trim()
             val pkgSize = be64(head, 0x430)
             if (pkgSize > 0L && pkgSize > fileLen) {
-                throw PkgProblem("${file.name} está incompleto (${formatSize(fileLen)} de ${formatSize(pkgSize)}). Baixe ou copie novamente.")
+                throw PkgProblem(msg("${file.name} está incompleto (${formatSize(fileLen)} de ${formatSize(pkgSize)}). Baixe ou copie novamente.", "${file.name} is incomplete (${formatSize(fileLen)} of ${formatSize(pkgSize)}). Download or copy it again."))
             }
             val entryCount = be32(head, 0x10).coerceAtMost(4096L).toInt()
             val tableOffset = be32(head, 0x18)
@@ -195,7 +199,8 @@ object Ds3PkgExtractor {
     /**
      * Extrai um .PKG do Dark Souls III (jogo base `gd`, update `gp` ou DLC `ac`) usando `libpkgtool.so`.
      * - Para jogo base (`gd`), extrai para `<destParent>/<TITLE_ID>` (ex.: `/storage/emulated/0/DS3/CUSA07439`).
-     * - Para update (`gp`) ou DLC (`ac`), mescla sobre o `existingGameDir` (se informado e valido) ou `<destParent>/<TITLE_ID>`.
+     * - Para DLC (`ac`), mescla sobre o `existingGameDir` (se informado e valido) ou `<destParent>/<TITLE_ID>`.
+     * - Update (`gp`) nao toca no jogo: fica inteiro em `<jogo>-update` (Ds3Overlay) e pode ser desligado ou removido.
      */
     fun extractPkg(
         ctx: Context,
@@ -206,7 +211,7 @@ object Ds3PkgExtractor {
     ): ExtractResult {
         val tool = toolFile(ctx)
         if (!tool.isFile || !tool.canExecute()) {
-            return ExtractResult(false, error = "Extrator de PKG ($PKG_TOOL_BIN) não encontrado neste APK.")
+            return ExtractResult(false, error = msg("Extrator de PKG ($PKG_TOOL_BIN) não encontrado neste APK.", "PKG extractor ($PKG_TOOL_BIN) missing from this APK."))
         }
         val info = try {
             inspectPkg(pkgFile)
@@ -217,14 +222,14 @@ object Ds3PkgExtractor {
             return ExtractResult(
                 false,
                 info = info,
-                error = "${pkgFile.name} é de ${info.titleId ?: "outro jogo"}, não Dark Souls III (${Ds3Runtime.TITLES.joinToString()}).",
+                error = msg("${pkgFile.name} é de ${info.titleId ?: "outro jogo"}, não Dark Souls III (${Ds3Runtime.TITLES.joinToString()}).", "${pkgFile.name} is ${info.titleId ?: "another game"}, not Dark Souls III (${Ds3Runtime.TITLES.joinToString()})."),
             )
         }
         if (!info.isBaseGame && !info.isUpdate && !info.isDlc) {
             return ExtractResult(
                 false,
                 info = info,
-                error = "${pkgFile.name} tem categoria '${info.category ?: "?"}' não suportada (aceitos: jogo base gd, update gp ou DLC ac).",
+                error = msg("${pkgFile.name} tem categoria '${info.category ?: "?"}' não suportada (aceitos: jogo base gd, update gp ou DLC ac).", "${pkgFile.name} has unsupported category '${info.category ?: "?"}' (accepted: base game gd, update gp or DLC ac)."),
             )
         }
 
@@ -232,7 +237,7 @@ object Ds3PkgExtractor {
         val targetGameDir = resolveTargetGameDir(titleId, existingGameDir)
         val parentDir = targetGameDir.parentFile ?: File(AppPaths.appDir, "games/ds3")
         if (!parentDir.isDirectory && !parentDir.mkdirs()) {
-            return ExtractResult(false, info = info, error = "Não foi possível criar pasta de destino: ${parentDir.path}")
+            return ExtractResult(false, info = info, error = msg("Não foi possível criar pasta de destino: ${parentDir.path}", "Could not create the destination folder: ${parentDir.path}"))
         }
 
         // Se for update/DLC sem jogo base instalado, avisa claramente.
@@ -248,7 +253,7 @@ object Ds3PkgExtractor {
         cleanOldStaging(parentDir)
         val staging = File(parentDir, ".staging-${randomHex()}")
         if (!staging.mkdirs()) {
-            return ExtractResult(false, info = info, error = "Não foi possível criar pasta temporária em ${parentDir.path}")
+            return ExtractResult(false, info = info, error = msg("Não foi possível criar pasta temporária em ${parentDir.path}", "Could not create a temporary folder in ${parentDir.path}"))
         }
 
         AppLog.i(TAG, "Extraindo ${pkgFile.name} (${info.titleId} ${info.category} ${info.appVer ?: ""}) -> ${targetGameDir.path}")
@@ -258,9 +263,15 @@ object Ds3PkgExtractor {
             runPkgTool(tool, pkgFile, staging, parentDir, onProgress, isCancelled)
 
             val extractedRoot = findExtractedRoot(staging)
-                ?: throw PkgProblem("A extração terminou sem pasta de saída em ${staging.name}.")
+                ?: throw PkgProblem(msg("A extração terminou sem pasta de saída em ${staging.name}.", "The extraction ended without an output folder in ${staging.name}."))
 
             onProgress(ProgressUpdate(0L, 0L, "Movendo arquivos para ${targetGameDir.name}..."))
+            if (info.isUpdate) {
+                installUpdate(extractedRoot, targetGameDir)
+                staging.deleteRecursively()
+                AppLog.i(TAG, "Update ${info.appVer ?: "?"} instalado ao lado de ${targetGameDir.path}")
+                return ExtractResult(true, gameDir = targetGameDir, info = info)
+            }
             if (info.isBaseGame && !targetGameDir.exists()) {
                 if (!extractedRoot.renameTo(targetGameDir)) {
                     mergeTree(extractedRoot, targetGameDir, isCancelled)
@@ -272,14 +283,14 @@ object Ds3PkgExtractor {
 
             val chk = Ds3Runtime.checkGame(targetGameDir.path)
             if (!chk.ok) {
-                return ExtractResult(false, gameDir = targetGameDir, info = info, error = chk.problem ?: "Dump extraído incompleto.")
+                return ExtractResult(false, gameDir = targetGameDir, info = info, error = chk.problem ?: msg("Dump extraído incompleto.", "The extracted dump is incomplete."))
             }
             AppLog.i(TAG, "PKG extraído com sucesso em ${targetGameDir.path} (${chk.titleId} ${chk.version ?: ""})")
             return ExtractResult(true, gameDir = targetGameDir, info = info)
         } catch (_: CancellationException) {
             staging.deleteRecursively()
             AppLog.i(TAG, "Extração de ${pkgFile.name} cancelada pelo usuário.")
-            return ExtractResult(false, info = info, error = "Extração cancelada.")
+            return ExtractResult(false, info = info, error = msg("Extração cancelada.", "Extraction cancelled."))
         } catch (e: PkgProblem) {
             staging.deleteRecursively()
             AppLog.w(TAG, "Falha ao extrair ${pkgFile.name}: ${e.message}")
@@ -289,6 +300,20 @@ object Ds3PkgExtractor {
             AppLog.e(TAG, "Erro inesperado ao extrair ${pkgFile.name}", t)
             return ExtractResult(false, info = info, error = t.message ?: t.toString())
         }
+    }
+
+    /** Troca o update inteiro de uma vez: o anterior so sai depois que o novo esta no lugar. */
+    private fun installUpdate(extracted: File, gameDir: File) {
+        val dst = Ds3Overlay.updateDir(gameDir)
+        val old = File(dst.parentFile, ".${dst.name}-anterior")
+        if (old.exists()) old.deleteRecursively()
+        if (dst.exists() && !dst.renameTo(old)) throw PkgProblem(msg("Não foi possível substituir a atualização em ${dst.path}.", "Could not replace the update at ${dst.path}."))
+        if (!extracted.renameTo(dst) || Ds3Overlay.installedUpdate(gameDir.path) == null) {
+            dst.deleteRecursively()
+            old.renameTo(dst)
+            throw PkgProblem(msg("A atualização extraída está incompleta.", "The extracted update is incomplete."))
+        }
+        old.deleteRecursively()
     }
 
     private fun resolveTargetGameDir(titleId: String, existingGameDir: String): File {
@@ -321,7 +346,7 @@ object Ds3PkgExtractor {
         val process = try {
             pb.start()
         } catch (e: Exception) {
-            throw PkgProblem("Não foi possível iniciar o extrator de PKG: ${e.message}")
+            throw PkgProblem(msg("Não foi possível iniciar o extrator de PKG: ${e.message}", "Could not start the PKG extractor: ${e.message}"))
         }
         runCatching { process.outputStream.close() }
 
@@ -362,7 +387,7 @@ object Ds3PkgExtractor {
                             if (free > 0L && free < total + MARGIN_BYTES) {
                                 process.destroyForcibly()
                                 throw PkgProblem(
-                                    "Espaço livre insuficiente: necessário ${formatSize(total + MARGIN_BYTES)}, disponível ${formatSize(free)}."
+                                    msg("Espaço livre insuficiente: necessário ${formatSize(total + MARGIN_BYTES)}, disponível ${formatSize(free)}.", "Not enough free space: ${formatSize(total + MARGIN_BYTES)} needed, ${formatSize(free)} available.")
                                 )
                             }
                         }
@@ -389,18 +414,18 @@ object Ds3PkgExtractor {
         if (exitCode != 0) {
             val free = freeBytes(spaceDir)
             if (free in 1L..(16L * MIB)) {
-                throw PkgProblem("Espaço em disco esgotado durante a extração do PKG.")
+                throw PkgProblem(msg("Espaço em disco esgotado durante a extração do PKG.", "The storage filled up while extracting the PKG."))
             }
             val msg = tail.joinToString("\n")
             AppLog.w(TAG, "libpkgtool.so exit=$exitCode:\n$msg")
             when {
                 msg.contains("file size is different", ignoreCase = true) ||
                     msg.contains("bigger than pkg size", ignoreCase = true) ->
-                    throw PkgProblem("Arquivo .PKG corrompido ou incompleto.")
+                    throw PkgProblem(msg("Arquivo .PKG corrompido ou incompleto.", "The .PKG is damaged or incomplete."))
                 msg.contains("Unsafe file name", ignoreCase = true) ->
-                    throw PkgProblem("O arquivo .PKG contém caminhos inválidos.")
+                    throw PkgProblem(msg("O arquivo .PKG contém caminhos inválidos.", "The .PKG has invalid paths."))
                 else ->
-                    throw PkgProblem("Falha ao extrair .PKG (apenas fake PKGs / fPKG de PS4 não criptografados são suportados).")
+                    throw PkgProblem(msg("Falha ao extrair .PKG (apenas fake PKGs / fPKG de PS4 não criptografados são suportados).", "Could not extract the .PKG (only unencrypted PS4 fPKG files are supported)."))
             }
         }
     }

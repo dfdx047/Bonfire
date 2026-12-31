@@ -705,6 +705,8 @@ if [ "$game_kind" = ds3 ] && [ "${1:-game}" = game ]; then
         ''|native|1920x1080) ;;
         1280x720|960x540|640x360)
             aot_json="${BB_AOT%.so}.json"
+            # bonfire: the libraries of the APK have their json files, by the same name, next to this script
+            [ -f "$aot_json" ] || aot_json="$base/${aot_json##*/}"
             [ -f "$aot_json" ] || aot_json="$base/libbbaot.json"
             if grep -q '"catalog_hash": *"cbf29ce484222325"' "$aot_json" 2>/dev/null; then
                 echo "Scene: ds3_scene_res=$ds3_scene needs a native code library with the scene-size variants: this one has none; the game's 1920x1080"

@@ -55,6 +55,7 @@ data class Ds3Config(
     val gameSpeed: String = "realtime",    // realtime | fixed                              (DS3_GAME_SPEED)
     // ---- Bonfire ----
     val overlayLevel: Int = 0,             // 0 desligado | 1 FPS | 2 completo | 3 completo + sensores
+    val useUpdate: Boolean = true,         // usa a atualizacao instalada ao lado do jogo (Ds3Overlay)
     val gameDir: String = "",              // pasta do dump (eboot.bin, sce_module/, dvdroot_ps4/)
 ) {
     fun q(index: Int): Int = quality.getOrElse(index) { Q_DEFAULT[index] }
@@ -79,6 +80,13 @@ data class Ds3Config(
     fun presetInEffect(device: Ds3Device = Ds3Device.get()): String =
         if (perfPreset in setOf("low", "medium", "high")) perfPreset else device.runtimePresetAuto
 
+    /** Portugues escolhido e o dump nao o tem (edicao europeia): vale a traducao do Bonfire, no lugar do ingles. */
+    fun usesBundledTranslation(gameDir: File = File(this.gameDir)): Boolean =
+        language == PORTUGUESE_BR && !Ds3Translation.hasOfficial(gameDir)
+
+    /** O idioma que o jogo ve no console. */
+    fun consoleLanguage(): Int = if (usesBundledTranslation()) ENGLISH else language
+
     fun lodGenPxText(): String = String.format(Locale.ROOT, "%.2f", lodGenPx)
     fun sharpnessText(): String = String.format(Locale.ROOT, "%.2f", sharpness)
 
@@ -90,7 +98,7 @@ data class Ds3Config(
             clusterCull != o.clusterCull || clusterCullMore != o.clusterCullMore || copyDest != o.copyDest ||
             foliage != o.foliage || dynmask != o.dynmask || gsr2Res != o.gsr2Res || memoryProfile != o.memoryProfile ||
             cpuTuning != o.cpuTuning || capLean != o.capLean || textureQuality != o.textureQuality ||
-            turnipSysmem != o.turnipSysmem || driver != o.driver || language != o.language || gameSpeed != o.gameSpeed ||
+            turnipSysmem != o.turnipSysmem || driver != o.driver || language != o.language || useUpdate != o.useUpdate || gameSpeed != o.gameSpeed ||
             (upscaler == "auto") != (o.upscaler == "auto")
 
     // ------------------------------------------------------------------ o que o runtime le
@@ -116,7 +124,7 @@ data class Ds3Config(
         m["vsync"] = if (vsync) "1" else "0"
         m["cheat_health"] = "0"
         m["cheat_items"] = "0"
-        m["language"] = language.toString()
+        m["language"] = consoleLanguage().toString()
         m["gpu_driver"] = "auto"         // o Bonfire escolhe e passa em BB_GPU_DRIVER (Ds3Launcher)
         m["texture_quality"] = textureQuality
         m["game_service"] = "0"
@@ -224,6 +232,12 @@ data class Ds3Config(
         if (gameSpeed == "fixed") sb.append("export DS3_GAME_SPEED=fixed\n")
         if (mali) {
             sb.append("export BONFIRE_MALI_MAX_ANISO=1\n")
+            // Barreiras so para os estagios que leem de fato: sem elas a Mali espera os pixels do passe anterior antes de
+            // comecar os vertices do seguinte (Poco X6 Pro, Cemiterio: 13,7 -> 15,2 FPS). ds3_env.txt ainda vence.
+            sb.append("export DS3_NARROW_BARRIERS=\${DS3_NARROW_BARRIERS:-1}\n")
+            // Modelos distantes podem juntar vertices nas emendas de textura: 15,2 -> 17,8 FPS com a mesma folga de 3 px.
+            // So galhos finos ao longe somem; com 5 px a textura do chao borrava.
+            sb.append("export DS3_LOD_GEN_MODE=\${DS3_LOD_GEN_MODE:-permissive}\n")
         }
         if (device.lowRam) {
             // tools/ds3/mia3_lowram.sh, medido no Mi A3 (reports/12): sem o arquivo as paginas do jogo so iam para a
@@ -253,7 +267,7 @@ data class Ds3Config(
             "motion_blur" to motionBlur, "object_blur" to objectBlur, "dynmask" to dynmask,
             "memory_profile" to memoryProfile, "cpu_tuning" to cpuTuning, "cap_lean" to capLean,
             "texture_quality" to textureQuality, "turnip_sysmem" to turnipSysmem, "driver" to driver,
-            "language" to language, "game_speed" to gameSpeed, "overlay_level" to overlayLevel, "game_dir" to gameDir,
+            "language" to language, "game_speed" to gameSpeed, "overlay_level" to overlayLevel, "use_update" to useUpdate, "game_dir" to gameDir,
             KEY_ENTRY_PROFILE to 1,
         )
         TomlLite.mergeWrite(file(), m)
@@ -286,15 +300,17 @@ data class Ds3Config(
         const val Q_REFLECTION = 9
         const val Q_WATER = 10
         const val Q_SHADER = 11
-        /** Idiomas com texto no DS3 (ids de idioma do PS4; GameLanguage.java). PT-BR disponivel no dump CUSA03388. */
-        val LANGUAGES = listOf(1 to "English", 17 to "Português (BR)", 4 to "Deutsch", 2 to "Français", 5 to "Italiano", 3 to "Español",
+        const val ENGLISH = 1
+        const val PORTUGUESE_BR = 17
+        /** Idiomas com texto no DS3 (ids de idioma do PS4). O portugues e o do dump, quando ele o tem, ou o do Bonfire. */
+        val LANGUAGES = listOf(ENGLISH to "English", PORTUGUESE_BR to "Português (BR)", 4 to "Deutsch", 2 to "Français", 5 to "Italiano", 3 to "Español",
             16 to "Polski", 8 to "Русский")
 
         /** Arquivo proprio (o ds3.toml fica com as chaves comuns do GameConfig: volume, vibracao etc.). */
         fun file(): File = File(AppPaths.appDir, "ds3_settings.toml")
 
         fun phoneLanguage(): Int = when (Locale.getDefault().language) {
-            "de" -> 4; "fr" -> 2; "it" -> 5; "es" -> 3; "pl" -> 16; "ru" -> 8; else -> 1
+            "pt" -> PORTUGUESE_BR; "de" -> 4; "fr" -> 2; "it" -> 5; "es" -> 3; "pl" -> 16; "ru" -> 8; else -> 1
         }
 
         fun load(): Ds3Config {
@@ -324,7 +340,7 @@ data class Ds3Config(
                 capLean = s("cap_lean", "auto"), textureQuality = s("texture_quality", "auto"),
                 turnipSysmem = s("turnip_sysmem", "auto"), driver = s("driver", "auto"),
                 language = i("language", phoneLanguage()), gameSpeed = s("game_speed", "realtime"),
-                overlayLevel = i("overlay_level", 0).coerceIn(0, 3), gameDir = m["game_dir"] ?: "",
+                overlayLevel = i("overlay_level", 0).coerceIn(0, 3), useUpdate = b("use_update", true), gameDir = m["game_dir"] ?: "",
             )
             if (loaded.profile == Ds3Profile.MALI_LOW.id &&
                 loaded.upscaler == "auto" &&

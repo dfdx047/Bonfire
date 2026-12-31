@@ -48,11 +48,13 @@ def press(button, frames=4):
 
 sh(f"am force-stop {APP}")
 if battery() > a.max_temp:
-    sh("input keyevent 223")
+    sh("input keyevent 3")  # nao apaga a tela: o aparelho poderia se bloquear
     t = time.time()
     while battery() > a.max_temp and time.time() - t < 900:
         time.sleep(15)
 sh("input keyevent 224; wm dismiss-keyguard"); time.sleep(2)
+if "isKeyguardShowing=true" in sh("dumpsys window | grep isKeyguardShowing"):
+    sys.exit("nao entrou no mundo: aparelho bloqueado, desbloqueie a tela")
 cfg = {"profile": f'"{a.profile}"', "overlay_level": "1", "game_dir": f'"{a.game}"'}
 if a.profile != "mali_low":  # este o app completa sozinho; com qualquer outra chave ele deixaria de completar
     cfg.update({"scene": '"640x360"', "fps_limit": "60", "fps_unlock": '"1"'})

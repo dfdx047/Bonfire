@@ -50,6 +50,7 @@ val ds3MaliLayer = rootProject.file("build/lab/ds3/mali/layer/libVkLayer_bonfire
 val ds3AotDir = rootProject.file((project.findProperty("ds.ds3AotDir") as String?) ?: "build/lab/ds3/aot-v80")
 val ds3AotSo = File(ds3AotDir, "libbbaot.so")
 val ds3AotJson = File(ds3AotDir, "libbbaot.json")
+val ds3Aot103Dir = rootProject.file((project.findProperty("ds.ds3Aot103Dir") as String?) ?: "build/lab/ds3/aot103-v80/aot")
 
 val buildDs1 = !uiOnly && (project.findProperty("ds.buildDs1") as String?) != "false" && ds1Sources.isFile
 // Em Release, todos os motores (DS1, DS2, DS1 PC + DXVK e DS3 + Mali layer) sao obrigatorios por padrao.
@@ -173,7 +174,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             // Preserva libbbaot.so intacto (tamanho/SHA-256 exatos do libbbaot.json e tabela AOT).
-            keepDebugSymbols += listOf("**/libbbaot.so")
+            keepDebugSymbols += listOf("**/libbbaot.so", "**/libbbaot103.so")
         }
     }
 
@@ -331,12 +332,14 @@ if (buildDs3) {
         if (mali.isFile) inputs.file(mali)
         if (ds3AotSo.isFile) inputs.file(ds3AotSo)
         if (ds3AotJson.isFile) inputs.file(ds3AotJson)
+        inputs.files(listOf("libbbaot.so", "libbbaot.json").map { File(ds3Aot103Dir, it) }.filter { it.isFile })
         outputs.dir(ds3JniDir)
         outputs.dir(ds3AssetsDir)
         environment("NDK", android.ndkDirectory.absolutePath)
         environment("OUT", ds3JniDir.get().asFile.absolutePath)
         environment("ASSETS_OUT", ds3AssetsDir.get().asFile.absolutePath)
         environment("BONFIRE_DS3_AOT_DIR", ds3AotDir.absolutePath)
+        environment("BONFIRE_DS3_AOT103_DIR", ds3Aot103Dir.absolutePath)
         environment("TMPDIR", rootProject.file("build/tmp").absolutePath)
         environment("BONFIRE_REQUIRE_MALI_LAYER", if (isReleaseTask) "1" else "0")
         environment("BONFIRE_REQUIRE_DS3_AOT", if (isReleaseTask) "1" else "0")
@@ -375,6 +378,7 @@ val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
             "lib/arm64-v8a/libdxvk2_android.so",
             // DS3 (PS4 runtime completo + AOT embutido + extrator PKG + libc++ NDK r29 + camada Mali)
             "lib/arm64-v8a/libbbaot.so",
+            "lib/arm64-v8a/libbbaot103.so",
             "lib/arm64-v8a/libpkgtool.so",
             "lib/arm64-v8a/libbbprobe.so",
             "lib/arm64-v8a/libbbprepare.so",
@@ -386,6 +390,8 @@ val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
         )
         val requiredAssets = listOf(
             "assets/ds3/libbbaot.json",
+            "assets/ds3/libbbaot103.json",
+            "assets/ds3/ptbr.bin",
             "assets/ds3/run-bionic.sh",
             "assets/ds3/bbport.default.ini",
             "assets/ds3/drivers/Turnip_Gen8_V39_Patched.zip",

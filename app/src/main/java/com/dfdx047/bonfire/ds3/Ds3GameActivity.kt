@@ -61,6 +61,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var destroyed = false
     private var presentStarted = false
     private var started = false
+    private var startWaitUntil = 0L
     private val pauseLock = Any()
     private var backgrounded = false
     private var userPaused = false
@@ -94,7 +95,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
         val problem = when {
             !Ds3Runtime.runtimePresent(this) -> "Este APK nao traz o runtime do DS3 (build sem -Pds.buildDs3)."
             !Ds3Runtime.checkGame(cfg.gameDir).ok -> "Pasta do Dark Souls III invalida: ${cfg.gameDir.ifBlank { "(nenhuma)" }}"
-            Ds3Runtime.installedAot(this) == null -> "Codigo nativo (libbbaot.so) nao importado. Use Jogos > Dark Souls III."
+            Ds3Runtime.activeAot(this, Ds3Overlay.gameVersion(cfg)) == null -> "Sem codigo nativo para a versao ${Ds3Overlay.gameVersion(cfg) ?: "?"} do Dark Souls III. Veja Jogos > Dark Souls III."
             else -> null
         }
         if (problem != null) {
@@ -134,6 +135,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             initialTargetFps = if (cfg.fpsLimit > 0) cfg.fpsLimit else 60,
             frameCountProvider = { BbPresent.frames() },
             childPidProvider = { gamePid },
+            gpuBound = true,
             onThermalStatus = ::onHeat,
         ).also { it.start() }
         if (cfg.fpsLimit == 40) askDisplayFor(40)
@@ -160,15 +162,36 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             AppLog.i("ds3", "present: ${r.getOrElse { it.toString() }}")
             BbPresent.watchRotation(this)
         }
-        if (!started) {
-            started = true
-            val w = surface.width.takeIf { it > 0 } ?: 1920
-            val h = surface.height.takeIf { it > 0 } ?: 1080
-            worker.execute { startGame(w, h) }
-        }
+        tryStart()
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = tryStart()
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && presentStarted) tryStart()
+    }
+
+    /**
+     * O tamanho da tela vale para a sessao inteira. Com o aparelho bloqueado, ou antes de a tela girar, ele vem em pe: o jogo
+     * abria num retangulo de 486x1080 e parava ali. Espera o desbloqueio, e ate 2 s pelo giro (janela dividida nao gira).
+     */
+    private fun tryStart() {
+        if (started || destroyed) return
+        if (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) return
+        val w = surface.width
+        val h = surface.height
+        val now = android.os.SystemClock.uptimeMillis()
+        if (startWaitUntil == 0L) startWaitUntil = now + 2000
+        val wantsLandscape = requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if ((w <= 0 || h <= 0 || (wantsLandscape && w < h)) && now < startWaitUntil) {
+            main.postDelayed(::tryStart, 200)
+            return
+        }
+        started = true
+        worker.execute { startGame(w.takeIf { it > 0 } ?: 1920, h.takeIf { it > 0 } ?: 1080) }
+    }
+
     override fun surfaceDestroyed(holder: SurfaceHolder) {}
 
     private fun startGame(w: Int, h: Int) {
@@ -195,6 +218,7 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             trophyLogOffset = 0L
             trophyLogCarry = ""
             trophyLogFile = log
+            val run = Ds3Overlay.resolve(this, cfg)
             val extra = HashMap<String, String>()
             if (com.dfdx047.bonfire.BuildConfig.DEBUG) {
                 intent?.getStringExtra("com.dfdx047.bonfire.ENV")?.split(';')?.forEach { kv ->
@@ -202,9 +226,9 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
                     if (i > 0) extra[kv.substring(0, i).trim()] = kv.substring(i + 1).trim()
                 }
             }
-            val pb = Ds3Runtime.processBuilder(this, File(cfg.gameDir), w, h, pick, File(base, "hud.shm"), extra)
+            val pb = Ds3Runtime.processBuilder(this, run.dir, w, h, pick, File(base, "hud.shm"), extra)
             pb.redirectErrorStream(true).redirectOutput(log)
-            AppLog.i("ds3", "Iniciando DS3: ${w}x$h, ${pick.why}, perfil ${cfg.profile}, cena ${cfg.scene}, fps ${cfg.fpsLimit}")
+            AppLog.i("ds3", "Iniciando DS3 ${run.version ?: "?"}${if (run.translated) " em portugues" else ""}: ${w}x$h, ${pick.why}, perfil ${cfg.profile}, cena ${cfg.scene}, fps ${cfg.fpsLimit}")
             val proc = pb.start()
             game = proc
             synchronized(pauseLock) { gamePid = pidOf(proc) }
@@ -569,15 +593,19 @@ class Ds3GameActivity : Activity(), SurfaceHolder.Callback {
             val base = Ds3Runtime.base(this)
             Ds3Runtime.writeText(File(base, "ime.request.result"), (if (ok) "ok" else "cancel") + "\n" + field.text.toString().replace('\n', ' ') + "\n")
         }
-        val dialog = AlertDialog.Builder(this).setTitle(title.ifEmpty { "Texto" }).setView(field)
+        val dialog = AlertDialog.Builder(this).setTitle(title.ifEmpty { "Dark Souls III" }).setView(field)
             .setPositiveButton("OK") { _, _ -> answer(true) }
-            .setNegativeButton("Cancelar") { _, _ -> answer(false) }
+            .setNegativeButton(com.dfdx047.bonfire.R.string.cancel) { _, _ -> answer(false) }
             .setOnCancelListener { answer(false) }.create()
         field.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
             answer(true); dialog.dismiss(); true
         }
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.window?.apply {
+            // No alto da tela: deitado, o teclado cobre a metade de baixo e tapava o campo e os botoes
+            setGravity(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
         dialog.setOnDismissListener { imeOpen = false; immersive() }
         dialog.show()
         field.requestFocus()
