@@ -7,7 +7,7 @@ Pergunta: o renderizador nativo do Zandatsu (ReNut, `mgr-nx-deko`, GPL-3.0) serv
 Os dois jogos rodam no renderizador nativo no RP5, no Mi A3 e no RG Cube, com a mesma imagem do atual na cena medida. Ele só
 compensa no **DS2, no RP5 e no RG Cube**. No Mi A3 é mais lento nos dois jogos, e no DS1 não traz FPS em nenhum aparelho.
 
-Mesmo APK, mesma cena, 60 s por rodada, uma rodada de cada:
+Mesmo APK, mesma cena, 60 s por rodada (40 s no Odin 3 e no Poco), uma rodada de cada:
 
 | Aparelho | Jogo | Atual (Xenos) | Nativo (ReNut) |
 |---|---|---|---|
