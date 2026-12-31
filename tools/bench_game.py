@@ -28,6 +28,7 @@ p.add_argument("--save"); p.add_argument("--secs", type=int, default=60); p.add_
 p.add_argument("--set", action="append", default=[]); p.add_argument("--env", default="")
 p.add_argument("--data", help="ds1/ds2: pasta dos arquivos do jogo, se nao for a do app")
 p.add_argument("--keep", action="store_true"); p.add_argument("--timeout", type=int, default=330)
+p.add_argument("--max-temp", type=float, default=34.0)
 a = p.parse_args()
 os.makedirs(OUT, exist_ok=True)
 X360 = a.game != "ds1_pc"
@@ -207,8 +208,18 @@ def governor():
     sh(f"[ -x {KGSLCTL} ] && {KGSLCTL} 1")
 
 
+def battery():
+    m = re.search(r"temperature: (\d+)", sh("dumpsys battery"))
+    return int(m.group(1)) / 10 if m else 0
+
+
 sh(f"am force-stop {APP}"); time.sleep(1)
 governor()
+t = time.time()
+while battery() > a.max_temp and time.time() - t < 900:  # regra da medicao: comecar com a bateria abaixo de 35 C
+    time.sleep(15)
+if time.time() - t > 15:
+    log(f"esfriou por {time.time() - t:.0f} s, bateria a {battery()} C")
 put_save()
 if X360:
     cv = "\n".join(["dbz3_perf_logging = true"] + ([f"game_data_root = {a.data}"] if a.data else []) + a.set) + "\n"

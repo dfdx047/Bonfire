@@ -497,6 +497,49 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 ### RG Cube: espaço
 - Livre: 2,5 GB com DS1 e DS1 PC copiados; o DS2 precisa de uns 7 GB. Slipstream, GTA, GT4 e Forza (os autorizados no
   HANDOFF) não estão mais no aparelho, então nada do usuário foi apagado.
-- O DS2 será medido no lugar das minhas cópias de DS1 e DS1 PC, que saem depois de medidas.
+- O DS2 é medido a partir do cartão SD, em `/storage/6A55-7C3B/bonfire-bench/ds2` (pasta minha, 6,8 GB; apagar no fim).
 - Para o Vinícius decidir: há pares de mesmo tamanho em `Download` e `Download/DragonRageISOs` (BT4, 5,3 GB; BT3, 3,0 GB).
   O conteúdo não foi comparado.
+
+### Linha de base v0.6.2 medida em 2026-12-30/31 (3 rodadas de 60 s, mesma cena e save)
+| Aparelho | Jogo | FPS | 1% low | p50 / p95 / p99 (ms) | GPU (ms) |
+|---|---|---|---|---|---|
+| RP5 | DS1 360, 720p, driver Qualcomm | 24,7–24,8 | 14,7 | 33,4 / 65,9 / 67,6 | 39,4 |
+| RP5 | DS2 360 | 30,0 | 29,8–30,0 | 33,3 / 33,3 / 33,3 | 17 |
+| RP5 | DS1 PC (relógio da GPU livre) | 48,7–49,0 | — | — | — |
+| RG Cube | DS1 360, 360p, driver Arm | 16,3–16,6 | 7,7 | 65 / 107 / 125 | 39,1 |
+| RG Cube | DS1 PC, sem som | 36,2–36,3 | 28,0–29,2 | — | — |
+| Mi A3 | DS1 360, 360p, Turnip T19 | 19,6 | 14,4 | 48 / 67,5 / 69 | 21,9 |
+| Mi A3 | DS1 360, 360p, driver Qualcomm | 12,6–12,7 | 8,1 | — | 58,9 |
+| Mi A3 | DS2 360, 360p, Turnip T19 (1ª rodada) | 19,9 | 14,1 | 49,8 / 63,3 / 68,1 | 31,0 |
+| Mi A3 | DS2 360, 360p, driver Qualcomm | 1,4 | 1,4 | — | 710 |
+
+- O Mi A3 estava com o driver da Qualcomm. Instalei o Turnip T19 dos relatórios. As linhas do DS1 PC medidas depois de um
+  jogo 360 não valem como linha de base: o relógio da GPU ficou preso no mínimo (R8, abaixo).
+
+### R8 (defeito novo): relógio da GPU Adreno preso depois de um jogo 360
+- O "turbo" dos jogos 360 vale para o aparelho inteiro e sobrevive ao processo. Depois dele a GPU acorda no nível mínimo.
+  RP5, DS1 PC: 16,7 FPS a 305 MHz com o defeito e 49,0 a 905 MHz sem ele. Mi A3, na mesma sessão: 4,5 → 10 FPS.
+- No DS1 360 o turbo não rende nada no RP5: 24,7 FPS com e sem.
+
+### R5: matriz medida (v0.6.2, 60 s por rodada, alternadas)
+| Aparelho | Variante | FPS | 1% low | GPU (ms) |
+|---|---|---|---|---|
+| RG Cube, DS1 | (a) padrão | 16,7 / 16,5 | 8 | 39 |
+| RG Cube, DS1 | (b) `souls_host_2x_as_1x` | 27,8 / 27,4 | 18,9 | 25,5 |
+| RG Cube, DS1 | (c) host_2x sem unificar | 17,4 / 17,4 | 8,5 | — |
+| RP5, DS1 | (a) padrão | 24,7 / 24,6 | 14,6 | 39,4 |
+| RP5, DS1 | (b) `souls_host_2x_as_1x` | 30,0 / 30,0 | 29,4 | 18,2 |
+| RP5, DS2 | (b) `souls_host_2x_as_1x` | 30,0 | 29,8 | 17,2 |
+
+- O ganho vem da unificação das tiles, não do host_2x. Imagem: (b) contra (a) difere em 0,28% dos pixels no RG Cube (ruído
+  da própria cena: 0,21–0,48%) e em 0,88% no RP5 (ruído 0,40%, chama animada).
+- Falta a variante (d) e a cena da chama ao longe.
+
+### P1 e P2 no aparelho
+- P1, RG Cube: 110 s gravados de dentro do jogo (`DS1_PC_SOM_WAV`). Cliques do menu, música, ambiente do Asilo e golpes; até
+  15 vozes, 0 buracos, 0 falhas, pico de −3 dB. Volta do segundo plano certa. Faltam 30 minutos seguidos e troca de área.
+- P2: autoteste da Lua passa no PC e no RG Cube (20 mil erros seguidos).
+
+- `souls_host_2x_as_1x` só liga em Adreno fraco, então a unificação das tiles do DS1 (R5) está desligada também no RP5.
+- RP5, DS1, v0.6.2: a espada aparece como silhueta cinza chapada; no RG Cube, na mesma cena, está normal. Investigar.
