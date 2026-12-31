@@ -668,10 +668,21 @@ index 28e87e3fc46ebe80f6195168a55a5342a7855b8c..b2e3342b9e41ae37a51da6bff2cede39
    };
  
 diff --git a/include/rex/perf/frame_rate.h b/include/rex/perf/frame_rate.h
-index 3f5bb5c14f64bdee372b4586d35fba8549b068c8..174cce86b9a827764d9aabd15ee1073c0b77da97 100644
+index 3f5bb5c14f64bdee372b4586d35fba8549b068c8..1077f5315f5ef62226f6665d2f31546867dfe527 100644
 --- a/include/rex/perf/frame_rate.h
 +++ b/include/rex/perf/frame_rate.h
-@@ -106,6 +106,16 @@ struct PresentStats {
+@@ -30,6 +30,10 @@ size_t GetGuestFrameTimes(float* out_ms, size_t max_count);
+ // worked on one frame (Xenia: its CPU time from VdSwap to VdSwap; Renut: "from Swap to Swap" of the game thread line,
+ // without the pacing wait).
+ void RecordGpuFrame(double ms);
++// Bonfire: how long each of the last two presents had to wait for the GPU to finish the image before it (longest, in
++// microseconds; only with souls_async_present). More than a moment: the GPU cannot draw an image in every step.
++void RecordPresentWait(uint64_t us);
++uint64_t RecentPresentWaitUs();
+ void RecordMainThreadFrame(double ms);
+ struct FrameCostTotals {
+   uint64_t gpu_frames = 0;
+@@ -106,6 +110,16 @@ struct PresentStats {
  };
  PresentStats& GetPresentStats();
  
@@ -807,10 +818,23 @@ index ee2de931cb3b6c96dfe8f8bf251134f0a04e18c1..c8bc52402360b10bf730ad8df23b7eef
  }  // namespace vulkan
  }  // namespace ui
 diff --git a/include/rex/ui/vulkan/presenter.h b/include/rex/ui/vulkan/presenter.h
-index 9ea2fa8baf365ce5d926312eb7981a5098fc4e4f..63d266aae05cd862da71c545cacba7176877b70c 100644
+index 9ea2fa8baf365ce5d926312eb7981a5098fc4e4f..91caba6501f28af800bc9f017d128befd702a0d8 100644
 --- a/include/rex/ui/vulkan/presenter.h
 +++ b/include/rex/ui/vulkan/presenter.h
-@@ -361,7 +361,7 @@ class VulkanPresenter final : public Presenter {
+@@ -60,6 +60,12 @@ class VulkanUIDrawContext final : public UIDrawContext {
+ 
+ class VulkanPresenter final : public Presenter {
+  public:
++  // Bonfire (souls_async_present): to be called before submitting to the graphics queue. Returns once no image is
++  // waiting to be presented by the present thread.
++  static void AwaitQueuedPresent();
++  // A submission now would have to wait: better to go on recording.
++  static bool IsPresentQueued();
++
+   // Maximum number of different guest output image versions still potentially
+   // considered alive that may be given to the refresher - this many instances
+   // of dependent objects (such as framebuffers) may need to be kept by the
+@@ -361,7 +367,7 @@ class VulkanPresenter final : public Presenter {
      static VkSwapchainKHR CreateSwapchainForVulkanSurface(
          const VulkanDevice* vulkan_device, VkSurfaceKHR surface, uint32_t width, uint32_t height,
          VkSwapchainKHR old_swapchain, uint32_t& present_queue_family_out,
@@ -819,7 +843,7 @@ index 9ea2fa8baf365ce5d926312eb7981a5098fc4e4f..63d266aae05cd862da71c545cacba717
          bool& ui_surface_unusable_out);
  
      // Destroys the swapchain and its derivatives, nulls `swapchain` and returns
-@@ -425,6 +425,27 @@ class VulkanPresenter final : public Presenter {
+@@ -425,6 +431,27 @@ class VulkanPresenter final : public Presenter {
      bool swapchain_is_fifo = false;
      std::vector<VkImage> swapchain_images;
      std::vector<SwapchainFramebuffer> swapchain_framebuffers;
@@ -847,7 +871,7 @@ index 9ea2fa8baf365ce5d926312eb7981a5098fc4e4f..63d266aae05cd862da71c545cacba717
    };
  
    explicit VulkanPresenter(HostGpuLossCallback host_gpu_loss_callback,
-@@ -440,6 +461,8 @@ class VulkanPresenter final : public Presenter {
+@@ -440,6 +467,8 @@ class VulkanPresenter final : public Presenter {
    }
  
    bool InitializeSurfaceIndependent();
@@ -857,10 +881,27 @@ index 9ea2fa8baf365ce5d926312eb7981a5098fc4e4f..63d266aae05cd862da71c545cacba717
    // Dragon Burst (0092): frame generation ("120 FPS interpolated", dbz3_frame_interpolation).
    // For each new guest frame the presenter can first present a frame generated halfway between
 diff --git a/src/core/perf/frame_rate.cpp b/src/core/perf/frame_rate.cpp
-index 6060ebfceaadc489aefdd1cbc939d1b21b5b9fe8..15e2d0c9bdb30e79ca4392a52d5d78947b3b0481 100644
+index 6060ebfceaadc489aefdd1cbc939d1b21b5b9fe8..a66793bf5a0e85182179288b9155eb188e02e748 100644
 --- a/src/core/perf/frame_rate.cpp
 +++ b/src/core/perf/frame_rate.cpp
-@@ -113,6 +113,11 @@ FrameCostTotals GetFrameCostTotals() {
+@@ -94,6 +94,16 @@ namespace {
+ std::atomic<uint64_t> g_gpu_frames{0}, g_gpu_us{0}, g_cpu_frames{0}, g_cpu_us{0};
+ }  // namespace
+ 
++namespace {
++std::atomic<uint64_t> g_present_waits[2];
++}
++void RecordPresentWait(uint64_t us) {
++  g_present_waits[1].store(g_present_waits[0].exchange(us, std::memory_order_relaxed), std::memory_order_relaxed);
++}
++uint64_t RecentPresentWaitUs() {
++  return std::max(g_present_waits[0].load(std::memory_order_relaxed), g_present_waits[1].load(std::memory_order_relaxed));
++}
++
+ void RecordGpuFrame(double ms) {
+   g_gpu_us.fetch_add(uint64_t(std::max(ms, 0.0) * 1000.0), std::memory_order_relaxed);
+   g_gpu_frames.fetch_add(1, std::memory_order_release);
+@@ -113,6 +123,11 @@ FrameCostTotals GetFrameCostTotals() {
    return t;
  }
  
@@ -1437,7 +1478,7 @@ index 30681d0cd2a89436549c43ff95fba9de3cc6ec51..f8595aa1d4429b1971a71331a1f7eacb
  }
  
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b96080cf9 100644
+index 1820c56ff2271e9e237191412c28cd1085d60f99..aa7fb1fe73f7ecabd9e4ebecd3ec6f9c50f82fab 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -57,15 +57,20 @@
@@ -1711,6 +1752,15 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      }
      render_pass_begin_info.clearValueCount = 0;
      render_pass_begin_info.pClearValues = nullptr;
+@@ -5580,7 +5644,7 @@ void VulkanCommandProcessor::SetScissor(const VkRect2D& scissor) {
+ 
+ void VulkanCommandProcessor::OnPrimaryBufferEnd() {
+   if (REXCVAR_GET(vulkan_submit_on_primary_buffer_end) && submission_open_ &&
+-      CanEndSubmissionImmediately()) {
++      CanEndSubmissionImmediately() && !ui::vulkan::VulkanPresenter::IsPresentQueued()) {
+     EndSubmission(false);
+   }
+ }
 @@ -5714,6 +5778,14 @@ void VulkanCommandProcessor::Dbz3DrawTimingReadback() {
      return dbz3_draw_ret_;                                          \
    } while (0)
@@ -1754,7 +1804,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
                      uint32_t(regs.Get<reg::RB_MODECONTROL>().edram_mode));
        }
        DBZ3_DRAW_RET(false);
-@@ -5776,7 +5851,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5776,7 +5851,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    xenos::EdramMode edram_mode = regs.Get<reg::RB_MODECONTROL>().edram_mode;
    if (edram_mode == xenos::EdramMode::kCopy) {
      // Special copy handling.
@@ -1762,14 +1812,15 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
 +    const bool copied = IssueCopy();
 +    const int32_t submit_draws = REXCVAR_GET(souls_submit_after_resolve_draws);
 +    if (submit_draws > 0 && draws_since_submission_ >= uint32_t(submit_draws) && submission_open_ &&
-+        CanEndSubmissionImmediately() && !render_target_cache_->Dbz3RitActive()) {
++        CanEndSubmissionImmediately() && !render_target_cache_->Dbz3RitActive() &&
++        !ui::vulkan::VulkanPresenter::IsPresentQueued()) {
 +      EndSubmission(false);
 +    }
 +    return copied;
    }
  
    bool surface_pitch_is_zero = regs.Get<reg::RB_SURFACE_INFO>().surface_pitch == 0;
-@@ -5793,15 +5874,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5793,15 +5875,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    }
    // Project SwordMan: vertex shaders que derrubam o driver ao criar o pipeline.
    {
@@ -1789,7 +1840,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
        }
        size_t pos = 0;
        while (pos < list.size()) {
-@@ -5969,6 +6048,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5969,6 +6049,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
                copy_region.size = copy_bytes;
                deferred_command_buffer_.CmdVkCopyBuffer(shared_memory_->buffer(),
                                                         shared_memory_->buffer(), 1, &copy_region);
@@ -1799,7 +1850,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
                shared_memory_->RangeWrittenByGpu(uint32_t(dst_base), uint32_t(copy_bytes));
                DBZ3_DRAW_RET(true);
              }
-@@ -6277,8 +6359,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6277,8 +6360,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    // repostos no fim do draw (o D3D so reenvia blocos sujos). A memoria do guest nao e tocada.
    struct Dbz3RegRestore {
      RegisterFile* rf = nullptr;
@@ -1810,7 +1861,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      uint32_t count = 0;
      void Set(uint32_t reg, uint32_t value) {
        idx[count] = reg;
-@@ -6298,6 +6380,11 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6298,6 +6381,11 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    // em pixeis, 4x MSAA de pitch 640, VTE_CNTL = 0x300) mas outros shaders embutidos:
    // VS 0A6D1DD7767FDF27 + PS 2E372EA28CC404B7 (captura de 2026-10-14: 4 por frame em luta).
    const uint64_t dbz3_clear_vs_hash = vertex_shader->ucode_data_hash();
@@ -1822,7 +1873,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
    const bool dbz3_clear_vs = dbz3_clear_vs_hash == UINT64_C(0x1E6883FCCDE1F688) ||
                               dbz3_clear_vs_hash == UINT64_C(0x0A6D1DD7767FDF27);
  
-@@ -6305,17 +6392,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6305,17 +6393,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    // (pitch=480, 2x MSAA, color@0, depth@552: x=[0..288], [288..768], [768..1024]) into a single
    // full-width 1024x720 (pitch=1040, 2x MSAA) pass on Tile 0 and skip duplicate Tiles 1 and 2.
    bool souls_tile_clear_handled = false;
@@ -1847,7 +1898,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      if (souls_tile_state_ == 2) {
        if (is_tile_480 || is_tile_240) {
          DBZ3_DRAW_RET(true);
-@@ -6323,12 +6411,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6323,12 +6412,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
        souls_tile_state_ = 0;
        souls_tile0_resolves_ = 0;
      } else if (souls_tile_state_ == 1) {
@@ -1863,7 +1914,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
          DBZ3_DRAW_RET(true);
        } else if (!is_tile_480 && !is_tile_240) {
          souls_tile_state_ = 0;
-@@ -6337,29 +6427,44 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6337,29 +6428,44 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      } else {
        // State 0: enter unified Tile 0 on Tile 0 color/depth clear or first Tile 0 draw.
        if ((is_tile_480 || is_tile_240) && wo.window_x_offset == 0 && wo.window_y_offset == 0 &&
@@ -1914,7 +1965,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
          dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VTE_CNTL, vte.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_XSCALE, eight_bits);
-@@ -6369,14 +6474,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6369,14 +6475,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
                   index_count == 3) {
          // Tile 0 color clear (2x pitch=480, x=0..288) -> 1x pitch=1040, stretch X by 4.0f -> 0..1024.
          si.msaa_samples = xenos::MsaaSamples::k1X;
@@ -1932,7 +1983,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
          dbz3_reg_restore.Set(XE_GPU_REG_RB_SURFACE_INFO, si.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VTE_CNTL, vte.value);
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_XSCALE, four_bits);
-@@ -6384,20 +6489,37 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6384,20 +6490,37 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
          souls_tile_clear_handled = true;
        } else if (is_tile_480) {
          si.msaa_samples = xenos::MsaaSamples::k1X;
@@ -1975,7 +2026,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
    if (!souls_tile_clear_handled && REXCVAR_GET(dbz3_clear_to_1x) && REXCVAR_GET(dbz3_rt_direct) &&
        prim_type == xenos::PrimitiveType::kRectangleList &&
        (index_count == 3 || index_count == 6) && dbz3_clear_vs &&
-@@ -6450,6 +6572,19 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6450,6 +6573,19 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
          dbz3_reg_restore.Set(XE_GPU_REG_PA_CL_VPORT_YSCALE, two_bits);
          clear_y_scale = 2.0f;
        }
@@ -1995,7 +2046,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
        static uint32_t dbz3_clear_logged = 0;
        if (dbz3_clear_logged < 10) {
          ++dbz3_clear_logged;
-@@ -6604,6 +6739,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6604,6 +6740,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    bool vertex_shader_translated = false;
    bool pixel_shader_translated = false;
  
@@ -2010,7 +2061,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
    // Two iterations because a submission (even the current one - in which case
    // it needs to be ended, and a new one must be started) may need to be awaited
    // in case of a sampler count overflow, and if that happens, all subsystem
-@@ -6649,6 +6792,51 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -6649,6 +6793,51 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      vertex_shader_modification = pipeline_cache_->GetCurrentVertexShaderModification(
          *vertex_shader, primitive_processing_result.host_vertex_shader_type, interpolator_mask,
          ps_param_gen_pos != UINT32_MAX);
@@ -2062,7 +2113,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      pixel_shader_modification = pixel_shader ? pipeline_cache_->GetCurrentPixelShaderModification(
                                                     *pixel_shader, interpolator_mask,
                                                     ps_param_gen_pos, normalized_depth_control)
-@@ -7298,6 +7486,26 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -7298,6 +7487,26 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      current_external_graphics_pipeline_ = VK_NULL_HANDLE;
    }
  
@@ -2089,7 +2140,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
    // Draw.
    {
      const auto dc = regs.Get<reg::RB_DEPTHCONTROL>();
-@@ -7309,7 +7517,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -7309,7 +7518,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    if (primitive_processing_result.index_buffer_type ==
            PrimitiveProcessor::ProcessedIndexBufferType::kNone ||
        shader_32bit_index_dma) {
@@ -2099,7 +2150,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
    } else {
      std::pair<VkBuffer, VkDeviceSize> index_buffer;
      const VkIndexType index_type =
-@@ -7362,7 +7571,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -7362,7 +7572,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
        current_index_type_ = index_type;
      }
      deferred_command_buffer_.CmdVkDrawIndexed(primitive_processing_result.host_draw_vertex_count, 1,
@@ -2108,7 +2159,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
    }
  
    // Invalidate textures in memexported memory and watch for changes.
-@@ -7622,6 +7831,8 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFastPath(uint32_t total_
+@@ -7622,6 +7832,8 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFastPath(uint32_t total_
  }
  
  bool VulkanCommandProcessor::IssueCopy() {
@@ -2117,7 +2168,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
  #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
-@@ -7653,14 +7864,16 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -7653,14 +7865,16 @@ bool VulkanCommandProcessor::IssueCopy() {
        }
      }
    } souls_copy_restore{*register_file_};
@@ -2138,7 +2189,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      if (souls_tile_state_ == 2) {
        if (is_tile_resolve) {
          return true;
-@@ -7673,35 +7886,37 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -7673,35 +7887,37 @@ bool VulkanCommandProcessor::IssueCopy() {
          souls_tile0_resolves_ = 0;
        } else if (wo.window_x_offset != 0) {
          souls_tile_state_ = 2;
@@ -2184,7 +2235,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
          }
        }
      }
-@@ -8307,6 +8522,23 @@ void VulkanCommandProcessor::WriteGuestOcclusionResult(uint32_t sample_count_add
+@@ -8307,6 +8523,23 @@ void VulkanCommandProcessor::WriteGuestOcclusionResult(uint32_t sample_count_add
    sample_counts->StencilFail_B = 0;
  }
  
@@ -2208,7 +2259,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
  void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_submission) {
    // Only report once, no need to retry a wait that won't succeed anyway.
    if (device_lost_) {
-@@ -8335,9 +8567,31 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
+@@ -8335,9 +8568,31 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
      // synchronization scope all commands that occur earlier in submission
      // order."
      dbz3_hitch::Scope dbz3_scope(dbz3_hitch::kFenceWait);
@@ -2243,7 +2294,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      if (wait_result == VK_SUCCESS) {
        fences_awaited += await_submission - submission_completed_;
      } else {
-@@ -8375,6 +8629,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
+@@ -8375,6 +8630,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
    if (device_lost_) {
      // The driver's fault description (VK_EXT_device_fault), logged once.
      GetVulkanDevice()->LogFaultInfo();
@@ -2251,7 +2302,15 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      if (graphics_system_) {
        graphics_system_->OnHostGpuLossFromAnyThread(true);
      }
-@@ -8810,6 +9065,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+@@ -8798,6 +9054,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+     {
+       // 0199: time waiting for the shared queue and inside the submission.
+       const auto souls_q0 = std::chrono::steady_clock::now();
++      ui::vulkan::VulkanPresenter::AwaitQueuedPresent();
+       ui::vulkan::VulkanDevice::Queue::Acquisition queue_acquisition =
+           vulkan_device->AcquireQueue(vulkan_device->queue_family_graphics_compute(), 0);
+       const auto souls_q1 = std::chrono::steady_clock::now();
+@@ -8810,6 +9067,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
        if (submit_result == VK_ERROR_DEVICE_LOST && !device_lost_) {
          device_lost_ = true;
          GetVulkanDevice()->LogFaultInfo();
@@ -2259,7 +2318,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
          if (graphics_system_) {
            graphics_system_->OnHostGpuLossFromAnyThread(true);
          }
-@@ -8823,6 +9079,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+@@ -8823,6 +9081,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
      }
      current_submission_wait_semaphores_.clear();
      command_buffers_submitted_.emplace_back(submission_current, command_buffer);
@@ -2270,7 +2329,7 @@ index 1820c56ff2271e9e237191412c28cd1085d60f99..600dbb45a2c54fbf4988d818b5889d6b
      command_buffers_writable_.pop_back();
      // Increments the current submission number, going to the next submission.
      submissions_in_flight_fences_.push_back(fence);
-@@ -9721,7 +9981,10 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+@@ -9721,7 +9983,10 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
             primitive_processing_result.line_loop_closing_index;
    system_constants_.line_loop_closing_index = primitive_processing_result.line_loop_closing_index;
  
@@ -4480,7 +4539,7 @@ index 590f01070d9edc9f1e7f23fb08c4a848f7933790..719d06b8d041f3dec0467f6e9f009c42
    errno = 0;
    adrenotools_set_turbo(true);
 diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
-index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e15422ff74 100644
+index b2d8047d6a57813e2b94517355b140c341a962ac..7b552b57549eff15f79d878589685e190a2e55ae 100644
 --- a/src/ui/vulkan/vulkan_presenter.cpp
 +++ b/src/ui/vulkan/vulkan_presenter.cpp
 @@ -58,6 +58,11 @@
@@ -4495,18 +4554,78 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
  REXCVAR_DEFINE_BOOL(present_render_pass_clear, true, "UI/Presenter",
                      "Clear render pass during presentation");
  
-@@ -110,6 +115,10 @@ REXCVAR_DEFINE_BOOL(souls_async_present, false, "UI/Vulkan",
-                     "Await paint completion fence and call vkQueuePresentKHR on a dedicated worker "
-                     "thread so GPU Commands is never stalled behind Turnip WSI present lock")
+@@ -107,11 +112,11 @@ REXCVAR_DEFINE_BOOL(souls_separate_present_queue, false, "UI/Vulkan",
+                     "half of presented frames)")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
-+REXCVAR_DEFINE_INT32(souls_async_present_pending, 1, "UI/Vulkan",
-+                     "Images that may still wait for the present thread while the next one is painted")
-+    .range(0, 1)
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ REXCVAR_DEFINE_BOOL(souls_async_present, false, "UI/Vulkan",
+-                    "Await paint completion fence and call vkQueuePresentKHR on a dedicated worker "
+-                    "thread so GPU Commands is never stalled behind Turnip WSI present lock")
++                    "Present on a dedicated thread while the GPU is still busy with the previous image. Android "
++                    "makes vkQueuePresentKHR wait for that image, and the next frame could not be recorded meanwhile")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
  REXCVAR_DEFINE_INT32(souls_swapchain_images, 0, "UI/Vulkan",
-                      "Minimum swapchain image count override (0 = auto: 5 when souls_async_present, else 3)")
+-                     "Minimum swapchain image count override (0 = auto: 5 when souls_async_present, else 3)")
++                     "Minimum swapchain image count override (0 = auto)")
      .range(0, 8)
-@@ -207,17 +216,21 @@ class SoulsAsyncPresent {
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ 
+@@ -158,10 +163,11 @@ namespace vulkan {
+ 
+ namespace {
+ 
+-// DarkSoulsAndroid (0201): dedicated present worker that awaits each paint submission's dedicated
+-// VkFence OUTSIDE the shared VkQueue mutex, then calls vkQueuePresentKHR (which completes in ~0.3ms
+-// because the paint work and present_semaphore are already signaled). Eliminates the 15-50ms
+-// VkQueue mutex stall on single-queue drivers (Adreno 610 Turnip) without halving presented_fps.
++// Bonfire: BufferQueueProducer::queueBuffer blocks until the GPU has finished the previously queued image, and it does
++// so inside vkQueuePresentKHR, with the queue taken. When that image is still being drawn, this thread waits for it
++// outside the queue and presents afterwards, and the command processor records the next frame in the meantime. It must
++// not submit it before the present (WaitPending): Turnip makes the release fence of the image cover everything already
++// in the queue, so the image would only be ready after the new work, and the next present would block for longer.
+ class SoulsAsyncPresent {
+  public:
+   static constexpr uint32_t kSlots = 3;
+@@ -169,6 +175,7 @@ class SoulsAsyncPresent {
+   struct Item {
+     const VulkanDevice* vulkan_device = nullptr;
+     uint32_t slot = 0;
++    VkFence previous_fence = VK_NULL_HANDLE;
+     uint32_t present_queue_family = 0;
+     uint32_t present_queue_index = 0;
+     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+@@ -179,6 +186,7 @@ class SoulsAsyncPresent {
+   struct Sync {
+     VkFence fence = VK_NULL_HANDLE;
+     VkSemaphore done_sem = VK_NULL_HANDLE;
++    VkCommandBuffer marker = VK_NULL_HANDLE;
+   };
+ 
+   Sync AcquireSlotSync(const VulkanDevice* vulkan_device, uint32_t slot) {
+@@ -186,7 +194,7 @@ class SoulsAsyncPresent {
+     std::unique_lock<std::mutex> lock(mu_);
+     EnsureStartedLocked(vulkan_device);
+     slot_cv_.wait(lock, [&] { return !slot_busy_[slot]; });
+-    Sync out{fences_[slot], done_semaphores_[slot]};
++    Sync out{fences_[slot], done_semaphores_[slot], marker_};
+     lock.unlock();
+     if (out.fence != VK_NULL_HANDLE) {
+       vulkan_device->functions().vkResetFences(vulkan_device->device(), 1, &out.fence);
+@@ -194,6 +202,14 @@ class SoulsAsyncPresent {
+     return out;
+   }
+ 
++  // The fence of the image painted before the one in this slot. Whether it is signaled is for the thread to find out:
++  // on Turnip T19 even vkGetFenceStatus waits for the GPU (KGSL takes a timeout of 0 as none).
++  VkFence PreviousFence(uint32_t slot) const {
++    const uint32_t previous = (slot + kSlots - 1) % kSlots;
++    return painted_[previous] ? fences_[previous] : VK_NULL_HANDLE;
++  }
++  void SetPainted(uint32_t slot, bool painted) { painted_[slot % kSlots] = painted; }
++
+   void Enqueue(const Item& item) {
+     {
+       std::lock_guard<std::mutex> lock(mu_);
+@@ -207,17 +223,29 @@ class SoulsAsyncPresent {
      return last_error_.exchange(VK_SUCCESS, std::memory_order_relaxed);
    }
  
@@ -4528,21 +4647,119 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
  
 +  void Drain() { WaitPending(0); }
 +
++  bool AnyPending() {
++    std::lock_guard<std::mutex> lock(mu_);
++    for (bool b : slot_busy_) {
++      if (b) return true;
++    }
++    return false;
++  }
++
 +  // Vulkan wants the swapchain externally synchronized between vkAcquireNextImageKHR and vkQueuePresentKHR.
 +  std::mutex& swapchain_mutex() { return swapchain_mutex_; }
 +
    void Shutdown(const VulkanDevice* vulkan_device) {
      Drain();
      std::lock_guard<std::mutex> lock(mu_);
-@@ -293,6 +306,7 @@ class SoulsAsyncPresent {
-       present_info.pImageIndices = &item.swapchain_image_index;
-       VkResult present_result;
+@@ -234,6 +262,9 @@ class SoulsAsyncPresent {
+           s = VK_NULL_HANDLE;
+         }
+       }
++      vulkan_device->functions().vkDestroyCommandPool(fence_device_, marker_pool_, nullptr);
++      marker_pool_ = VK_NULL_HANDLE;
++      marker_ = VK_NULL_HANDLE;
+       fence_device_ = VK_NULL_HANDLE;
+     }
+     last_error_.store(VK_SUCCESS, std::memory_order_relaxed);
+@@ -246,6 +277,7 @@ class SoulsAsyncPresent {
+       for (VkFence& f : fences_) {
+         f = VK_NULL_HANDLE;
+       }
++      for (bool& painted : painted_) painted = false;
+       for (VkSemaphore& s : done_semaphores_) {
+         s = VK_NULL_HANDLE;
+       }
+@@ -259,6 +291,7 @@ class SoulsAsyncPresent {
+       for (VkSemaphore& s : done_semaphores_) {
+         vulkan_device->functions().vkCreateSemaphore(dev, &sci, nullptr, &s);
+       }
++      CreateMarker(vulkan_device);
+       fence_device_ = dev;
+     }
+     if (!started_) {
+@@ -268,22 +301,55 @@ class SoulsAsyncPresent {
+     }
+   }
+ 
++  // Turnip T19 signals the fence of a submission without commands before the previous work is done. A command buffer
++  // with only a barrier makes it a real submission.
++  void CreateMarker(const VulkanDevice* vulkan_device) {
++    const VulkanDevice::Functions& dfn = vulkan_device->functions();
++    const VkDevice dev = vulkan_device->device();
++    marker_pool_ = VK_NULL_HANDLE;
++    marker_ = VK_NULL_HANDLE;
++    VkCommandPoolCreateInfo pool_info = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
++    pool_info.queueFamilyIndex = vulkan_device->queue_family_graphics_compute();
++    if (dfn.vkCreateCommandPool(dev, &pool_info, nullptr, &marker_pool_) != VK_SUCCESS) return;
++    VkCommandBufferAllocateInfo alloc = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
++    alloc.commandPool = marker_pool_;
++    alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++    alloc.commandBufferCount = 1;
++    if (dfn.vkAllocateCommandBuffers(dev, &alloc, &marker_) != VK_SUCCESS) {
++      marker_ = VK_NULL_HANDLE;
++      return;
++    }
++    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
++    begin.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
++    dfn.vkBeginCommandBuffer(marker_, &begin);
++    VkMemoryBarrier barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
++    barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
++    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
++    dfn.vkCmdPipelineBarrier(marker_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1,
++                             &barrier, 0, nullptr, 0, nullptr);
++    if (dfn.vkEndCommandBuffer(marker_) != VK_SUCCESS) marker_ = VK_NULL_HANDLE;
++  }
++
+   void WorkerLoop() {
+     for (;;) {
+       Item item;
+-      VkFence fence = VK_NULL_HANDLE;
        {
+         std::unique_lock<std::mutex> lock(mu_);
+         cv_.wait(lock, [&] { return !queue_.empty(); });
+         item = queue_.front();
+         queue_.pop_front();
+-        fence = fences_[item.slot % kSlots];
+       }
+       const VulkanDevice::Functions& dfn = item.vulkan_device->functions();
+       const VkDevice device = item.vulkan_device->device();
+-      if (fence != VK_NULL_HANDLE) {
+-        dfn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
++      const auto wait_start = std::chrono::steady_clock::now();
++      // With a limit: if the GPU has stopped answering, the command processor has to get to its own check and report it.
++      VkResult wait_result = VK_SUCCESS;
++      if (item.previous_fence != VK_NULL_HANDLE) {
++        wait_result = dfn.vkWaitForFences(device, 1, &item.previous_fence, VK_TRUE, UINT64_C(5000000000));
+       }
++      rex::perf::RecordPresentWait(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
++                                                std::chrono::steady_clock::now() - wait_start)
++                                                .count()));
+       VkPresentInfoKHR present_info = {};
+       present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+       present_info.waitSemaphoreCount = 1;
+@@ -291,8 +357,9 @@ class SoulsAsyncPresent {
+       present_info.swapchainCount = 1;
+       present_info.pSwapchains = &item.swapchain;
+       present_info.pImageIndices = &item.swapchain_image_index;
+-      VkResult present_result;
+-      {
++      VkResult present_result = wait_result == VK_TIMEOUT ? VK_ERROR_OUT_OF_DATE_KHR : wait_result;
++      if (present_result == VK_SUCCESS) {
 +        std::lock_guard<std::mutex> swapchain_lock(swapchain_mutex_);
          const auto q0 = std::chrono::steady_clock::now();
          const VulkanDevice::Queue::Acquisition queue_acquisition =
              item.vulkan_device->AcquireQueue(item.present_queue_family, item.present_queue_index);
-@@ -322,6 +336,7 @@ class SoulsAsyncPresent {
+@@ -322,12 +389,16 @@ class SoulsAsyncPresent {
    std::mutex mu_;
    std::condition_variable cv_;
    std::condition_variable slot_cv_;
@@ -4550,7 +4767,16 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    std::thread worker_;
    bool started_ = false;
    VkDevice fence_device_ = VK_NULL_HANDLE;
-@@ -393,6 +408,8 @@ namespace shaders {
+   VkFence fences_[kSlots] = {};
+   VkSemaphore done_semaphores_[kSlots] = {};
++  VkCommandPool marker_pool_ = VK_NULL_HANDLE;
++  VkCommandBuffer marker_ = VK_NULL_HANDLE;
+   bool slot_busy_[kSlots] = {};
++  bool painted_[kSlots] = {};
+   std::deque<Item> queue_;
+   std::atomic<VkResult> last_error_{VK_SUCCESS};
+ };
+@@ -393,6 +464,8 @@ namespace shaders {
  #include "../shaders/vulkan_spirv/guest_output_ffx_fsr_rcas_ps.h"
  #endif
  #include "../shaders/vulkan_spirv/guest_output_triangle_strip_rect_vs.h"
@@ -4559,7 +4785,17 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
  // Dragon Burst (0092): frame generation (src/ui/shaders/dbz3_frame_interp.comp).
  #include "../shaders/vulkan_spirv/dbz3_frame_interp_p1_cs.h"
  #include "../shaders/vulkan_spirv/dbz3_frame_interp_p2_cs.h"
-@@ -1071,7 +1088,8 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+@@ -488,6 +561,9 @@ bool VulkanPresenter::PaintContext::Submission::Initialize() {
+   return true;
+ }
+ 
++void VulkanPresenter::AwaitQueuedPresent() { g_souls_async_present.Drain(); }
++bool VulkanPresenter::IsPresentQueued() { return g_souls_async_present.AnyPending(); }
++
+ VulkanPresenter::~VulkanPresenter() {
+   // Destroy the swapchain after its images are not used for drawing anymore.
+   // This is a confusing part in Vulkan, as vkQueuePresentKHR doesn't signal a
+@@ -1071,7 +1147,8 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
      paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
          vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
          old_swapchain, paint_context_.present_queue_family, new_swapchain_format,
@@ -4569,7 +4805,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
      // Destroy the old swapchain that may be retired now.
      if (old_swapchain != VK_NULL_HANDLE) {
        dfn.vkDestroySwapchainKHR(device, old_swapchain, nullptr);
-@@ -1175,7 +1193,8 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+@@ -1175,7 +1252,8 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
      paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
          vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
          VK_NULL_HANDLE, paint_context_.present_queue_family, new_swapchain_format,
@@ -4579,7 +4815,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
      if (paint_context_.swapchain == VK_NULL_HANDLE) {
        // Failed to create the swapchain for the new Vulkan surface - destroy the
        // Vulkan surface.
-@@ -1290,6 +1309,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+@@ -1290,6 +1368,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
      return SurfacePaintConnectResult::kFailure;
    }
  
@@ -4593,7 +4829,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    // Create the image views and the framebuffers.
    assert_true(paint_context_.swapchain_framebuffers.empty());
    paint_context_.swapchain_framebuffers.reserve(paint_context_.swapchain_images.size());
-@@ -1316,8 +1342,8 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+@@ -1316,8 +1401,8 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
    framebuffer_create_info.renderPass = paint_context_.swapchain_render_pass;
    framebuffer_create_info.attachmentCount = 1;
    framebuffer_create_info.pAttachments = &image_view;
@@ -4604,7 +4840,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    framebuffer_create_info.layers = 1;
    for (VkImage image : paint_context_.swapchain_images) {
      image_view_create_info.image = image;
-@@ -1338,6 +1364,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+@@ -1338,6 +1423,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
      paint_context_.swapchain_framebuffers.emplace_back(image_view, framebuffer);
    }
  
@@ -4618,7 +4854,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    is_vsync_implicit_out = paint_context_.swapchain_is_fifo;
    return SurfacePaintConnectResult::kSuccess;
  }
-@@ -1410,7 +1443,7 @@ bool VulkanPresenter::RefreshGuestOutputImpl(
+@@ -1410,7 +1502,7 @@ bool VulkanPresenter::RefreshGuestOutputImpl(
  VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
      const VulkanDevice* vulkan_device, VkSurfaceKHR surface, uint32_t width, uint32_t height,
      VkSwapchainKHR old_swapchain, uint32_t& present_queue_family_out, VkFormat& image_format_out,
@@ -4627,7 +4863,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    ui_surface_unusable_out = false;
  
    const VulkanInstance::Functions& ifn = vulkan_device->vulkan_instance()->functions();
-@@ -1440,6 +1473,20 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+@@ -1440,6 +1532,20 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
    // device, and the minimum swap chain size on the whole instance - fail to
    // create until the surface becomes smaller).
    VkExtent2D max_framebuffer_extent = util::GetMax2DFramebufferExtent(vulkan_device->properties());
@@ -4648,7 +4884,16 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    VkExtent2D image_extent;
    image_extent.width = std::min(std::max(std::min(width, max_framebuffer_extent.width),
                                           surface_capabilities.minImageExtent.width),
-@@ -1661,7 +1708,8 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+@@ -1628,7 +1734,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+   if (custom_images > 0) {
+     desired_image_count = std::max(desired_image_count, uint32_t(custom_images));
+   } else if (REXCVAR_GET(souls_async_present)) {
+-    desired_image_count = std::max<uint32_t>(desired_image_count, 5);
++    desired_image_count = std::max<uint32_t>(desired_image_count, 4);
+   }
+   swapchain_create_info.minImageCount =
+       std::max(desired_image_count, surface_capabilities.minImageCount);
+@@ -1661,7 +1767,8 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
      swapchain_create_info.pQueueFamilyIndices = nullptr;
    }
    swapchain_create_info.preTransform =
@@ -4658,7 +4903,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
            ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
            : VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR;
    // Prefer opaque to avoid blending in the window system, or let that be
-@@ -1730,11 +1778,36 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+@@ -1730,11 +1837,36 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
    present_queue_family_out = queue_family_index_present;
    image_format_out = swapchain_create_info.imageFormat;
    image_extent_out = swapchain_create_info.imageExtent;
@@ -4695,7 +4940,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
  VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
    g_souls_async_present.Drain();
    if (swapchain != VK_NULL_HANDLE) {
-@@ -1742,6 +1815,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
+@@ -1742,6 +1874,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
    }
    const VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
@@ -4703,14 +4948,11 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    for (const SwapchainFramebuffer& framebuffer : swapchain_framebuffers) {
      dfn.vkDestroyFramebuffer(device, framebuffer.framebuffer, nullptr);
      dfn.vkDestroyImageView(device, framebuffer.image_view, nullptr);
-@@ -1952,11 +2026,20 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+@@ -1952,11 +2085,17 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
    // vkResetCommandPool resets from both initial and recording states, still
    // safe to return early from this function in case of an error.
  
-+  // Bonfire: more than two images in our hands (one waiting for the present thread, one being painted) exceed what the
-+  // Android buffer queue lends, and the acquire fails.
-+  g_souls_async_present.WaitPending(
-+      REXCVAR_GET(souls_async_present) ? uint32_t(REXCVAR_GET(souls_async_present_pending)) : 0);
++  g_souls_async_present.Drain();
 +
    VkSemaphore acquire_semaphore = paint_submission.acquire_semaphore();
    uint32_t swapchain_image_index;
@@ -4727,7 +4969,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    switch (acquire_result) {
      case VK_SUCCESS:
      case VK_SUBOPTIMAL_KHR:
-@@ -1998,9 +2081,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+@@ -1998,9 +2137,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
    VkRenderPassBeginInfo swapchain_render_pass_begin_info;
    swapchain_render_pass_begin_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
    swapchain_render_pass_begin_info.pNext = nullptr;
@@ -4743,7 +4985,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    swapchain_render_pass_begin_info.renderArea.offset.x = 0;
    swapchain_render_pass_begin_info.renderArea.offset.y = 0;
    swapchain_render_pass_begin_info.renderArea.extent = paint_context_.swapchain_extent;
-@@ -2554,6 +2641,43 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+@@ -2554,6 +2697,43 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
  
    dfn.vkCmdEndRenderPass(draw_command_buffer);
  
@@ -4787,7 +5029,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    dfn.vkEndCommandBuffer(draw_command_buffer);
  
    VkPipelineStageFlags acquire_semaphore_wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-@@ -2597,8 +2721,6 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+@@ -2597,8 +2777,6 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
          prev_err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
        return PaintResult::kNotPresentedConnectionOutdated;
      }
@@ -4796,7 +5038,33 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
    }
    const uint32_t async_slot =
        uint32_t(current_paint_submission_index % SoulsAsyncPresent::kSlots);
-@@ -3001,7 +3123,7 @@ bool VulkanPresenter::Dbz3EnsureFrameInterp(uint32_t width, uint32_t height) {
+@@ -2639,11 +2817,17 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+         async_fence_submit.waitSemaphoreCount = 1;
+         async_fence_submit.pWaitSemaphores = &async_sync.done_sem;
+         async_fence_submit.pWaitDstStageMask = &async_wait_stage;
++        if (async_sync.marker != VK_NULL_HANDLE) {
++          async_wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++          async_fence_submit.commandBufferCount = 1;
++          async_fence_submit.pCommandBuffers = &async_sync.marker;
++        }
+         if (dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &async_fence_submit, async_fence) !=
+             VK_SUCCESS) {
+           async_fence = VK_NULL_HANDLE;
+         }
+       }
++      g_souls_async_present.SetPainted(async_slot, async_fence != VK_NULL_HANDLE);
+       if (ui_fence_acquisition.fence() != VK_NULL_HANDLE && submit_result == VK_SUCCESS) {
+         if (dfn.vkQueueSubmit(queue_acquisition.queue(), 0, nullptr,
+                               ui_fence_acquisition.fence()) != VK_SUCCESS) {
+@@ -2683,6 +2867,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentOnce(bool execute_ui_draw
+           : 0u;
+   if (use_async_present && async_fence != VK_NULL_HANDLE) {
+     SoulsAsyncPresent::Item item;
++    item.previous_fence = g_souls_async_present.PreviousFence(async_slot);
+     item.vulkan_device = vulkan_device_;
+     item.slot = async_slot;
+     item.present_queue_family = paint_context_.present_queue_family;
+@@ -3001,7 +3186,7 @@ bool VulkanPresenter::Dbz3EnsureFrameInterp(uint32_t width, uint32_t height) {
            props.limits.timestampPeriod > 0.0f && fi.write_timestamp && fi.get_query_results) {
          const uint32_t bits = families[family].timestampValidBits;
          fi.timestamp_mask = bits >= 64 ? ~uint64_t(0) : ((uint64_t(1) << bits) - 1);
@@ -4805,7 +5073,7 @@ index b2d8047d6a57813e2b94517355b140c341a962ac..d0d5b07bb71ead3ffbdfa7ca3b25e1e1
          VkQueryPoolCreateInfo query_info = {};
          query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
          query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-@@ -3712,6 +3834,211 @@ std::shared_ptr<VulkanPresenter::GuestOutputImage> VulkanPresenter::Dbz3RecordFr
+@@ -3712,6 +3897,211 @@ std::shared_ptr<VulkanPresenter::GuestOutputImage> VulkanPresenter::Dbz3RecordFr
    return fi.gen;
  }
  
