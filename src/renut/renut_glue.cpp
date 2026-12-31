@@ -1,6 +1,7 @@
 // Renderizador nativo de Direct3D (reNut/mgr-nx-deko + plume, GPL-3.0) nos dois jogos de Xbox 360. Opcional no build
 // (-Pds.renut=true) e escolhido no arranque por souls_renderer. Os nomes sub_826... sao os do Metal Gear Rising:
 // src/renut/map_<jogo>.h, incluido antes de tudo, troca-os pelos enderecos do jogo.
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -48,8 +49,9 @@ REXCVAR_DEFINE_STRING(swordman_renderer, "xenos", "Souls",
                       "Renderizador, escolhido no arranque: xenos = GPU do Xbox emulada; renut = Direct3D do jogo nativo")
     .allowed({"xenos", "renut"})
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(sa2_render_height_handheld, 720, "Souls", "Renut: altura de render")
-    .range(180, 4320)
+REXCVAR_DEFINE_INT32(sa2_render_height_handheld, 0, "Souls",
+                     "Renut: altura de render; 0 = a resolucao escolhida no app (draw_resolution_scale_y e _percent)")
+    .range(0, 4320)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(souls_renut_shot_s, 0, "Souls", "Renut: segundos apos o primeiro quadro para gravar logs/renut_shot.ppm; 0 = nunca");
 REXCVAR_DEFINE_INT32(souls_renut_stacks_s, 0, "Souls",
@@ -57,6 +59,7 @@ REXCVAR_DEFINE_INT32(souls_renut_stacks_s, 0, "Souls",
 
 std::atomic<uint64_t> g_sa2_game_frames{0};
 extern "C" void (*rex_vdswap_hook)(void);
+namespace rex::ui::vulkan { void RequestGpuPowerControlIfDue(); }
 
 namespace rex {
 bool SwordmanBootFastForwardActive() { return false; }
@@ -68,7 +71,15 @@ bool NonCpuMaster() { return true; }
 }  // namespace sa2::enh
 namespace sa2::render {
 bool Docked() { return false; }
-int32_t RenderHeightOf(bool) { return REXCVAR_GET(sa2_render_height_handheld); }
+int32_t RenderHeightOf(bool) {
+  if (const int32_t height = REXCVAR_GET(sa2_render_height_handheld); height > 0) return height;
+  static const int32_t from_app = [] {
+    const int scale = std::max(1, std::atoi(rex::cvar::GetFlagByName("draw_resolution_scale_y").c_str()));
+    const int percent = std::atoi(rex::cvar::GetFlagByName("draw_resolution_percent").c_str());
+    return std::clamp(720 * scale * (percent > 0 ? percent : 100) / 100, 180, 4320);
+  }();
+  return from_app;
+}
 void OnPresented(uint64_t) {}
 }  // namespace sa2::render
 namespace sa2::capture {
@@ -233,6 +244,8 @@ REX_HOOK_RAW(sub_826B3510) {  // D3DDevice_Swap
     return;
   }
   if (rex_vdswap_hook) rex_vdswap_hook();
+  // Relogio da GPU Adreno, como no renderizador emulado (adrenotools_turbo; devolvido na pausa e ao fechar).
+  rex::ui::vulkan::RequestGpuPowerControlIfDue();
   ShotOnSwap();
   g_swaps.fetch_add(1);
   rex::perf::RecordGuestSwap();
