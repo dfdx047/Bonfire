@@ -545,6 +545,35 @@ D3DPRESENT_PARAMETERS convert_pp(uint8_t* base, uint32_t pp_va) {
 // ============================================================================
 // IDirect3DResource9 / VB / IB / Texture / CubeTex / Surface / Shader / Query
 // ============================================================================
+static std::atomic<uint32_t> g_guest_device{0};
+
+// Argumentos (com o this) de cada metodo das interfaces de recurso, na ordem da vtable do d3d9.h.
+static uint32_t res_arg_count(ObjKind kind, uint32_t slot) {
+    static constexpr uint8_t kResource[11] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1};
+    static constexpr uint8_t kTexture[11] = {2, 1, 1, 2, 1, 1, 3, 3, 5, 2, 2};   // 11..21, volume igual
+    static constexpr uint8_t kCube[11] = {2, 1, 1, 2, 1, 1, 3, 4, 6, 3, 3};
+    static constexpr uint8_t kSurface[6] = {3, 2, 4, 1, 2, 2};                   // 11..16
+    static constexpr uint8_t kBuffer[3] = {5, 1, 2};
+    static constexpr uint8_t kQuery[8] = {3, 1, 1, 2, 1, 1, 2, 4};
+    static constexpr uint8_t kDeclOrShader[5] = {3, 1, 1, 2, 3};
+    static constexpr uint8_t kStateBlock[6] = {3, 1, 1, 2, 1, 1};
+    switch (kind) {
+        case ObjKind::Query: return slot < 8 ? kQuery[slot] : 1;
+        case ObjKind::VDecl: case ObjKind::VS: case ObjKind::PS: return slot < 5 ? kDeclOrShader[slot] : 1;
+        case ObjKind::StateBlock: return slot < 6 ? kStateBlock[slot] : 1;
+        default: break;
+    }
+    if (slot < 11) return kResource[slot];
+    const uint32_t i = slot - 11;
+    switch (kind) {
+        case ObjKind::Texture: case ObjKind::VolTex: return i < 11 ? kTexture[i] : 1;
+        case ObjKind::CubeTex: return i < 11 ? kCube[i] : 1;
+        case ObjKind::Surface: return i < 6 ? kSurface[i] : 1;
+        case ObjKind::VB: case ObjKind::IB: return i < 3 ? kBuffer[i] : 1;
+        default: return 1;
+    }
+}
+
 void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
     uint32_t self = arg(ctx, base, 0);
     GuestComObj* obj = find_guest_obj(self);
@@ -814,7 +843,61 @@ void d3d9_res_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
         }
     }
 
-    ret_stdcall(ctx, 1, D3D_OK);
+    // StateBlock (12): 4=Capture(1), 5=Apply(1)
+    if (obj->kind == ObjKind::StateBlock && (slot == 4 || slot == 5)) {
+        auto* sb = static_cast<IDirect3DStateBlock9*>(obj->host);
+        HRESULT hr = sb ? (slot == 4 ? sb->Capture() : sb->Apply()) : D3D_OK;
+        ret_stdcall(ctx, 1, static_cast<uint32_t>(hr));
+        return;
+    }
+    if (slot == 3) { // GetDevice(this, ppDevice), igual em todos
+        const uint32_t dev_va = g_guest_device.load();
+        if (auto* dev = host_ptr<IDirect3DDevice9>(base, dev_va)) dev->AddRef();
+        if (uint32_t out = arg(ctx, base, 1)) wr32(base, out, dev_va);
+        ret_stdcall(ctx, 2, dev_va ? D3D_OK : static_cast<uint32_t>(D3DERR_INVALIDCALL));
+        return;
+    }
+    const bool is_tex = obj->kind == ObjKind::Texture || obj->kind == ObjKind::CubeTex;
+    if (is_tex && obj->host) {
+        auto* bt = static_cast<IDirect3DBaseTexture9*>(obj->host);
+        switch (slot) {
+            case 11: ret_stdcall(ctx, 2, bt->SetLOD(arg(ctx, base, 1))); return;
+            case 12: ret_stdcall(ctx, 1, bt->GetLOD()); return;
+            case 14: ret_stdcall(ctx, 2, static_cast<uint32_t>(
+                         bt->SetAutoGenFilterType(static_cast<D3DTEXTUREFILTERTYPE>(arg(ctx, base, 1))))); return;
+            case 15: ret_stdcall(ctx, 1, static_cast<uint32_t>(bt->GetAutoGenFilterType())); return;
+            case 16: bt->GenerateMipSubLevels(); ret_stdcall(ctx, 1, 0); return;
+            case 21: { // AddDirtyRect: a textura inteira conta como mudada
+                const bool cube = obj->kind == ObjKind::CubeTex;
+                HRESULT hr = cube ? static_cast<IDirect3DCubeTexture9*>(bt)->AddDirtyRect(
+                                        static_cast<D3DCUBEMAP_FACES>(arg(ctx, base, 1)), nullptr)
+                                  : static_cast<IDirect3DTexture9*>(bt)->AddDirtyRect(nullptr);
+                ret_stdcall(ctx, cube ? 3 : 2, static_cast<uint32_t>(hr));
+                return;
+            }
+            default: break;
+        }
+    }
+    if (slot == 10 && obj->kind != ObjKind::Query) { // GetType(this)
+        uint32_t t = D3DRTYPE_SURFACE;
+        if (obj->kind == ObjKind::Texture) t = D3DRTYPE_TEXTURE;
+        else if (obj->kind == ObjKind::CubeTex) t = D3DRTYPE_CUBETEXTURE;
+        else if (obj->kind == ObjKind::VB) t = D3DRTYPE_VERTEXBUFFER;
+        else if (obj->kind == ObjKind::IB) t = D3DRTYPE_INDEXBUFFER;
+        ret_stdcall(ctx, 1, t);
+        return;
+    }
+
+    // Sem tratamento: avisa uma vez e desempilha o numero certo de argumentos. Um stdcall que desempilha so o `this`
+    // desalinha a pilha do jogo.
+    const uint32_t nargs = res_arg_count(obj->kind, slot);
+    static std::atomic<uint64_t> s_seen[16]{};
+    const uint64_t bit = 1ull << (slot & 63u);
+    if (!(s_seen[static_cast<uint32_t>(obj->kind) & 15u].fetch_or(bit) & bit)) {
+        std::fprintf(stderr, "[DS1-D3D9] metodo nao tratado: recurso tipo %u, slot %u, %u argumentos\n",
+                     static_cast<uint32_t>(obj->kind), slot, nargs);
+    }
+    ret_stdcall(ctx, nargs, D3D_OK);
 }
 
 // ============================================================================
@@ -1029,6 +1112,43 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             ret_stdcall(ctx, 9, static_cast<uint32_t>(hr));
             return;
         }
+        case 24: // CreateVolumeTexture: sem suporte; falhar e melhor que devolver sucesso sem textura
+            D3DLOGE("CreateVolumeTexture nao tem suporte");
+            if (uint32_t out = arg(ctx, base, 8)) wr32(base, out, 0);
+            ret_stdcall(ctx, 10, static_cast<uint32_t>(D3DERR_NOTAVAILABLE));
+            return;
+        case 30: { // UpdateSurface(this, src, srcRect, dst, dstPoint)
+            const uint32_t rc = arg(ctx, base, 2), pt = arg(ctx, base, 4);
+            if (dev) hr = dev->UpdateSurface(
+                host_ptr<IDirect3DSurface9>(base, arg(ctx, base, 1)), rc ? reinterpret_cast<const RECT*>(base + rc) : nullptr,
+                host_ptr<IDirect3DSurface9>(base, arg(ctx, base, 3)), pt ? reinterpret_cast<const POINT*>(base + pt) : nullptr);
+            ret_stdcall(ctx, 5, static_cast<uint32_t>(hr));
+            return;
+        }
+        case 31: // UpdateTexture(this, src, dst)
+            if (dev) hr = dev->UpdateTexture(host_ptr<IDirect3DBaseTexture9>(base, arg(ctx, base, 1)),
+                                             host_ptr<IDirect3DBaseTexture9>(base, arg(ctx, base, 2)));
+            ret_stdcall(ctx, 3, static_cast<uint32_t>(hr));
+            return;
+        case 32: // GetRenderTargetData(this, rt, dst)
+            if (dev) hr = dev->GetRenderTargetData(host_ptr<IDirect3DSurface9>(base, arg(ctx, base, 1)),
+                                                   host_ptr<IDirect3DSurface9>(base, arg(ctx, base, 2)));
+            ret_stdcall(ctx, 3, static_cast<uint32_t>(hr));
+            return;
+        case 59: case 61: { // CreateStateBlock(this, type, ppSB) / EndStateBlock(this, ppSB)
+            const uint32_t out = arg(ctx, base, slot == 59 ? 2 : 1);
+            IDirect3DStateBlock9* sb = nullptr;
+            if (dev) hr = slot == 59 ? dev->CreateStateBlock(static_cast<D3DSTATEBLOCKTYPE>(arg(ctx, base, 1)), &sb)
+                                     : dev->EndStateBlock(&sb);
+            GuestComObj b{}; b.kind = ObjKind::StateBlock; b.host = sb;
+            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_res, b) : 0);
+            ret_stdcall(ctx, slot == 59 ? 3 : 2, static_cast<uint32_t>(hr));
+            return;
+        }
+        case 60: // BeginStateBlock
+            if (dev) hr = dev->BeginStateBlock();
+            ret_stdcall(ctx, 1, static_cast<uint32_t>(hr));
+            return;
         case 34: { // StretchRect
             auto* ssrc = host_ptr<IDirect3DSurface9>(base, arg(ctx, base, 1));
             auto* sdst = host_ptr<IDirect3DSurface9>(base, arg(ctx, base, 3));
@@ -1352,12 +1472,10 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             return;
         }
         default: {
-            static uint64_t seen_mask_lo = 0, seen_mask_hi = 0;
-            bool is_new = (slot < 64) ? !(seen_mask_lo & (1ULL << slot)) : (slot < 128 && !(seen_mask_hi & (1ULL << (slot - 64))));
-            if (is_new) {
-                if (slot < 64) seen_mask_lo |= (1ULL << slot);
-                else if (slot < 128) seen_mask_hi |= (1ULL << (slot - 64));
-                D3DLOGI("D3D9Dev unhandled slot=%u nargs=%u", slot, nargs);
+            static std::atomic<uint64_t> s_seen[2]{};
+            const uint64_t bit = 1ULL << (slot & 63u);
+            if (!(s_seen[(slot >> 6) & 1u].fetch_or(bit) & bit)) {
+                std::fprintf(stderr, "[DS1-D3D9] metodo nao tratado: device, slot %u, %u argumentos\n", slot, nargs);
             }
             ret_stdcall(ctx, nargs, D3D_OK);
             return;
@@ -1499,7 +1617,9 @@ void d3d9_iface_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             GuestComObj dev{};
             dev.kind = ObjKind::Device;
             dev.host = hdev;
-            if (out) wr32(base, out, SUCCEEDED(hr) ? create_guest_obj(base, g_vt_dev, dev) : 0);
+            const uint32_t dev_va = SUCCEEDED(hr) ? create_guest_obj(base, g_vt_dev, dev) : 0;
+            g_guest_device.store(dev_va);
+            if (out) wr32(base, out, dev_va);
             ret_stdcall(ctx, 7, static_cast<uint32_t>(hr));
             return;
         }
