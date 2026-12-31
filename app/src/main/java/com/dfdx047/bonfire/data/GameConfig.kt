@@ -296,6 +296,8 @@ data class GameConfig(
             // R5: o ganho vem da unificacao dos tiles, nao do host_2x. Sem ela o DS1 desenha o quadro 3 vezes fora das
             // Adreno abaixo da 640 (RG Cube 16,6 -> 27,5 FPS com o MSAA 2x mantido; imagem igual).
             "souls_unify_without_host_2x" to (opt && game == SoulsGame.DS1),
+            // X3: o jogo entrega a imagem ja na rotacao da tela e o SurfaceFlinger deixa de compor pela GPU. Medido no Mi A3.
+            "present_pre_rotation" to (opt && lowAdreno),
             "souls_fast_memexport_copy" to opt,
             "souls_direct_resolve_8888_only" to false,
             "swordman_skip_movies" to "",
