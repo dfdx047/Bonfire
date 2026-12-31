@@ -275,9 +275,26 @@ uint32_t create_guest_obj(uint8_t* base, uint32_t vt_va, GuestComObj info) {
         wr32(base, obj_va + 4u, 0x44334439u); // "D3D9" fast-path magic
         wr64(base, obj_va + 8u, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(info.host)));
     }
-    std::lock_guard<std::mutex> lk(g_d3d_mtx);
-    g_objs[obj_va] = info;
-    if (info.host) g_host_to_guest[info.host] = obj_va;
+    uint32_t stale_shadow = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_d3d_mtx);
+        if (info.host) {
+            // O alocador do host devolve o mesmo endereco para outro objeto (P6). O wrapper antigo ainda registrado e de um
+            // objeto que ja morreu por dentro do DXVK (a superficie morre com a textura, sem Release do jogo).
+            auto h = g_host_to_guest.find(info.host);
+            if (h != g_host_to_guest.end() && h->second != obj_va) {
+                if (auto old = g_objs.find(h->second); old != g_objs.end()) {
+                    stale_shadow = old->second.host_locked_ptr ? 0 : old->second.shadow_va;
+                    wr32(base, old->first + 4u, 0);
+                    wr64(base, old->first + 8u, 0);
+                    g_objs.erase(old);
+                }
+            }
+            g_host_to_guest[info.host] = obj_va;
+        }
+        g_objs[obj_va] = info;
+    }
+    if (stale_shadow) dfd::rt::KernelState::instance().process_heap().free(stale_shadow);
     return obj_va;
 }
 
@@ -310,11 +327,36 @@ size_t guest_obj_count() {
 // Getters (GetSurfaceLevel, GetCubeMapSurface, GetBackBuffer, GetRenderTarget, GetDepthStencilSurface): um
 // wrapper por objeto do host, como no wrap_host_obj. A contagem e a do host (AddRef/Release repassam), entao
 // reaproveitar o wrapper e o mesmo que o Windows faz ao devolver o mesmo ponteiro de interface.
-static uint32_t getter_guest_obj(uint8_t* base, const GuestComObj& info) {
+// O tamanho e o formato vem sempre da superficie de agora: o endereco pode ser de outra, criada no lugar da antiga, e o
+// LockRect calcularia o bloco com o tamanho errado (P6).
+static uint32_t getter_guest_obj(uint8_t* base, GuestComObj info) {
     if (info.host) {
+        D3DSURFACE_DESC desc{};
+        if (SUCCEEDED(static_cast<IDirect3DSurface9*>(info.host)->GetDesc(&desc))) {
+            info.width = desc.Width;
+            info.height = desc.Height;
+            if (!info.dxt_emulated) info.format = desc.Format;
+        }
         std::lock_guard<std::mutex> lk(g_d3d_mtx);
         auto h = g_host_to_guest.find(info.host);
-        if (h != g_host_to_guest.end() && g_objs.count(h->second)) {
+        auto o = h != g_host_to_guest.end() ? g_objs.find(h->second) : g_objs.end();
+        if (o != g_objs.end()) {
+            GuestComObj& e = o->second;
+            if (e.kind != info.kind || e.width != info.width || e.height != info.height || e.format != info.format ||
+                e.dxt_emulated != info.dxt_emulated) {
+                static std::atomic<uint32_t> s_refreshed{0};
+                if (const uint32_t n = ++s_refreshed; n <= 4) {
+                    std::fprintf(stderr, "[DS1-D3D9] superficie trocada no mesmo endereco (%u): %ux%u fmt %u -> %ux%u fmt %u\n",
+                                 n, e.width, e.height, e.format, info.width, info.height, info.format);
+                }
+                if (!e.host_locked_ptr) {
+                    e.kind = info.kind;
+                    e.width = info.width;
+                    e.height = info.height;
+                    e.format = info.format;
+                    e.dxt_emulated = info.dxt_emulated;
+                }
+            }
             wr32(base, h->second + 4u, 0x44334439u);
             wr64(base, h->second + 8u, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(info.host)));
             return h->second;
@@ -328,7 +370,13 @@ uint32_t wrap_host_obj(uint8_t* base, IUnknown* host, ObjKind kind) {
     {
         std::lock_guard<std::mutex> lk(g_d3d_mtx);
         auto it = g_host_to_guest.find(host);
-        if (it != g_host_to_guest.end()) return it->second;
+        if (it != g_host_to_guest.end()) {
+            auto o = g_objs.find(it->second);
+            // Textura e cubemap chegam pelo mesmo GetTexture; qualquer outra troca de tipo e endereco reaproveitado (P6).
+            const bool tex = kind == ObjKind::Texture && o != g_objs.end() &&
+                             (o->second.kind == ObjKind::CubeTex || o->second.kind == ObjKind::VolTex);
+            if (o != g_objs.end() && (o->second.kind == kind || tex)) return it->second;
+        }
     }
     GuestComObj info{};
     info.kind = kind;
