@@ -554,10 +554,74 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 - Prova no PC (`tests/gen_state_dump.cpp`): 51.448 execuções completas iguais nas duas versões; só a função do relógio varia.
 - A primeira versão, sem a análise, divergia em 4.626 entradas. Nunca trocar o gerador sem rodar essa comparação.
 
-### DS1 PC: quadros desenhados que não chegam à tela
-- Mi A3: o jogo desenha 11,9 FPS e a tela mostra 6,0. RP5: 49 e 38. O modo de apresentação é MAILBOX: com a GPU no limite,
-  cada quadro novo substitui o anterior, que ainda esperava na fila. Teste com FIFO (`DS1_PC_VSYNC=1`) em andamento.
+### P12 (novo): DS1 PC, quadros desenhados que não chegam à tela
+- O modo de apresentação era MAILBOX: com a GPU no limite, cada quadro novo substitui o anterior, que ainda esperava na fila.
+- Mi A3, rodadas alternadas de 60 s: MAILBOX 5,9 e 5,9 FPS na tela (11,9 desenhados); FIFO 11,7 e 11,7 (11,7 desenhados).
+  RP5 com MAILBOX: 49 desenhados, 38 na tela. RG Cube não perde quadros (35,8 e 35,8).
+- Agora FIFO sempre que o limite de FPS cabe nos hertz da tela (`7c2610d`).
+- Os jogos do Xbox 360 no RG Cube e no RP5 mostram tudo o que desenham; lá nada muda.
+
+### R5 no DS2
+- RG Cube, DS2, 60 s: padrão 20,0 e 20,4 FPS; com `souls_host_2x_as_1x` 20,2 e 20,4. Empate: não ligar no DS2.
 
 ### Faixa escura do RP5 (DS1 360, só a 100% de resolução)
-- O miolo correto tem 960×704 de uma imagem de 1024×720, os blocos inteiros da EDRAM. Some com `dbz3_rt_direct=false`
-  (14,8 FPS, não serve) e abaixo de 100%. RG Cube e Mi A3 não têm. Procurando qual transferência saltada faz falta.
+- O miolo correto tem 960×704 de uma imagem de 1024×720. O jogo limpa uma camada de 512×360 (EDRAM 1722, pitch 7) em duas
+  partes: os blocos inteiros (480×352) como profundidade e as sobras como cor. Com `dbz3_rt_direct` cada parte cai numa
+  imagem. A cópia das sobras (C@1722 → D@1722) só era mantida abaixo de 100%.
+- `dbz3_rt_keep_cd=true` não serve: traz também as cópias da base 0, que apagam o miolo.
+- Correção em teste: `souls_keep_clear_strips` (ligada por padrão) mantém só a cópia de mesma base (≠ 0) e mesmo pitch.
+
+### D2, D5 e D6
+- D2 (`ef0691a`): testada no Poco com queda simulada, só com shaders de computação. Falta o custo no jogo (RG Cube).
+- D5: o motor não troca a resolução da cena sem reiniciar. Os degraus de calor baixam o limite de FPS ao vivo
+  (`BONFIRE_FPS_CAP`, `patches/ds3/0005`) e, no estado crítico, sombra, luz, reflexo e efeitos. 40 FPS só aparece onde a tela
+  comporta. A memória livre de cada carregamento vai para o `app.log`. Falta testar no aparelho.
+- D6 (`8891f02`): pacote de atualização recusado antes de extrair.
+
+### P13 (novo): DS1 360 mostra o dobro das imagens que desenha
+- O FPS que medíamos conta trocas de tela. Todo quadro de verdade tem ~4.000 draws, em qualquer aparelho; abaixo de ~30 FPS
+  a média cai à metade, porque uma troca em cada duas repete a imagem anterior.
+- Imagens novas por segundo, recalculadas dos logs: v0.6.2 no RP5 17,9 (24,7 trocas), RG Cube 8,3 (16,5), Mi A3 com T19 9,8
+  (19,6). Com o R5: RP5 30,0 e RG Cube 16,7. **As tabelas antigas do DS1 360 abaixo de 30 FPS têm este erro.** DS2 não tem.
+- Causa: pulo de quadro do próprio jogo. `sub_82F94F00` mede a troca e devolve 2 se atrasou; `sub_82288140` guarda isso e o
+  passo seguinte roda sem desenhar a cena. A troca desse passo mistura os dois últimos quadros e ainda espera o prazo.
+- `souls_ds1_frame_skip=false` desenha todos. Risco: cada passo avança um tempo fixo, então a velocidade do jogo passa a ser
+  a das imagens. O valor padrão sai da medição das duas coisas (imagens/s e passos/s).
+- Duas hipóteses caíram na medição do Mi A3 (9,8 imagens/s com e sem cada chave): a reapresentação de `sub_827E52A0` e o byte
+  69, que não é uma opção do jogo, e sim o histórico do byte 53.
+- O log e a bancada ganham `imagens_novas`. A resolução dinâmica usava a média do tempo de GPU com as trocas vazias dentro
+  e via metade da carga; corrigido junto.
+
+### X8 / issue #24
+- O log do usuário mostra a resolução dinâmica ligada (50 a 75%, mais de 100 trocas de escala). Não é defeito só da GPU.
+- Reproduzido no Mi A3 e no RP5: em qualquer escala abaixo de 100% a imagem acaba 16 linhas do jogo antes do fim (linha 388
+  de 396 a 55%). A faixa azul do usuário fica no mesmo lugar (linha 1058 de 1080).
+- Causa: o jogo limpa uma camada de 512×360 em duas partes (480×352 e as sobras). A cópia que as junta parava em 55% de 352
+  linhas e cortava as sobras. Corrigido: até um bloco de 32 linhas a mais. RP5 a 50% e 55%: imagem inteira.
+
+### X8: faixa escura do DS1 a 100% (GPUs que não reduzem a resolução)
+- As mesmas sobras da limpeza em duas partes eram descartadas com alvos diretos: fora de 960×704 a imagem ficava escura.
+- Levar as sobras deixava o miolo preto no RP5, mas não no PC. A causa era outra: sem `VK_KHR_dynamic_rendering` (o RP5 usa o
+  driver da Qualcomm, Vulkan 1.1) o renderizador não anotava a área reduzida do passe, e o draw seguinte se perdia fora dela.
+  Afeta qualquer driver sem essa extensão. Corrigido; no PC os dois caminhos dão a mesma imagem, pixel a pixel.
+- RP5: faixa 11,6 -> 42,7 de brilho, miolo igual, 30,0 FPS, 18,2 ms de GPU (custo em rodadas alternadas ainda rodando).
+
+### Em medição: apresentar em thread própria
+- No Mi A3 e no RG Cube o `vkQueuePresentKHR` prende a thread ~33 ms por quadro (RP5: 0,2 a 0,4 ms). `souls_async_present` foi
+  descartada na v0.4 por FPS de trocas, métrica errada no DS1. Repetindo com imagens novas, cruzada com o pulo de quadro.
+- Primeira rodada sem o pulo: Mi A3 14,6 imagens/s (9,8 com ele), RG Cube 21,6 (16,7). Os passos do jogo caem junto (Mi A3 19,6 ->
+  14,6), ou seja, mais imagens com o jogo mais lento. Nada decidido até as três rodadas.
+
+### R4: o perfil conservador podia entrar em ciclo
+- No Mi A3, com `dbz3_rt_direct` desligado o Turnip T19 perde a GPU no primeiro quadro do mundo. O perfil conservador o
+  desligava, perdia a GPU de novo e deixava outro marcador. Agora a sessão conservadora não cria marcador que a repita, e as
+  Adreno abaixo da 640 mantêm o alvo direto. O marcador real, no Mi A3, trouxe passe, shaders e posição do anel como previsto.
+
+### P11, resultado final
+- FIFO, três rodadas alternadas, tempo de CPU por quadro: Mi A3 48,2 → 42,0 ms, RP5 16,1 → 13,1 ms, RG Cube 20,8 → 15,8 ms.
+- FPS igual nos três (a GPU limita), fora da variação só no RP5: 48,0 → 48,7, que conta como empate.
+
+### Cuidados de bancada
+- RG Cube: a DLC do DS2 é extraída para o armazenamento interno (1,1 GB) e a instalação do APK passa a falhar **sem avisar na
+  tabela**. Apagar `ds2/0000000000000000/465307E4/00000002` depois de medir o DS2, conferindo que o original está no cartão.
+- Poco X6 Pro: em 2026-12-31 estava em uso (tela ligada, gerenciador de arquivos) e sem o Bonfire. Não usar sem combinar.
