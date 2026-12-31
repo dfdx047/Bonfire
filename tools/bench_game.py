@@ -31,8 +31,9 @@ p.add_argument("--save"); p.add_argument("--secs", type=int, default=60); p.add_
 p.add_argument("--set", action="append", default=[]); p.add_argument("--env", default="")
 p.add_argument("--data", help="ds1/ds2: pasta dos arquivos do jogo, se nao for a do app")
 p.add_argument("--keep", action="store_true"); p.add_argument("--timeout", type=int, default=330)
-p.add_argument("--max-temp", type=float, default=34.0)
+p.add_argument("--max-temp", type=float, default=34.8)
 p.add_argument("--cold", nargs="?", const="", default=None); p.add_argument("--settle", type=int, default=20)
+p.add_argument("--keep-gpu-loss", action="store_true", help="nao apaga o aviso de GPU parada (testa a sessao segura)")
 a = p.parse_args()
 os.makedirs(OUT, exist_ok=True)
 X360 = a.game != "ds1_pc"
@@ -203,11 +204,20 @@ def measure(name):
     mem = sh(f"grep -E 'VmRSS|VmSwap' /proc/{process}/status; grep MemAvailable /proc/meminfo")
     mb = [str(int(x) // 1024) for x in re.findall(r"(\d+) kB", mem)]
     temp = re.search(r"temperature: (\d+)", sh("dumpsys battery"))
+    if not ft or pid() != process:
+        keep_evidence(name)
     if not ft:
         sys.exit(f"{name}: sem quadros")
     summary(name, ft, perf_lines(a.secs // (5 if X360 else 1)),
             [f"fps_tela={1000 * len(shown) / sum(shown):.1f}" if shown else "fps_tela=-",  # quadro substituido na fila nao aparece
              f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"gpu_mhz={mhz}", f"cpu:{cpu}"])
+
+
+def keep_evidence(name):
+    """O jogo morreu ou nao mostrou quadros: log da sessao e aviso de GPU parada, antes que a proxima rodada os apague."""
+    last = f"{a.game}_last.log"
+    with open(os.path.join(OUT, name + "_morte.log"), "wb") as f:
+        f.write(adb("exec-out", f"cat {EXT}/gpu_lost_*.txt {EXT}/logs/{last} 2>/dev/null; logcat -d -b crash -t 200", binary=True))
 
 
 def governor():
@@ -227,7 +237,8 @@ def cache_back():
 
 
 sh(f"am force-stop {APP}"); time.sleep(1)
-sh(f"rm -f {EXT}/gpu_lost_*.txt")  # senao a rodada abre no perfil conservador (R4)
+if not a.keep_gpu_loss:
+    sh(f"rm -f {EXT}/gpu_lost_*.txt")  # senao a rodada abre no perfil conservador (R4)
 governor()
 cache_back()
 t = time.time()
@@ -280,6 +291,7 @@ while True:
     if time.time() - t0 > a.timeout or not pid():
         with open(os.path.join(OUT, a.name + "_falha.png"), "wb") as f:
             f.write(adb("exec-out", "screencap", "-p", binary=True))
+        keep_evidence(a.name)
         sys.exit(f"nao entrou no jogo ({why}); ver {a.name}_falha.png")
     press("START" if step % 4 == 0 else "A", 4)
     step += 1
