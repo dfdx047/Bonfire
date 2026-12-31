@@ -245,7 +245,7 @@ put_save()
 if a.cold is not None:
     c = f"{EXT}/{a.game}/cache"
     sh(as_app(f"mv {c}/shaders {c}/shaders.keep; mkdir -p {c}/shaders/shareable"))
-    if sh(f"ls {c}/shaders/shareable {c}/shaders").split("shaders:")[-1].split() != ["shareable"]:
+    if sh(f"ls {c}/shaders").split() != ["shareable"] or sh(f"ls {c}/shaders/shareable").split():
         sys.exit("o cache nao saiu do lugar")
     for f in sorted(os.listdir(a.cold)) if a.cold else []:
         data = open(os.path.join(a.cold, f), "rb").read()

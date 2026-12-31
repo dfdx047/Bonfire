@@ -585,8 +585,9 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
   (19,6). Com o R5: RP5 30,0 e RG Cube 16,7. **As tabelas antigas do DS1 360 abaixo de 30 FPS têm este erro.** DS2 não tem.
 - Causa: pulo de quadro do próprio jogo. `sub_82F94F00` mede a troca e devolve 2 se atrasou; `sub_82288140` guarda isso e o
   passo seguinte roda sem desenhar a cena. A troca desse passo mistura os dois últimos quadros e ainda espera o prazo.
-- `souls_ds1_frame_skip=false` desenha todos. Risco: cada passo avança um tempo fixo, então a velocidade do jogo passa a ser
-  a das imagens. O valor padrão sai da medição das duas coisas (imagens/s e passos/s).
+- `souls_ds1_frame_skip=false` desenha todos, mas cada passo avança um tempo fixo e o jogo desacelera. Três rodadas alternadas
+  de 60 s, sem variação: Mi A3 9,8 → 14,6 imagens/s, com 19,6 → 14,6 passos/s; RG Cube 16,7 → 21,5 e 27,7 → 21,5. O normal
+  são 30 passos/s. **Decisão: fica ligado, como no console.** O ganho vem da apresentação em thread própria.
 - Duas hipóteses caíram na medição do Mi A3 (9,8 imagens/s com e sem cada chave): a reapresentação de `sub_827E52A0` e o byte
   69, que não é uma opção do jogo, e sim o histórico do byte 53.
 - O log e a bancada ganham `imagens_novas`. A resolução dinâmica usava a média do tempo de GPU com as trocas vazias dentro

@@ -99,7 +99,8 @@ endfunction()
 if(DS_BUILD_DS1)
     ds_add_game(game_ds1 "${DS_ROOT}/src/ds1_main.cpp" "${DS_ROOT}/generated/ds1" "ds1_pch.h")
     # Resolucao de tela do proprio jogo (ds1_render_height), para o 1080p (960x540 a 2x).
-    target_sources(game_ds1 PRIVATE "${DS_ROOT}/src/ds1_render_size.cpp")
+    target_sources(game_ds1 PRIVATE "${DS_ROOT}/src/ds1_render_size.cpp"
+                                     "${DS_ROOT}/src/ds1_frame_skip.cpp")
 endif()
 
 if(DS_BUILD_DS2)
