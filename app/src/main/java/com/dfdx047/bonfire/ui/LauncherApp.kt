@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import com.dfdx047.bonfire.BuildConfig
 import com.dfdx047.bonfire.R
 import com.dfdx047.bonfire.data.SoulsGame
+import com.dfdx047.bonfire.drivers.MinimumGpu
+import com.dfdx047.bonfire.drivers.DriverRepository
 import com.dfdx047.bonfire.ui.screens.AboutScreen
 import com.dfdx047.bonfire.ui.screens.AchievementsScreen
 import com.dfdx047.bonfire.ui.screens.BonfireScreen
@@ -108,8 +110,10 @@ fun LauncherApp(
     var showNotImported by remember { mutableStateOf(false) }
     var showNativeWip by remember { mutableStateOf(false) }
     var showVersionWarn by remember { mutableStateOf(false) }
+    var showGpuWarn by remember { mutableStateOf(false) }
+    var gpuWarnAccepted by rememberSaveable { mutableStateOf(false) }
 
-    val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip || showVersionWarn ||
+    val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip || showVersionWarn || showGpuWarn ||
         vm.alertDialog != null || vm.updateDialogVisible
     LaunchedEffect(route, anyDialogOpen) {
         onHomeStateChanged(route == LauncherRoute.HOME && !anyDialogOpen)
@@ -149,6 +153,7 @@ fun LauncherApp(
                     showNotImported = false
                     showNativeWip = false
                     showVersionWarn = false
+                    showGpuWarn = false
                     vm.dismissAlertDialog()
                 }
                 return@collect
@@ -202,6 +207,8 @@ fun LauncherApp(
                                 )
                             info == null || !info.ready -> showNotImported = true
                             !gameBuilt -> showNativeWip = true
+                            // Issue #25: below the README's minimum the games were only seen failing
+                            !gpuWarnAccepted && MinimumGpu.below(DriverRepository.gpuName()) -> showGpuWarn = true
                             info.versionMismatch -> showVersionWarn = true
                             else -> onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
                         }
@@ -386,6 +393,25 @@ fun LauncherApp(
             text = { Text(stringResource(R.string.bonfire_native_wip_text, vm.selectedGame.displayName)) },
             confirmButton = {
                 TextButton(onClick = { showNativeWip = false }) { Text(stringResource(R.string.ok)) }
+            },
+        )
+    }
+
+    if (showGpuWarn) {
+        AlertDialog(
+            onDismissRequest = { showGpuWarn = false },
+            title = { Text(stringResource(R.string.launch_gpu_warn_title)) },
+            text = { Text(stringResource(R.string.launch_gpu_warn_body, DriverRepository.gpuName())) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showGpuWarn = false
+                    gpuWarnAccepted = true
+                    if (vm.installs[vm.selectedGame]?.versionMismatch == true) showVersionWarn = true
+                    else onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
+                }) { Text(stringResource(R.string.games_dialog_start_anyway)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGpuWarn = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

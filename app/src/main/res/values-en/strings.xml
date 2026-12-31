@@ -507,6 +507,8 @@
     <string name="games_ptbr_err_wrong_ds2">Safety warning: this pack belongs to another game (%1$s). Dark Souls II (Xbox 360) already includes official PT-BR on disc.</string>
     <string name="games_ptbr_err_unrecognized">No recognized translation/dubbing files found in this pack.</string>
     <string name="games_dialog_import_err_title">Import blocked</string>
+    <string name="launch_gpu_warn_title">Device below the minimum</string>
+    <string name="launch_gpu_warn_body">This device\'s GPU (%1$s) is below Bonfire\'s minimum: Adreno 6xx or Mali-G57. The game may show a black screen or close by itself. Continue anyway?</string>
     <string name="games_dialog_version_warn_title">Different version detected</string>
     <string name="games_dialog_version_warn_body">The %1$s executable has a different checksum than tested (SHA-1 %2$s). The game may crash or misbehave on launch. Continue anyway?</string>
     <string name="games_dialog_start_anyway">Start anyway</string>

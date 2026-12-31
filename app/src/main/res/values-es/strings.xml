@@ -507,6 +507,8 @@
     <string name="games_ptbr_err_wrong_ds2">Aviso de seguridad: este paquete pertenece a otro juego (%1$s). Dark Souls II (Xbox 360) ya incluye PT-BR oficial.</string>
     <string name="games_ptbr_err_unrecognized">No se encontraron archivos de traducción/doblaje reconocidos en este paquete.</string>
     <string name="games_dialog_import_err_title">Importación bloqueada</string>
+    <string name="launch_gpu_warn_title">Dispositivo por debajo del mínimo</string>
+    <string name="launch_gpu_warn_body">La GPU de este dispositivo (%1$s) está por debajo del mínimo de Bonfire: Adreno 6xx o Mali-G57. El juego puede quedarse en negro o cerrarse solo. ¿Continuar de todos modos?</string>
     <string name="games_dialog_version_warn_title">Versión distinta detectada</string>
     <string name="games_dialog_version_warn_body">El ejecutable de %1$s tiene una firma distinta de la probada (SHA-1 %2$s). El juego podría cerrarse al abrir. ¿Iniciar de todos modos?</string>
     <string name="games_dialog_start_anyway">Iniciar de todos modos</string>

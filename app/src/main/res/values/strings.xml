@@ -517,6 +517,8 @@
     <string name="games_ptbr_err_wrong_ds2">Aviso de segurança: este pacote pertence a outro jogo (%1$s). Dark Souls II (Xbox 360) já possui PT-BR oficial nativo no disco.</string>
     <string name="games_ptbr_err_unrecognized">Nenhum arquivo de tradução/dublagem reconhecido neste pacote. Verifique se escolheu a pasta ou ZIP correto.</string>
     <string name="games_dialog_import_err_title">Importação bloqueada</string>
+    <string name="launch_gpu_warn_title">Aparelho abaixo do mínimo</string>
+    <string name="launch_gpu_warn_body">A GPU deste aparelho (%1$s) fica abaixo do mínimo do Bonfire: Adreno 6xx ou Mali-G57. O jogo pode ficar com a tela preta ou fechar sozinho. Deseja continuar mesmo assim?</string>
     <string name="games_dialog_version_warn_title">Versão diferente detectada</string>
     <string name="games_dialog_version_warn_body">O executável de %1$s tem assinatura diferente da versão testada (SHA-1 %2$s). O jogo pode fechar ou apresentar erros ao abrir. Deseja continuar mesmo assim?</string>
     <string name="games_dialog_start_anyway">Iniciar mesmo assim</string>
