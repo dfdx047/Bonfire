@@ -37,5 +37,6 @@ Third-Party Components and Credits
 - Mesa / Turnip Vulkan drivers — MIT
 - SDL3 — Zlib
 - AndroidX / Jetpack Compose — Apache-2.0
+- React & ReactDOM (`docs/launcher-proposal/_runtime/`) — MIT (Meta Platforms, Inc. and affiliates)
 
 No copyrighted game files from Dark Souls or Dark Souls II are included.
