@@ -493,3 +493,10 @@ Todas as **89 chaves** geradas por `GameConfig.toToml()` foram verificadas contr
 - **#22 e #23**: o `SIGSEGV` que aparece no log do DS3 é um teste interno do runtime que passou, não um crash.
 - **#24**: o log mostra a limpeza de caches a cada troca de driver (R3).
 - **#29** é nova e não está na tabela: sugestões de memória e calor para o DS3, com código anexo.
+
+### RG Cube: espaço
+- Livre: 2,5 GB com DS1 e DS1 PC copiados; o DS2 precisa de uns 7 GB. Slipstream, GTA, GT4 e Forza (os autorizados no
+  HANDOFF) não estão mais no aparelho, então nada do usuário foi apagado.
+- O DS2 será medido no lugar das minhas cópias de DS1 e DS1 PC, que saem depois de medidas.
+- Para o Vinícius decidir: há pares de mesmo tamanho em `Download` e `Download/DragonRageISOs` (BT4, 5,3 GB; BT3, 3,0 GB).
+  O conteúdo não foi comparado.

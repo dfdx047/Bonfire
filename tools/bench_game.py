@@ -25,6 +25,7 @@ p = argparse.ArgumentParser()
 p.add_argument("serial"); p.add_argument("game", choices=["ds1", "ds2", "ds1_pc"]); p.add_argument("name")
 p.add_argument("--save"); p.add_argument("--secs", type=int, default=60); p.add_argument("--rounds", type=int, default=1)
 p.add_argument("--set", action="append", default=[]); p.add_argument("--env", default="")
+p.add_argument("--data", help="ds1/ds2: pasta dos arquivos do jogo, se nao for a do app")
 p.add_argument("--keep", action="store_true"); p.add_argument("--timeout", type=int, default=330)
 a = p.parse_args()
 os.makedirs(OUT, exist_ok=True)
@@ -168,14 +169,14 @@ def measure(name):
     temp = re.search(r"temperature: (\d+)", sh("dumpsys battery"))
     if not ft:
         sys.exit(f"{name}: sem quadros")
-    summary(name, ft, perf_lines(a.secs // (2 if X360 else 1)),
+    summary(name, ft, perf_lines(a.secs // (5 if X360 else 1)),
             [f"rss/swap/livre={'/'.join(mb)}", f"bat={int(temp.group(1)) / 10 if temp else '-'}", f"cpu:{cpu}"])
 
 
 sh(f"am force-stop {APP}"); time.sleep(1)
 put_save()
 if X360:
-    cv = "\n".join(["dbz3_perf_logging = true"] + a.set) + "\n"
+    cv = "\n".join(["dbz3_perf_logging = true"] + ([f"game_data_root = {a.data}"] if a.data else []) + a.set) + "\n"
     adb("exec-in", f"run-as {APP} sh -c 'cat > {EXT}/cvars.txt'", data=cv.encode())
     sh(f"am start -n {APP}/.game.GameActivity -e {APP}.GAME {a.game}")
 else:
@@ -198,6 +199,8 @@ log(f"no mundo em {time.time() - t0:.0f} s ({why}); assentando 20 s")
 time.sleep(20)
 for r in range(1, a.rounds + 1):
     measure(f"{a.name}_r{r}")
+with open(os.path.join(OUT, a.name + ".log"), "wb") as f:  # para conferir ou recalcular depois
+    f.write(adb("exec-out", f"cat {EXT}/logs/" + (f"{a.game}_last.log" if X360 else "ds1_pc_last.log"), binary=True))
 if not a.keep:
     sh(f"am force-stop {APP}")
 if X360:
