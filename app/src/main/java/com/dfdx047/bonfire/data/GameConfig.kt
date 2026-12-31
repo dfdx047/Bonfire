@@ -339,7 +339,10 @@ data class GameConfig(
             // nao mudaram o tempo de GPU do DS2 (32,4 contra 32,6 ms por quadro) e sao a fonte provavel da
             // perda de alpha e do banding relatados. O ds2-sotfs-recomp desenha certo no Mali sem eles.
             "swordman_ps_fp16" to false,
-            "spirv_ps_relaxed_math" to if (safeKeeps && specShaders) 9 else 0,
+            // 1 (sem "0 * qualquer coisa = 0") + 8 (soma e multiplicacao fundidas) + 4, que limita rcp/rsq/exp/log ao
+            // maior numero finito: sem o 4, um 0 * infinito deixava o personagem do DS2 todo preto em algumas cenas. O
+            // DS1 da a mesma imagem sem ele, e no Mi A3 o 4 custa 1,3 FPS (25,1 contra 23,8).
+            "spirv_ps_relaxed_math" to if (!safeKeeps || !specShaders) 0 else if (game == SoulsGame.DS2) 13 else 9,
             // X7: 32 fixa a ordem de bytes da leitura de vertices e gpu_native_vertex_fetch usa a leitura de vertices da
             // propria GPU; no replay de quadro os dois dao a mesma imagem, pixel a pixel. 16 funde multiplicacao e soma, que
             // o Turnip nao faz sozinho: muda o arredondamento de pontos isolados, entao so vale no Adreno fraco.
