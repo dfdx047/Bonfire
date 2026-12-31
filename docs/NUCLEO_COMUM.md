@@ -37,6 +37,15 @@ O que um port novo herda do Bonfire, o que tem de fornecer e como provar que nã
 - `fps` conta os passos do jogo. No DS1 e no DS2 cada passo avança um tempo fixo, então abaixo de 30 o jogo fica lento.
 - As capturas `.dfc`, os `.xsh` e os executáveis têm dados do jogo. Ficam em `build/lab/`, fora do git.
 
+## Receita de shaders (primeira abertura sem objetos faltando)
+
+`tools/shader_seed/build.py` junta os caches de vários aparelhos e grava `app/src/main/assets/shader_seed/<jogo>.bin`. O arquivo
+diz onde cada shader está nos arquivos do usuário e com que formato de vértice; não leva código do jogo. O aparelho monta o
+cache (`ShaderSeed.kt`) e o SDK compila os pipelines em segundo plano (`souls_shader_seed`).
+
+Gere de novo quando a versão da lista de pipelines do SDK mudar: `PipelineDescription::kVersion` em `pipeline_cache.h`. Uma
+receita de outra versão é ignorada, com aviso no log. Para um jogo novo, junte caches de uma GPU Adreno e uma Mali.
+
 ## O que ainda falta
 
 - O SDK continua a ser distribuído como série de patches (`patches/sdk/`). Um repositório só, com branches e tags, depende da

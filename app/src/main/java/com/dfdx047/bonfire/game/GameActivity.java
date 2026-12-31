@@ -66,6 +66,7 @@ public class GameActivity extends SDLActivity {
     private boolean mSelectHeld = false;
     private boolean mStartHeld = false;
     private boolean mComboConsumed = false;
+    private Thread mShaderSeed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -108,6 +109,8 @@ public class GameActivity extends SDLActivity {
         applyTurnipAutoEnv(appDir);
         applyCvarOverrides(new File(appDir, "cvars.txt"));
         prepareLogFile(appDir);
+        mShaderSeed = new Thread(() -> com.dfdx047.bonfire.data.ShaderSeed.prepare(getApplicationContext(), mGame), "shader-seed");
+        mShaderSeed.start();
 
         AppLog.INSTANCE.i("game", "Iniciando " + mGame.getDisplayName() + " (" + mGame.getLibName() + ".so)");
         super.onCreate(savedInstanceState);
@@ -154,6 +157,12 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected String[] getArguments() {
+        // Thread do SDL, antes de o jogo comecar: a lista de shaders tem de estar pronta quando o renderizador abrir o cache.
+        try {
+            if (mShaderSeed != null) mShaderSeed.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         File appDir = getExternalFilesDir(null);
         if (appDir == null) appDir = getFilesDir();
         File toml = new File(appDir, mGame.getTomlName());

@@ -24,6 +24,11 @@ external/refs/
 
 # DS3: run-bionic.sh adaptado, bbport.default.ini e drivers Turnip do APK (versionados)
 !app/src/ds3/assets/
+# Receita de shaders (X10, tools/shader_seed); o resto da pasta continua fora do git
+!app/src/main/assets/
+app/src/main/assets/*
+!app/src/main/assets/shader_seed/
+.kotlin/
 __pycache__/
 discord/
 

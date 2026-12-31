@@ -386,6 +386,9 @@ val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
             "assets/ds3/bbport.default.ini",
             "assets/ds3/drivers/Turnip_Gen8_V39_Patched.zip",
             "assets/ds3/drivers/Turnip_v27.0.0-R3.zip",
+            // X10: sem elas o jogo abre, mas os objetos aparecem tarde na primeira vez.
+            "assets/shader_seed/ds1.bin",
+            "assets/shader_seed/ds2.bin",
         )
         val missing = mutableListOf<String>()
         ZipFile(apk).use { zip ->
@@ -403,7 +406,7 @@ val verifyReleaseEngines = tasks.register("verifyReleaseEngines") {
             )
         }
         logger.lifecycle(
-            "verifyReleaseEngines OK: ${requiredLibs.size} libs arm64-v8a + ${requiredAssets.size} assets DS3 confirmados em ${apk.name} (${apk.length() / (1024 * 1024)} MB)."
+            "verifyReleaseEngines OK: ${requiredLibs.size} libs arm64-v8a + ${requiredAssets.size} assets confirmados em ${apk.name} (${apk.length() / (1024 * 1024)} MB)."
         )
     }
 }
