@@ -34,7 +34,8 @@
 - **Launcher (#8):** ya no gasta procesador con el juego abierto ni deshace los cambios hechos en el menú del juego.
 - **Dark Souls (PC) a 30 FPS (#27):** el juego gastaba casi un núcleo entero esperando el siguiente cuadro; ahora gasta la mitad (Retroid Pocket 5: 86% → 48%).
 - **Bloques azules con el driver PanVK (#8):** corregidos en las Mali G57, G68, G77 y G78.
-- **GPU por debajo del mínimo (#25):** aviso antes de iniciar.
+- **GPU por debajo del mínimo (#25):** aviso antes de iniciar. Dark Souls III también avisa en Adreno 610 y Mali-G57, donde se probó y no es jugable.
+- **Launcher en pantallas estrechas y cuadradas:** los títulos y el menú ya no salen cortados.
 
 ---
 

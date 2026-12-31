@@ -876,3 +876,13 @@ Falta medir de novo com as correções do X11, que podem mudar o custo.
 ### Vazamento em `/dev/shm` no replay de bancada
 
 O replay do PC deixava a memória do guest em `/dev/shm` quando era morto. Só afeta a bancada; apagar os restos depois de cada sessão.
+
+### Fechamento da v0.6.3 (31/12, tarde)
+- Candidato Release em `APK/teste/Bonfire-v0.6.3-candidato.apk`: `verifyReleaseEngines` OK, 19 bibliotecas e 7 arquivos do DS3 conferidos com
+  `unzip -l`, mesma assinatura da v0.6.2. RP5: launcher, DS1, DS2 e DS1 PC abrem. RG Cube: launcher e aviso do DS3.
+- Avisos do #25 e do X9 conferidos no RP5 com um APK descartável e um `default.xex` alterado; o original voltou, com o mesmo MD5.
+- P10: save do DS1 PC cortado em 2.000.000 bytes no RP5 voltou da cópia, idêntico.
+- R2 no RG Cube: criar um pipeline por vez não custa FPS na primeira abertura (duas rodadas alternadas em cada jogo).
+- Achado no caminho: no RG Cube os títulos "II" e "III" do launcher apareciam cortados; no RP5 em pé, "Sair" também. Corrigidos.
+- Fase 5: piso do DS3 no Mi A3 = 147 ms. Aviso no launcher em vez de bloqueio, por ser a opção que não tira nada de ninguém.
+- `bench_ds3.py` conta a cena de abertura como mundo: ignore as primeiras janelas e olhe os desenhos por quadro.

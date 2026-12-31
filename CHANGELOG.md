@@ -34,7 +34,8 @@
 - **Launcher (#8):** no longer uses the processor while a game is open, and no longer undoes changes made in the in-game menu.
 - **Dark Souls (PC) at 30 FPS (#27):** the game used almost a full core just waiting for the next frame; it now uses half of that (Retroid Pocket 5: 86% → 48%).
 - **Blue blocks with the PanVK driver (#8):** fixed on Mali G57, G68, G77 and G78.
-- **GPU below the minimum (#25):** warning before starting.
+- **GPU below the minimum (#25):** warning before starting. Dark Souls III also warns on Adreno 610 and Mali-G57, where it was tested and is not playable.
+- **Launcher on narrow and square screens:** titles and menu are no longer cut off.
 
 ---
 
