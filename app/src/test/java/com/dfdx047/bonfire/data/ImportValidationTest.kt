@@ -19,6 +19,19 @@ class ImportValidationTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun readsTheXexEntryPoint() {
+        val b = ByteBuffer.allocate(0x40).order(ByteOrder.BIG_ENDIAN)
+        b.put("XEX2".toByteArray()).putInt(0x14, 2)
+        b.putInt(0x18, 0x00010201).putInt(0x1C, 0x82000000.toInt()).putInt(0x20, 0x00010100).putInt(0x24, 0x826725E8.toInt())
+        assertEquals(0x826725E8L, GameFiles.xexEntryPoint(b.array()))
+        b.putInt(0x14, 1)
+        assertNull(GameFiles.xexEntryPoint(b.array()))
+        b.putInt(0x14, 60)
+        assertNull(GameFiles.xexEntryPoint(b.array()))
+        assertNull(GameFiles.xexEntryPoint(ByteArray(4)))
+    }
+
+    @Test
     fun detectsNonIsoFormats() {
         assertEquals(NonIsoFormat.ZIP, ImportValidator.detectNonIsoFormat(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4)))
         assertEquals(NonIsoFormat.SEVEN_Z, ImportValidator.detectNonIsoFormat(byteArrayOf('7'.code.toByte(), 'z'.code.toByte(), 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)))

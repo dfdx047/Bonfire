@@ -80,6 +80,14 @@ enum class SoulsGame(
             DS1_PC, DS3 -> null
         }
 
+    /** Ponto de entrada do executavel usado na recompilacao. */
+    val xexEntryPoint: Long?
+        get() = when (this) {
+            DS1 -> 0x826724F0L
+            DS2 -> 0x829C3DE0L
+            DS1_PC, DS3 -> null
+        }
+
     /** Media ID (8 hex) do default.xex da revisao Xbox 360 suportada (tools/versions.env). */
     val supportedMediaIdHex: String?
         get() = when (this) {

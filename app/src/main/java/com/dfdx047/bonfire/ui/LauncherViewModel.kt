@@ -223,6 +223,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleImportSuccess(ctx: Context, game: SoulsGame, info: GameInstallInfo) {
         installs = installs + (game to info)
         when {
+            info.otherRevision -> {
+                alertDialog = ctx.getString(R.string.games_dialog_other_revision_title) to
+                    ctx.getString(R.string.games_dialog_other_revision_body, game.displayName, info.xexMediaId ?: "?", game.supportedMediaIdHex ?: "?")
+            }
             info.versionMismatch -> {
                 val body = if (game.isPc) {
                     ctx.getString(R.string.games_status_version_mismatch_pc, info.xexSha1Short ?: "?")

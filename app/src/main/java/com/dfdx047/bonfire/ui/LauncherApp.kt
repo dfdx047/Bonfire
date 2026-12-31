@@ -418,12 +418,18 @@ fun LauncherApp(
 
     if (showVersionWarn) {
         val info = vm.installs[vm.selectedGame]
+        val otherRevision = info?.otherRevision == true
         AlertDialog(
             onDismissRequest = { showVersionWarn = false },
-            title = { Text(stringResource(R.string.games_dialog_version_warn_title)) },
+            title = {
+                Text(stringResource(if (otherRevision) R.string.games_dialog_other_revision_title else R.string.games_dialog_version_warn_title))
+            },
             text = {
                 Text(
-                    stringResource(
+                    if (otherRevision) stringResource(
+                        R.string.games_dialog_other_revision_body,
+                        vm.selectedGame.displayName, info?.xexMediaId ?: "?", vm.selectedGame.supportedMediaIdHex ?: "?",
+                    ) else stringResource(
                         R.string.games_dialog_version_warn_body,
                         vm.selectedGame.displayName,
                         info?.xexSha1Short ?: "?",
@@ -431,7 +437,8 @@ fun LauncherApp(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                // Outra revisao nunca abre: so resta voltar.
+                if (!otherRevision) TextButton(onClick = {
                     showVersionWarn = false
                     onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
                 }) { Text(stringResource(R.string.games_dialog_start_anyway)) }

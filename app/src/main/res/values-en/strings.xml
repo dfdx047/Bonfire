@@ -509,6 +509,8 @@
     <string name="games_dialog_import_err_title">Import blocked</string>
     <string name="launch_gpu_warn_title">Device below the minimum</string>
     <string name="launch_gpu_warn_body">This device\'s GPU (%1$s) is below Bonfire\'s minimum: Adreno 6xx or Mali-G57. The game may show a black screen or close by itself. Continue anyway?</string>
+    <string name="games_dialog_other_revision_title">Unsupported disc revision</string>
+    <string name="games_dialog_other_revision_body">This %1$s disc is a different revision (Media ID %2$s) and will not start in Bonfire. The port was made from the revision with Media ID %3$s; use a copy of that one.</string>
     <string name="games_dialog_version_warn_title">Different version detected</string>
     <string name="games_dialog_version_warn_body">The %1$s executable has a different checksum than tested (SHA-1 %2$s). The game may crash or misbehave on launch. Continue anyway?</string>
     <string name="games_dialog_start_anyway">Start anyway</string>

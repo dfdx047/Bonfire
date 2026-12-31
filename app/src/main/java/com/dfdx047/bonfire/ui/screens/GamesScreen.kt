@@ -108,7 +108,15 @@ fun GamesScreen(vm: LauncherViewModel) {
                 ) to Level.ERROR
             }
             StatusLine(statusText, level)
-            if (info?.versionMismatch == true) {
+            if (info?.otherRevision == true) {
+                StatusLine(
+                    stringResource(
+                        R.string.games_dialog_other_revision_body,
+                        game.displayName, info.xexMediaId ?: "?", game.supportedMediaIdHex ?: "?",
+                    ),
+                    Level.ERROR,
+                )
+            } else if (info?.versionMismatch == true) {
                 StatusLine(
                     if (game.isPc) stringResource(R.string.games_status_version_mismatch_pc, info.xexSha1Short ?: "?")
                     else stringResource(R.string.games_status_version_mismatch),

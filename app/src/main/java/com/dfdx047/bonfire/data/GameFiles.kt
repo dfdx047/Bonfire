@@ -28,6 +28,8 @@ data class GameInstallInfo(
     val totalBytes: Long = 0L,
     /** XEX do jogo certo, mas versao/regiao diferente da que foi recompilada (pode fechar ao abrir). */
     val versionMismatch: Boolean = false,
+    /** Outra revisao do disco: o codigo dela nao foi recompilado e o jogo nunca passa da tela preta. */
+    val otherRevision: Boolean = false,
 ) {
     val ready: Boolean get() = status == InstallStatus.READY
 }
@@ -74,6 +76,21 @@ object GameFiles {
         return null
     }
 
+    /**
+     * Ponto de entrada (cabecalho 0x00010100). Se nao for o do executavel recompilado, o runtime procura uma funcao que nao
+     * existe ("No function registered at 826725E8") e o jogo nao comeca: visto em relatos de DS1 e DS2.
+     */
+    fun xexEntryPoint(header: ByteArray): Long? {
+        if (header.size < 0x18 || String(header, 0, 4, Charsets.US_ASCII) != "XEX2") return null
+        val b = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
+        val count = b.getInt(0x14)
+        if (count !in 0..64 || 0x18 + count * 8 > header.size) return null
+        for (i in 0 until count) {
+            if (b.getInt(0x18 + i * 8) == 0x00010100) return b.getInt(0x1C + i * 8).toLong() and 0xFFFFFFFFL
+        }
+        return null
+    }
+
     fun inspect(game: SoulsGame): GameInstallInfo {
         if (game.isPc) return inspectPc(game)
         if (game.isPs4) return com.dfdx047.bonfire.ds3.Ds3Runtime.inspectInstall()
@@ -107,8 +124,12 @@ object GameFiles {
         val known = game.knownXexSha1
         val versionMismatch = !wrongTitle && validXex && known != null && shaFull != null &&
             !shaFull.equals(known, ignoreCase = true) && !sameXexCode(game, xex, shaFull)
+        val entry = xexEntryPoint(header)
+        val otherRevision = versionMismatch && entry != null && game.xexEntryPoint != null && entry != game.xexEntryPoint
+        if (otherRevision) AppLog.w("import", "${game.id} ponto de entrada %08X, esperado %08X: outra revisao do disco".format(entry, game.xexEntryPoint))
         return GameInstallInfo(
             game = game,
+            otherRevision = otherRevision,
             status = status,
             fromIso = iso != null,
             xexFound = true,
