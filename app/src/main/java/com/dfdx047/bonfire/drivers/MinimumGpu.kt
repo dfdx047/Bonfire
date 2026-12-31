@@ -18,4 +18,11 @@ object MinimumGpu {
         }
         return adreno.find(gpu)?.let { it.groupValues[1].toInt() < 600 } ?: false
     }
+
+    /**
+     * GPUs where Dark Souls III was measured and is not playable at any setting: Adreno 610 (Mi A3, reports/12 and 16)
+     * and Mali-G57 (RG Cube, 1.5 FPS in the world). Others in the same range were not measured and get no warning.
+     */
+    fun tooSlowForDs3(gpu: String): Boolean =
+        mali.find(gpu)?.let { it.groupValues[2] == "57" } ?: (adreno.find(gpu)?.groupValues?.get(1) == "610")
 }

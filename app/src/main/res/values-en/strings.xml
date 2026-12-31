@@ -507,6 +507,8 @@
     <string name="games_ptbr_err_wrong_ds2">Safety warning: this pack belongs to another game (%1$s). Dark Souls II (Xbox 360) already includes official PT-BR on disc.</string>
     <string name="games_ptbr_err_unrecognized">No recognized translation/dubbing files found in this pack.</string>
     <string name="games_dialog_import_err_title">Import blocked</string>
+    <string name="launch_ds3_warn_title">Dark Souls III is not playable here</string>
+    <string name="launch_ds3_warn_body">On this GPU (%1$s) Dark Souls III was tested and is far too slow at any setting: a few frames per second, possibly with a wrong image. The other games work. Open it anyway?</string>
     <string name="launch_gpu_warn_title">Device below the minimum</string>
     <string name="launch_gpu_warn_body">This device\'s GPU (%1$s) is below Bonfire\'s minimum: Adreno 6xx or Mali-G57. The game may show a black screen or close by itself. Continue anyway?</string>
     <string name="games_dialog_other_revision_title">Unsupported disc revision</string>

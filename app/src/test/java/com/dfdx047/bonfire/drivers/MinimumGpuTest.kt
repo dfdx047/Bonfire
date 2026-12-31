@@ -22,4 +22,12 @@ class MinimumGpuTest {
             assertFalse(gpu, MinimumGpu.below(gpu))
         }
     }
+
+    @Test
+    fun warnsAboutDs3OnlyWhereItWasMeasured() {
+        for (gpu in listOf("Mali-G57 MC4", "Mali-G57", "Adreno (TM) 610")) assertTrue(gpu, MinimumGpu.tooSlowForDs3(gpu))
+        for (gpu in listOf("Mali-G68 MC4", "Mali-G615 MC6", "Adreno (TM) 619", "Adreno (TM) 650", "Adreno (TM) 830", "", "PowerVR B-Series")) {
+            assertFalse(gpu, MinimumGpu.tooSlowForDs3(gpu))
+        }
+    }
 }

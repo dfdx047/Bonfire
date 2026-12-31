@@ -507,6 +507,8 @@
     <string name="games_ptbr_err_wrong_ds2">Aviso de seguridad: este paquete pertenece a otro juego (%1$s). Dark Souls II (Xbox 360) ya incluye PT-BR oficial.</string>
     <string name="games_ptbr_err_unrecognized">No se encontraron archivos de traducción/doblaje reconocidos en este paquete.</string>
     <string name="games_dialog_import_err_title">Importación bloqueada</string>
+    <string name="launch_ds3_warn_title">Dark Souls III no es jugable aquí</string>
+    <string name="launch_ds3_warn_body">En esta GPU (%1$s) Dark Souls III se probó y va demasiado lento con cualquier ajuste: pocos cuadros por segundo y posibles errores de imagen. Los otros juegos funcionan. ¿Abrirlo de todos modos?</string>
     <string name="launch_gpu_warn_title">Dispositivo por debajo del mínimo</string>
     <string name="launch_gpu_warn_body">La GPU de este dispositivo (%1$s) está por debajo del mínimo de Bonfire: Adreno 6xx o Mali-G57. El juego puede quedarse en negro o cerrarse solo. ¿Continuar de todos modos?</string>
     <string name="games_dialog_other_revision_title">Revisión del disco no compatible</string>

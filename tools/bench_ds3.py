@@ -29,10 +29,13 @@ def adb(*c, data=None, binary=False):
 
 sh = lambda c: adb("shell", c)
 app = lambda c: sh(f"run-as {APP} sh -c '{c}'")
-put = lambda path, data: adb("exec-in", f"run-as {APP} sh -c 'cat > {path}'", data=data)
+# No Mi A3 o run-as nao enxerga /sdcard/Android/data; o shell sim, e o dono continua sendo o app.
+EXT_AS = f"run-as {APP} sh -c" if sh(f"run-as {APP} ls {EXT} >/dev/null 2>&1 && echo ok").strip() == "ok" else "sh -c"
+ext = lambda c: sh(f"{EXT_AS} '{c}'")
+put = lambda path, data: adb("exec-in", f"{EXT_AS if path.startswith(EXT) else f'run-as {APP} sh -c'} 'cat > {path}'", data=data)
 battery = lambda: int(re.search(r"temperature: (\d+)", sh("dumpsys battery")).group(1)) / 10
 pid = lambda: sh(f"pidof {APP}:ds3").split()
-stats = lambda n: [l for l in app(f"grep -a \"Frame stats:\" {EXT}/logs/ds3_last.log | tail -n {n}").splitlines() if "FPS" in l]
+stats = lambda n: [l for l in ext(f"grep -a \"Frame stats:\" {EXT}/logs/ds3_last.log | tail -n {n}").splitlines() if "FPS" in l]
 num = lambda rx, ls: [float(m.group(1)) for l in ls for m in [re.search(rx, l)] if m]
 seq = 0
 
@@ -56,7 +59,7 @@ if a.profile != "mali_low":  # este o app completa sozinho; com qualquer outra c
 cfg.update(s.split("=", 1) for s in a.set)
 put(f"{EXT}/ds3_settings.toml", "".join(f"{k.strip()} = {v.strip()}\n" for k, v in cfg.items()).encode())
 sh(f"appops set {APP} MANAGE_EXTERNAL_STORAGE allow")
-app(f"mkdir -p {BB}/aot; rm -f {BB}/aot/libbbaot.so {BB}/aot/libbbaot.json {BB}/android-pad.queue {EXT}/logs/ds3_last.log")
+app(f"mkdir -p {BB}/aot; rm -f {BB}/aot/libbbaot.so {BB}/aot/libbbaot.json {BB}/android-pad.queue"); ext(f"rm -f {EXT}/logs/ds3_last.log")
 if a.aot:
     for f in ("libbbaot.so", "libbbaot.json"):
         data = open(os.path.join(a.aot, f), "rb").read()
@@ -84,7 +87,7 @@ if a.save:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as t:
         t.add(os.path.join(a.save, titles[0]), arcname=save_folder())
-    adb("exec-in", f"run-as {APP} sh -c 'mkdir -p {EXT}/user_data/ds3/savedata/1 && cd {EXT}/user_data/ds3/savedata/1 && tar xf -'", data=buf.getvalue())
+    adb("exec-in", f"{EXT_AS} 'mkdir -p {EXT}/user_data/ds3/savedata/1 && cd {EXT}/user_data/ds3/savedata/1 && tar xf -'", data=buf.getvalue())
 started = time.time()
 sh(f"am start -n {APP}/.ds3.Ds3GameActivity -e {APP}.ENV 'BB_FRAME_STATS=1;BB_GPU_PROFILE=1;{a.env}'")
 log("jogo aberto")
@@ -96,7 +99,7 @@ while True:
         break
     if time.time() - started > a.timeout or not pid():
         shot(a.name + "_falha")
-        open(os.path.join(OUT, a.name + ".log"), "wb").write(adb("exec-out", f"run-as {APP} cat {EXT}/logs/ds3_last.log", binary=True))
+        open(os.path.join(OUT, a.name + ".log"), "wb").write(adb("exec-out", f"{EXT_AS} 'cat {EXT}/logs/ds3_last.log'", binary=True))
         sys.exit(f"{a.name}: nao entrou no mundo (desenhos {d}); ver {a.name}_falha.png")
     press("cross"); time.sleep(5)
 log(f"no mundo em {time.time() - started:.0f} s ({d}); assentando {a.settle} s")
@@ -116,7 +119,7 @@ for r in range(1, a.rounds + 1):
            "cpu:" + ",".join(f"{n}={1000 * u / dt / max(f, 0.1):.1f}ms" for u, n in use[:6])]
     print("\t".join(row), flush=True); open(os.path.join(OUT, "ds3.tsv"), "a").write("\t".join(row) + "\n")
     shot(f"{a.name}_r{r}")
-open(os.path.join(OUT, a.name + ".log"), "wb").write(adb("exec-out", f"run-as {APP} cat {EXT}/logs/ds3_last.log", binary=True))
+open(os.path.join(OUT, a.name + ".log"), "wb").write(adb("exec-out", f"{EXT_AS} 'cat {EXT}/logs/ds3_last.log'", binary=True))
 if not a.keep:
     sh(f"am force-stop {APP}")
     if a.aot:

@@ -112,6 +112,7 @@ fun LauncherApp(
     var showVersionWarn by remember { mutableStateOf(false) }
     var showGpuWarn by remember { mutableStateOf(false) }
     var gpuWarnAccepted by rememberSaveable { mutableStateOf(false) }
+    var ds3WarnAccepted by rememberSaveable { mutableStateOf(false) }
 
     val anyDialogOpen = showExitConfirm || showNotImported || showNativeWip || showVersionWarn || showGpuWarn ||
         vm.alertDialog != null || vm.updateDialogVisible
@@ -209,6 +210,8 @@ fun LauncherApp(
                             !gameBuilt -> showNativeWip = true
                             // Issue #25: below the README's minimum the games were only seen failing
                             !gpuWarnAccepted && MinimumGpu.below(DriverRepository.gpuName()) -> showGpuWarn = true
+                            vm.selectedGame == SoulsGame.DS3 && !ds3WarnAccepted &&
+                                MinimumGpu.tooSlowForDs3(DriverRepository.gpuName()) -> showGpuWarn = true
                             info.versionMismatch -> showVersionWarn = true
                             else -> onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
                         }
@@ -398,14 +401,17 @@ fun LauncherApp(
     }
 
     if (showGpuWarn) {
+        val ds3Only = !MinimumGpu.below(DriverRepository.gpuName())
         AlertDialog(
             onDismissRequest = { showGpuWarn = false },
-            title = { Text(stringResource(R.string.launch_gpu_warn_title)) },
-            text = { Text(stringResource(R.string.launch_gpu_warn_body, DriverRepository.gpuName())) },
+            title = { Text(stringResource(if (ds3Only) R.string.launch_ds3_warn_title else R.string.launch_gpu_warn_title)) },
+            text = {
+                Text(stringResource(if (ds3Only) R.string.launch_ds3_warn_body else R.string.launch_gpu_warn_body, DriverRepository.gpuName()))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showGpuWarn = false
-                    gpuWarnAccepted = true
+                    if (ds3Only) ds3WarnAccepted = true else gpuWarnAccepted = true
                     if (vm.installs[vm.selectedGame]?.versionMismatch == true) showVersionWarn = true
                     else onLaunchGame?.invoke(vm.selectedGame) ?: launchSelectedGame(context, vm.selectedGame)
                 }) { Text(stringResource(R.string.games_dialog_start_anyway)) }
