@@ -1112,6 +1112,21 @@ void d3d9_dev_dispatch(X86Context& ctx, uint8_t* base, uint32_t slot) {
             ret_stdcall(ctx, 9, static_cast<uint32_t>(hr));
             return;
         }
+        case 21: { // SetGammaRamp(this, swapchain, flags, ramp): o ajuste de brilho do jogo (P7)
+            D3DGAMMARAMP ramp{};
+            const uint32_t src = arg(ctx, base, 3);
+            if (dev && src) {
+                std::memcpy(&ramp, base + src, sizeof(ramp));
+                static std::atomic<uint32_t> s_ramps{0};
+                if (++s_ramps <= 4) {
+                    std::fprintf(stderr, "[DS1-D3D9] SetGammaRamp: r[64]=%u r[128]=%u r[192]=%u r[255]=%u\n", ramp.red[64],
+                                 ramp.red[128], ramp.red[192], ramp.red[255]);
+                }
+                dev->SetGammaRamp(arg(ctx, base, 1), arg(ctx, base, 2), &ramp);
+            }
+            ret_stdcall(ctx, 4, 0);
+            return;
+        }
         case 24: // CreateVolumeTexture: sem suporte; falhar e melhor que devolver sucesso sem textura
             D3DLOGE("CreateVolumeTexture nao tem suporte");
             if (uint32_t out = arg(ctx, base, 8)) wr32(base, out, 0);
