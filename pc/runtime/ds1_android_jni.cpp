@@ -84,6 +84,11 @@ Java_com_dfdx047_bonfire_game_PcGameActivity_nativeSendChar(JNIEnv*, jclass, jin
 
 // Troca automatica A·MENU <-> COMB do overlay de toque (GameOverlay.kt): -1 = jogo ainda nao carregado,
 // 0 = menu/cutscene/morto/carregando, 1 = gameplay livre. Le a memoria guest de forma segura (ds1_game_state.cpp).
+JNIEXPORT void JNICALL
+Java_com_dfdx047_bonfire_game_PcGameActivity_nativeSetAudio(JNIEnv*, jclass, jboolean paused, jint volume) {
+    ds1::set_audio(paused == JNI_TRUE, volume);
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_dfdx047_bonfire_game_PcGameActivity_nativeFrames(JNIEnv*, jclass) {
     return static_cast<jlong>(ds1::present_count());

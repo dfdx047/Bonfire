@@ -126,6 +126,19 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         stickDeadzone = dz.toFloat().coerceIn(0.02f, 0.5f)
     }
 
+    @Volatile private var volume = 100
+    @Volatile private var inBackground = false
+
+    /** Volume do launcher (0 a 100); vale na hora. */
+    fun setVolume(percent: Int) {
+        volume = percent
+        applyAudio()
+    }
+
+    private fun applyAudio() {
+        if (nativeReady) runCatching { nativeSetAudio(inBackground, volume) }
+    }
+
     private fun setPadAxis(axis: Int, value: Float) {
         val v = value.coerceIn(-1f, 1f)
         val dz = stickDeadzone
@@ -154,6 +167,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
         pcWidth = cfg.pcWidth
         pcHeight = cfg.pcHeight
         setDeadzone(cfg.deadzone)
+        volume = cfg.volume
 
         val gameDir = AppPaths.pcGameRootDir(game).apply { mkdirs() }
         val exeFile = AppPaths.pcExeFile(game)
@@ -458,12 +472,16 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        inBackground = false
+        applyAudio()
         adpf?.onResume()
         overlay?.onResume()
         enterImmersive()
     }
 
     override fun onPause() {
+        inBackground = true
+        applyAudio()
         adpf?.onPause()
         overlay?.onPause()
         resetPadState()
@@ -681,6 +699,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
                     System.loadLibrary("ds1pc")
                     libLoaded = true
                     nativeReady = true
+                    applyAudio()
                     // A tela pode ter apagado enquanto a biblioteca carregava: sem janela, o jogo espera a proxima.
                     synchronized(surfaceLock) {
                         liveSurface?.let { nativeSetSurface(it, cfg.pcWidth, cfg.pcHeight) }
@@ -799,6 +818,7 @@ class PcGameActivity : Activity(), SurfaceHolder.Callback {
             ry: Int,
         )
         @JvmStatic external fun nativeSendChar(ch: Int)
+        @JvmStatic external fun nativeSetAudio(paused: Boolean, volume: Int)
         @JvmStatic external fun nativeFrames(): Long
         @JvmStatic external fun nativePlayControlState(): Int
         @JvmStatic external fun nativeDebugPlayState(): String

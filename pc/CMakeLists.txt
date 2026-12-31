@@ -91,7 +91,8 @@ if(ANDROID)
         runtime/ds1_android_jni.cpp
         runtime/ds1_win32.cpp
         runtime/ds1_steam.cpp
-        runtime/ds1_fmod.cpp
+        runtime/ds1_fmod_host.cpp
+        runtime/audio/osnd.c
         runtime/ds1_d3d9.cpp
         runtime/ds1_overrides.cpp
         runtime/ds1_ptbr_overlay.cpp
@@ -112,14 +113,15 @@ if(ANDROID)
         ds1_gen
         dfd_rt_ds1
         adrenotools
-        log android dl m z
+        log android aaudio dl m z
     )
 else()
     add_executable(ds1_pc_host
         runtime/ds1_main.cpp
         runtime/ds1_win32.cpp
         runtime/ds1_steam.cpp
-        runtime/ds1_fmod.cpp
+        runtime/ds1_fmod_host.cpp
+        runtime/audio/osnd.c
         runtime/ds1_d3d9.cpp
         runtime/ds1_overrides.cpp
         runtime/ds1_ptbr_overlay.cpp

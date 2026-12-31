@@ -298,6 +298,7 @@ class GameOverlay(
                     io.execute { runCatching { GameConfig.save(game, newConfig) } }
                     (activity as? com.dfdx047.bonfire.ds3.Ds3GameActivity)?.setVolume(newConfig.volume)
                     (activity as? PcGameActivity)?.setDeadzone(newConfig.deadzone)
+                    (activity as? PcGameActivity)?.setVolume(newConfig.volume)
                     if (appliedRefreshRate) {
                         (activity as? GameActivity)?.onLiveConfigRefreshRateChanged(newConfig)
                     }

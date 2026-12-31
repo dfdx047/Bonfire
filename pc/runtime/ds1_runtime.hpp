@@ -113,6 +113,8 @@ bool ini_get_value(const std::string& ini_path, const std::string& section, cons
 void register_ds1_win32_apis();
 void register_ds1_steam_apis();
 void register_ds1_fmod_apis();
+// Som do jogo: silencio com o app em segundo plano; volume do launcher, 0 a 100. Qualquer thread.
+void set_audio(bool paused, int volume_percent);
 void register_ds1_d3d9_apis();
 void register_ds1_extra_functions();
 
