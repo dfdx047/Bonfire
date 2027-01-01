@@ -3,6 +3,15 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3 na Mali: escritas so esperam os pixels que as leem (DS3_FRAGMENT_READS)
+
+- O trabalho adiantado (copias e compute) esperava todos os pixels do quadro. Agora as leituras dos shaders de pixel sao
+  acompanhadas a parte, por faixa exata: 99% dos conflitos contados eram so vizinhos no mesmo bloco de 4 KiB.
+- Ligado/desligado alternado: 27,66 / 27,05 / 27,00 / 26,83 / 28,12 FPS. Capturas iguais a olho.
+- App sem opcoes, tudo junto: 27,67 / 28,03 / 27,74 FPS; com a configuracao do dia anterior, 24,13. Quadro 2712x1220 antes,
+  1080p ampliado pela tela agora.
+- Teto sem GPU na mesma serie: 27,68 FPS. O limite agora e a CPU: mais ganho de GPU nao aparece nessa cena.
+
 ## 2027-01-01 — DS3 na Mali: fisica fora dos nucleos lentos
 
 - Com a GPU quase sem trabalho (5,0 de ~19 milhoes de ciclos) o Poco X6 Pro ficava nos mesmos 26,3 FPS: o limite era a

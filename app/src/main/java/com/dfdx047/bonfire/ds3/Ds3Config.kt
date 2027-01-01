@@ -235,6 +235,8 @@ data class Ds3Config(
             // Barreiras so para os estagios que leem de fato: sem elas a Mali espera os pixels do passe anterior antes de
             // comecar os vertices do seguinte (Poco X6 Pro, Cemiterio: 13,7 -> 15,2 FPS). ds3_env.txt ainda vence.
             sb.append("export DS3_NARROW_BARRIERS=\${DS3_NARROW_BARRIERS:-1}\n")
+            // Trabalho adiantado so espera os pixels que ainda leem o que ele escreve (antes, todos, ~27 vezes por quadro).
+            sb.append("export DS3_FRAGMENT_READS=\${DS3_FRAGMENT_READS:-1}\n")
             // Modelos distantes podem juntar vertices nas emendas de textura: 15,2 -> 17,8 FPS com a mesma folga de 3 px.
             // So galhos finos ao longe somem; com 5 px a textura do chao borrava.
             sb.append("export DS3_LOD_GEN_MODE=\${DS3_LOD_GEN_MODE:-permissive}\n")

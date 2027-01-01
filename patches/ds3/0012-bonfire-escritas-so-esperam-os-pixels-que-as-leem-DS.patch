@@ -1,0 +1,363 @@
+From d6c7df971af98f341b895462027d8945a37d6a91 Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 07:38:33 +0000
+Subject: [PATCH 12/12] bonfire: escritas so esperam os pixels que as leem
+ (DS3_FRAGMENT_READS, desligado)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../renderer_vulkan/vk_narrow_barriers.h      | 21 +++++++
+ .../renderer_vulkan/vk_rasterizer.cpp         | 20 ++++---
+ .../renderer_vulkan/vk_rasterizer.h           |  1 +
+ .../video_core/renderer_vulkan/vk_runtime.cpp | 60 +++++++++++++++----
+ .../video_core/renderer_vulkan/vk_runtime.h   | 14 ++++-
+ .../renderer_vulkan/vk_scheduler.cpp          | 17 ++++--
+ .../video_core/renderer_vulkan/vk_scheduler.h | 11 ++++
+ 7 files changed, 120 insertions(+), 24 deletions(-)
+
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h b/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h
+index 58c9188..c2252ee 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_narrow_barriers.h
+@@ -22,6 +22,27 @@ inline bool NarrowBarriers() {
+     return on;
+ }
+ 
++/// bonfire: DS3_FRAGMENT_READS=1 (with DS3_NARROW_BARRIERS). The buffer reads of pixel shaders are kept apart from those
++/// of the other stages: a command that writes a buffer waits for the fragments only when one of them may still read it
++/// (or wrote a buffer). Before, every copy or dispatch moved in front of a pass, and every conflicting read of another
++/// stage, waited for all the fragments shaded so far (about 27 times a frame).
++inline bool FragmentReads() {
++    static const bool on = [] {
++        const char* env = std::getenv("DS3_FRAGMENT_READS");
++        return NarrowBarriers() && env && env[0] == '1';
++    }();
++    return on;
++}
++
++/// The stages with fragment work, and the graphics stages in front of them.
++constexpr vk::PipelineStageFlags2 FragmentStages =
++    vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eEarlyFragmentTests |
++    vk::PipelineStageFlagBits2::eLateFragmentTests | vk::PipelineStageFlagBits2::eColorAttachmentOutput |
++    vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eAllCommands;
++constexpr vk::PipelineStageFlags2 VertexStages =
++    vk::PipelineStageFlagBits2::eDrawIndirect | vk::PipelineStageFlagBits2::eVertexInput |
++    vk::PipelineStageFlagBits2::ePreRasterizationShaders;
++
+ /// Whether work synchronized for `have` covers `want`.
+ inline bool StagesCover(vk::PipelineStageFlags2 have, vk::PipelineStageFlags2 want) {
+     using S = vk::PipelineStageFlagBits2;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 0597fc2..ed0dd98 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -7387,7 +7387,7 @@ void Rasterizer::ResetBindings(bool is_compute, bool hoisted) {
+     }
+     // bbport: what this draw read and wrote, for the copies hoisted in front of its pass.
+     if (scheduler.HoistWindowOpen()) {
+-        for (const auto [buffer, offset, size, is_written] : bound_buffers) {
++        for (const auto [buffer, offset, size, is_written, fragment] : bound_buffers) {
+             if (buffer) {
+                 scheduler.NoteDrawBuffer(buffer, offset, size, is_written);
+             } else {
+@@ -7401,11 +7401,17 @@ void Rasterizer::ResetBindings(bool is_compute, bool hoisted) {
+             scheduler.NoteDrawGlobal(true);
+         }
+     }
++    if (!is_compute && draw_global_access) {
++        runtime.NoteFragmentGlobal();
++    }
+     hoist_notes.clear();
+     draw_global_access = false;
+-    for (const auto [buffer, offset, size, is_written] : bound_buffers) {
+-        const auto dst_stage = is_compute ? vk::PipelineStageFlagBits2::eComputeShader
+-                                          : vk::PipelineStageFlagBits2::eAllGraphics;
++    for (const auto [buffer, offset, size, is_written, fragment] : bound_buffers) {
++        // bonfire (DS3_FRAGMENT_READS): the stage that uses it, so a write waits for the fragments only when they do.
++        const vk::PipelineStageFlags2 dst_stage = is_compute          ? vk::PipelineStageFlagBits2::eComputeShader
++                                                  : !FragmentReads() ? vk::PipelineStageFlagBits2::eAllGraphics
++                                                  : fragment         ? vk::PipelineStageFlagBits2::eFragmentShader
++                                                                     : VertexStages;
+         const auto write_flag =
+             is_written ? vk::AccessFlagBits2::eShaderWrite : vk::AccessFlagBits2::eNone;
+         if (!buffer) {
+@@ -7861,7 +7867,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+                         buffer_cache.ObtainBuffer(address, static_cast<u32>(have), false, false);
+                     if (have == block_size && offset % ubo_alignment == 0) {
+                         buffer_infos.emplace_back(buffer->Handle(), offset, block_size);
+-                        bound_buffers.emplace_back(buffer, offset, have, false);
++                        bound_buffers.emplace_back(buffer, offset, have, false, stage.sw_stage == Shader::SwStage::Fragment);
+                         needs_barrier |= runtime.IsBufferAccessed(buffer, offset, have, false);
+                     } else {
+                         const auto [data, dst] = stream.Map(block_size, ubo_alignment);
+@@ -8023,7 +8029,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+                 }
+                 push_data.AddOffset(binding.buffer, 0);
+                 buffer_infos.emplace_back(record->Handle(), record_offset, 32);
+-                bound_buffers.emplace_back(nullptr, 0, 0, desc.is_written);
++                bound_buffers.emplace_back(nullptr, 0, 0, desc.is_written, stage.sw_stage == Shader::SwStage::Fragment);
+                 if (desc.is_written) {
+                     VideoCore::GpuWriteGeneration::BumpAll(); // DS3 port: DS3_COPY_HLE2=2
+                     VideoCore::GpuWriteSource::Set(VideoCore::GpuWriteSource::Kind::Shader,
+@@ -8133,7 +8139,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+                     buffer->Handle(), offset_aligned,
+                     std::min<u64>({size + adjust, buffer->SizeBytes() - offset_aligned,
+                                    range_limit}));
+-                bound_buffers.emplace_back(buffer, offset, size, desc.is_written);
++                bound_buffers.emplace_back(buffer, offset, size, desc.is_written, stage.sw_stage == Shader::SwStage::Fragment);
+                 if (desc.is_written) {
+                     // Raw storage-buffer writes can also make an aliased cached image stale.
+                     VideoCore::GpuWriteSource::Set(VideoCore::GpuWriteSource::Kind::Shader,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index 6d4f877..cce5504 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -944,6 +944,7 @@ private:
+         u64 offset;
+         u32 size;
+         bool is_written;
++        bool fragment = false; ///< bonfire: bound by the pixel shader (DS3_FRAGMENT_READS)
+     };
+     boost::container::static_vector<BoundBuffer, Shader::NUM_BUFFERS> bound_buffers;
+     /// bbport: buffer ranges the draw being recorded reads or writes besides bound_buffers (vertex
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+index 33109ad..322ed30 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -215,6 +215,19 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
+     memory_barrier.dstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
+     memory_barrier.dstAccessMask =
+         vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite;
++    if (FragmentReads()) {
++        scheduler.SetFragmentQuery(
++            [](void* self, std::span<const Scheduler::HoistAccess> writes) {
++                auto& runtime = *static_cast<Runtime*>(self);
++                // (An image has its own barrier, with the stages that used it.)
++                return runtime.FragmentsUntracked() ||
++                       std::ranges::any_of(writes, [&](const Scheduler::HoistAccess& write) {
++                           return !Scheduler::IsHoistImageKey(write.buffer) &&
++                                  runtime.FragmentsRead(write.buffer, write.start, write.end);
++                       });
++            },
++            this);
++    }
+ }
+ 
+ void Runtime::TickFrame() {
+@@ -1210,13 +1223,26 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64
+     if (global_write) {
+         conflict_write = true;
+         conflict_read |= check_read_access;
++        conflict_fragment |= check_read_access;
+         return true; // bbport: a paged write may have touched it (AccessGlobal)
+     }
+     const bool written = barrier_tracker.FindRange(range, Access::Write);
+     const bool read = check_read_access && read_tracker.FindRange(range, Access::Read);
++    const bool fragment = check_read_access && FragmentReads() &&
++                          fragment_tracker.FindRange(range, Access::Read);
+     conflict_write |= written;
+     conflict_read |= read;
+-    return written || read;
++    conflict_fragment |= fragment;
++    return written || read || fragment;
++}
++
++bool Runtime::FragmentsUntracked() const {
++    return fragment_global || global_write || (memory_barrier.srcStageMask & FragmentStages);
++}
++
++bool Runtime::FragmentsRead(const void* buffer, u64 start, u64 end) {
++    const AddressRange range = {.resource = reinterpret_cast<u64>(buffer), .range_start = start, .range_end = end - 1};
++    return end > start && fragment_tracker.FindRange(range, Access::Read);
+ }
+ 
+ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size,
+@@ -1239,31 +1265,35 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+         vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eTransferWrite |
+         vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eTransformFeedbackWriteEXT;
+ 
++    const bool by_fragment = FragmentReads() && src_stage == vk::PipelineStageFlagBits2::eFragmentShader;
+     // bbport: reads are tracked at 4 KiB granularity. Constant data comes from ring allocations
+     // at a new offset every draw; rounded, they land in ranges already present and the
+     // insert returns early instead of growing the tree until the next barrier flush.
+     // Wider read ranges only add barriers, never drop one.
+-    if (!(src_access & WRITE_MASK) && !BbToggle::Disabled(BbToggle::CoarseReadTracking)) {
++    // bonfire: not those of the pixel shaders (DS3_FRAGMENT_READS): 99% of the writes found in their way were of 256
++    // bytes or less and only shared the 4 KiB with a read.
++    if (!(src_access & WRITE_MASK) && !by_fragment && !BbToggle::Disabled(BbToggle::CoarseReadTracking)) {
+         range.range_start &= ~u64{0xFFF};
+         range.range_end |= 0xFFF;
+     }
++    BarrierTracker& reads = by_fragment ? fragment_tracker : read_tracker;
+     const auto insert = [&](Access access) {
+         if (BbToggle::Disabled(BbToggle::AccessMemo)) {
+-            (access == Access::Read ? read_tracker : barrier_tracker).InsertRange(range, access);
++            (access == Access::Read ? reads : barrier_tracker).InsertRange(range, access);
+             return;
+         }
+         u64 hash = range.resource ^ range.range_start * 0x9E3779B97F4A7C15ull ^
+-                   range.range_end << 13 ^ u64(access) << 61;
++                   range.range_end << 13 ^ u64(access) << 61 ^ u64(by_fragment) << 60;
+         hash = (hash ^ hash >> 31) * 0xFF51AFD7ED558CCDull;
+         auto& memo = access_memo[(hash ^ hash >> 29) % access_memo.size()];
+         if (memo.epoch == access_epoch && memo.resource == range.resource &&
+             memo.start == range.range_start && memo.end == range.range_end &&
+-            memo.access == u32(access)) {
++            memo.access == (u32(access) | u32(by_fragment) << 8)) {
+             return;
+         }
+-        (access == Access::Read ? read_tracker : barrier_tracker).InsertRange(range, access);
+-        pending_reads += access == Access::Read;
+-        memo = {range.resource, range.range_start, range.range_end, access_epoch, u32(access)};
++        (access == Access::Read ? reads : barrier_tracker).InsertRange(range, access);
++        (by_fragment ? pending_fragment : pending_reads) += access == Access::Read;
++        memo = {range.resource, range.range_start, range.range_end, access_epoch, u32(access) | u32(by_fragment) << 8};
+     };
+     if (src_access & WRITE_MASK) {
+         insert(Access::Write);
+@@ -1275,13 +1305,14 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+     if (src_access & WRITE_MASK) {
+         memory_barrier.srcStageMask |= src_stage;
+         memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
+-    } else {
++    } else if (!by_fragment) {
+         read_stages |= src_stage;
+     }
+ }
+ 
+ void Runtime::AccessGlobal(vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access) {
+     read_stages |= src_stage;
++    fragment_global |= bool(src_stage & FragmentStages);
+     if (src_access & vk::AccessFlagBits2::eShaderWrite) {
+         memory_barrier.srcStageMask |= src_stage;
+         memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
+@@ -1299,11 +1330,15 @@ void Runtime::FlushBarriers(bool only_needed) {
+     constexpr u32 MaxPendingReads = 8192;
+     const bool narrow = only_needed && NarrowBarriers();
+     const bool reads = !narrow || conflict_read || pending_reads > MaxPendingReads;
+-    const bool writes = reads || conflict_write;
++    const bool fragments = !narrow || conflict_fragment || pending_fragment > MaxPendingReads;
++    const bool writes = reads || fragments || conflict_write;
+     vk::MemoryBarrier2 memory = memory_barrier;
+     if (reads) {
+         memory.srcStageMask |= read_stages;
+     }
++    if (fragments && (pending_fragment || fragment_global)) {
++        memory.srcStageMask |= vk::PipelineStageFlagBits2::eFragmentShader;
++    }
+     if (writes && memory.srcStageMask) {
+         dep_info.pMemoryBarriers = &memory;
+         dep_info.memoryBarrierCount = 1U;
+@@ -1344,6 +1379,11 @@ void Runtime::FlushBarriers(bool only_needed) {
+         conflict_read = false;
+         pending_reads = 0;
+     }
++    if (fragments) {
++        fragment_tracker.Clear();
++        conflict_fragment = fragment_global = false;
++        pending_fragment = 0;
++    }
+     if (writes || reads) {
+         ++access_epoch;
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
+index 824d7d3..9f7fdf1 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
+@@ -122,7 +122,15 @@ public:
+     void FlushBarriers(bool only_needed = false);
+     /// bonfire: every pending buffer access is in the way (a paged binding).
+     void NeedAllBuffers() {
+-        conflict_read = conflict_write = true;
++        conflict_read = conflict_fragment = conflict_write = true;
++    }
++    /// bonfire (DS3_FRAGMENT_READS): fragments of an earlier draw may have written a buffer, or read memory nobody noted.
++    bool FragmentsUntracked() const;
++    /// ... may still read this range.
++    bool FragmentsRead(const void* buffer, u64 start, u64 end);
++    /// bonfire: a pixel shader reached memory the ranges do not describe.
++    void NoteFragmentGlobal() {
++        fragment_global = true;
+     }
+ 
+     /// DS3 port: the image barriers waiting for the next FlushBarriers (a dispatch hoisted in front
+@@ -182,6 +190,10 @@ private:
+     vk::PipelineStageFlags2 read_stages{}; ///< bonfire: stages with pending reads (memory_barrier has the writers')
+     bool conflict_read = false, conflict_write = false;
+     u32 pending_reads = 0;
++    BarrierTracker fragment_tracker; ///< bonfire, DS3_FRAGMENT_READS: reads of pixel shaders (read_tracker: the others)
++    bool conflict_fragment = false;  ///< one of them is in the way
++    bool fragment_global = false;    ///< a pixel shader read through the page table
++    u32 pending_fragment = 0;
+     bool global_write = false; ///< bbport: AccessGlobal wrote since the last FlushBarriers
+     // bbport: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
+     // contained range is a no-op, and draws re-bind the same ranges constantly.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index 58e93fe..affd349 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -1184,21 +1184,26 @@ bool Scheduler::TryHoist(std::span<const HoistAccess> reads, std::span<const Hoi
+     constexpr vk::AccessFlags2 ComputeAccess =
+         CopyAccess | vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite |
+         vk::AccessFlagBits2::eUniformRead;
++    // bonfire (DS3_FRAGMENT_READS): the fragments before the pass only when they are in the way.
++    const bool fragments = !fragment_query || (reads.empty() && writes.empty()) ||
++                           fragment_query(fragment_query_context, writes);
++    const bool late_fragments = prepass_started && fragments && !prepass_fragments;
++    prepass_fragments = (prepass_started && prepass_fragments) || fragments;
++    const vk::PipelineStageFlags2 before = prepass_fragments ? vk::PipelineStageFlagBits2::eAllCommands
++                                                             : CopyStages | VertexStages;
+     if (!prepass_started) {
+         // Everything before the pass is done with the memory the copies touch.
+         prepass_started = true;
+         prepass_compute = compute;
+-        RecordHoisted([barrier = PrepassBarrier(vk::PipelineStageFlagBits2::eAllCommands, AllAccess,
+-                                                CopyStages, compute ? ComputeAccess : CopyAccess)](
++        RecordHoisted([barrier = PrepassBarrier(before, AllAccess, CopyStages, compute ? ComputeAccess : CopyAccess)](
+                           vk::CommandBuffer cmdbuf) {
+             cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &barrier});
+         });
+-    } else if (compute && !prepass_compute) {
++    } else if ((compute && !prepass_compute) || late_fragments) {
+         // DS3 port: the first dispatch after hoisted copies: everything before it (the pass's
+         // predecessors and the copies) is done, for compute reads of every kind.
+-        prepass_compute = true;
+-        RecordHoisted([barrier = PrepassBarrier(vk::PipelineStageFlagBits2::eAllCommands, AllAccess,
+-                                                CopyStages, ComputeAccess)](vk::CommandBuffer cmdbuf) {
++        prepass_compute |= compute;
++        RecordHoisted([barrier = PrepassBarrier(before, AllAccess, CopyStages, ComputeAccess)](vk::CommandBuffer cmdbuf) {
+             cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &barrier});
+         });
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index 1115972..e3d16ec 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -965,6 +965,14 @@ public:
+         u64 end; ///< exclusive
+     };
+ 
++    /// bonfire (DS3_FRAGMENT_READS): whether fragments shaded before the pass may still use what these writes change, or
++    /// may be writing something (Runtime::FragmentsInTheWay). None: they always may.
++    using FragmentQuery = bool (*)(void* context, std::span<const HoistAccess> writes);
++    void SetFragmentQuery(FragmentQuery query, void* context) {
++        fragment_query = query;
++        fragment_query_context = context;
++    }
++
+     /// Whether commands of draws recorded now are noted (a window is open).
+     [[nodiscard]] bool HoistWindowOpen() const noexcept {
+         return hoist_open;
+@@ -1568,6 +1576,9 @@ private:
+     /// DS3 port: a dispatch was hoisted into the prepass: its opening barrier covers compute shader
+     /// reads of every kind, and so do the barriers between conflicting hoisted commands.
+     bool prepass_compute = false;
++    bool prepass_fragments = false; ///< bonfire: the prepass waits for the fragments before it
++    FragmentQuery fragment_query = nullptr;
++    void* fragment_query_context = nullptr;
+     u64 hoist_window_id = 0;   ///< DS3 port: HoistWindowId()
+     bool count_passes = false; ///< DS3 port: CountPasses()
+     u32 pass_overwrite_hint = 0; ///< DS3 port: SetPassOverwriteHint()
+-- 
+2.56.1
+
