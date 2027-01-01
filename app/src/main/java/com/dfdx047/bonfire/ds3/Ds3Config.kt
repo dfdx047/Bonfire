@@ -247,6 +247,9 @@ data class Ds3Config(
             // A interface alterna mascara e cor em ~45 passes de tela inteira: os desenhos dela ficam no mesmo passe.
             // 126 -> 41 milhoes de pixels e 21,8 -> 20,4 milhoes de ciclos por quadro, mesma imagem.
             sb.append("export DS3_PASS_JOIN=\${DS3_PASS_JOIN:-1}\n")
+            // A fisica (Havok) presa nos nucleos lentos atrasava o quadro: a thread principal espera por ela. Solta, vale
+            // qualquer nucleo: 25,6 -> 26,9 FPS no Poco X6 Pro. No RP5 (Adreno, limite na GPU) nao muda nada.
+            sb.append("export BB_LITTLE_THREADS=\${BB_LITTLE_THREADS-FMOD,MOMain,Nexus}\n")
             // O que fica atras do cenario nao e desenhado: desenho inteiro, cada bloco do mapa (pecas grandes divididas) e cada
             // copia de um objeto repetido. No Cemiterio sao 959 de 1853 copias e 289 blocos por quadro; 21,3 -> 24,6 FPS.
             // Mais dois niveis de modelo distante (ate 1 px) e a malha de 222 mil indices desenhada 9 vezes tambem entram.

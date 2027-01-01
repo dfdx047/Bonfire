@@ -3,6 +3,20 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3 na Mali: fisica fora dos nucleos lentos
+
+- Com a GPU quase sem trabalho (5,0 de ~19 milhoes de ciclos) o Poco X6 Pro ficava nos mesmos 26,3 FPS: o limite era a
+  CPU. O caminho critico (atrace, `build/lab/ds3/trilha.sh`) mostrou a thread principal 19% do quadro na fila por um
+  nucleo e ~18% a espera da fisica (Havok), presa nos nucleos lentos por `BB_LITTLE_THREADS`.
+- `BB_LITTLE_THREADS=FMOD,MOMain,Nexus` na Mali. Alternado: 25,37 / 27,13 / 25,80 / 26,70 FPS (padrao/solta/padrao/solta).
+  App sem opcoes, A-B-A: 26,18 / antes dos tres ganhos de hoje 24,38 / 27,18 FPS; desvio do quadro 3,9 -> 1,6 ms.
+- Teto sem GPU agora: 28,45 FPS. Para 30 faltam os dois lados.
+- RP5 (Adreno 650): sem efeito (26,52 / 26,48 / 26,50 / 26,38), a GPU e o limite. Frio (24-33 C) fica em 26,3-26,7 FPS; as
+  rodadas de ~22 foram acima de 40 C. Passes da interface juntos tambem nao rendem la (26,72 / 26,54 / 26,48 / 26,26).
+- Medidos e descartados no Poco: copias diretas de imagem (`DS3_COPY_DEST_IMAGE`), anexos sem recarga
+  (`DS3_LOAD_DONT_CARE=2`), separacao por cluster (`BB_CPU_PLACEMENT`) e prioridade das threads. Os dois primeiros foram
+  medidos com a CPU no limite: refazer agora.
+
 ## 2027-01-01 — DS3 na Mali: quadro entregue em 1080p, a tela amplia
 
 - O jogo termina a imagem em 1920x1080; no Poco X6 Pro a GPU ainda a ampliava para 2168x1220 e a montava num quadro de
