@@ -3,6 +3,15 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3 1.03 em PT-BR no Poco e candidato novo
+
+- 1.03 com a traducao, dentro do mundo: 29,67 / 29,53 FPS, menus, equipamento e inventario em portugues, 2 de 2 ganchos nos dois grupos.
+  A atualizacao foi posta ao lado do jogo so para o teste e apagada no fim.
+- Release novo em `APK/teste/Bonfire-v0.6.3-candidato.apk` (md5 `59e17b60707f222f8bee67a18301f3e3`): `verifyReleaseEngines` com 20
+  bibliotecas e 9 assets, `unzip -l` conferido, sem codigo de laboratorio e sem ReNut, 75 testes do app sem falha.
+- Licao: `tar xf -` como shell nao devolve save no Poco (pasta do jogo sem escrita para o grupo) e falha calado. `anda.sh` nao devolvia o
+  save apesar de dizer que sim. Agora `repor_save.sh` escreve com `cat >` em cada arquivo e confere: 20 de 20 iguais ao backup de 31/12.
+
 ## 2027-01-01 — DS3 na Mali: o Android recebia um tempo de quadro errado (ADPF)
 
 - O teto de relogio do HyperOS varia com o calor (nucleo rapido 1,9 GHz quente, 2,4 a 2,8 frio), mas o jogo fazia os mesmos 27,9 FPS
