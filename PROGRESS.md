@@ -3,6 +3,18 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3 na Mali: quadro entregue em 1080p, a tela amplia
+
+- O jogo termina a imagem em 1920x1080; no Poco X6 Pro a GPU ainda a ampliava para 2168x1220 e a montava num quadro de
+  2712x1220. Agora o quadro sai em 1920x1080 e o SurfaceControl amplia (composicao DEVICE, sem GPU); com isso o
+  `DS3_DISPLAY_DIRECT` tambem liga sozinho. So na Mali com tela de 1920x1080 ou maior (`Ds3Runtime.frameSize`).
+- Isolado: 24,68 -> 26,32 FPS, 20,2 -> 18,8 milhoes de ciclos. Com os passes juntos, sem opcoes manuais, A-B-A:
+  25,02 / antes dos dois 24,05 / 25,26 FPS; 19,1-19,8 contra 22,1 milhoes de ciclos. O 26,32 foi uma rodada boa.
+- O FPS subiu menos que a queda de ciclos: a GPU ja tem folgas a espera da CPU/sincronizacao.
+- Calor: fechado e esfriando de 39,6 para 35,8 C, o teto do nucleo 7 foi de 1,9 para 2,4 GHz; com o jogo, de 3,2 para
+  2,3 GHz em 26 s. Nenhuma thread passa de ~51% de um nucleo.
+- Sem o filtro de nitidez (`DS3_SHARPNESS=0`): 25,58 FPS, dentro da variacao; o filtro fica.
+
 ## 2027-01-01 — DS3 na Mali: passes da interface juntos (`DS3_PASS_JOIN`)
 
 - A interface alterna mascara (so stencil) e cor em ~45 passes de tela inteira em 1080p. Agora os desenhos dela ficam no

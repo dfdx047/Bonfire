@@ -530,8 +530,9 @@ object Ds3Runtime {
         env["BB_APP0_DIR"] = gameDir.path
         val saves = savesDir()
         if (saves.isDirectory || saves.mkdirs()) env["BB_SAVEDATA_DIR"] = saves.path
-        env["BB_SCREEN_W"] = screenW.toString()
-        env["BB_SCREEN_H"] = screenH.toString()
+        val (frameW, frameH) = frameSize(screenW, screenH, mali = pick.maliLayer != null)
+        env["BB_SCREEN_W"] = frameW.toString()
+        env["BB_SCREEN_H"] = frameH.toString()
         env["BB_GPU_DRIVER"] = pick.id
         env["BB_GPU_DRIVER_WHY"] = pick.why
         if (hudFile != null) env["DS3_HUD_FILE"] = hudFile.path
@@ -540,6 +541,15 @@ object Ds3Runtime {
         env.putAll(extra)
         return b
     }
+
+    /**
+     * Tamanho do quadro entregue a tela. O jogo termina a imagem em 1920x1080; numa tela maior a GPU ainda a ampliava e
+     * montava com as barras pretas, duas copias de tela inteira. O SurfaceControl amplia sem a GPU (bbpresent.c ajusta o
+     * quadro a janela). Poco X6 Pro: 20,2 -> 18,8 milhoes de ciclos da GPU
+     * por quadro, mesma imagem. So na Mali, onde foi medido.
+     */
+    internal fun frameSize(screenW: Int, screenH: Int, mali: Boolean): Pair<Int, Int> =
+        if (mali && screenW >= 1920 && screenH >= 1080) 1920 to 1080 else screenW to screenH
 
     /** O FIFO do som precisa existir antes do script (ele so exporta BB_AUDIO_FIFO para um FIFO que ja existe). */
     fun ensureFifo(f: File) {
