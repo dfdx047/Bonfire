@@ -3,6 +3,19 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3 na Mali: passes da interface juntos (`DS3_PASS_JOIN`)
+
+- A interface alterna mascara (so stencil) e cor em ~45 passes de tela inteira em 1080p. Agora os desenhos dela ficam no
+  mesmo passe. A-B-A no Poco X6 Pro (Cemiterio): com 24,90 / sem 24,12 / com 25,26 FPS; 20,4 contra 21,8 milhoes de
+  ciclos e 41 contra 126 milhoes de pixels por quadro; 135 -> 94 passes por quadro.
+- Interface igual nas capturas da cena; inventario comparado pixel a pixel (diferenca media 0,2 de 255), equipamento,
+  estado, opcoes e menu principal conferidos a olho.
+- Correcao: a fusao tinha sido descartada por "sem ganho", mas nunca chegou a atuar: recusava tudo com o upscaler ligado,
+  nao reconhecia a mascara com um espaco de cor vazio nem a cor cujo formato ja cita a profundidade.
+- Sem a interface inteira a GPU cai para 18,6 milhoes de ciclos e o FPS so chega a 25,3: ha um segundo limite fora da GPU.
+- RP5 (Adreno 650): 22 a 26,5 FPS sem limite, variando entre rodadas sem causa achada; as tecnicas novas de cenario nao
+  deram ganho claro la e seguem so na Mali.
+
 ## 2027-01-01 — DS3 na Mali (Poco X6 Pro) e no RP5: geometria escondida
 
 Cena: Cemitério, 640×360, save de teste, APK de depuração. Valores por quadro, contadores da própria GPU.

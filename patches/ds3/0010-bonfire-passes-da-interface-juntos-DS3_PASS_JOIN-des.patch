@@ -1,0 +1,518 @@
+From c35cf216f59ee3bf8a550ae01c4bf0d11a73abac Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:25:52 +0000
+Subject: [PATCH] bonfire: passes da interface juntos (DS3_PASS_JOIN,
+ desligado)
+
+Dark Souls III alterna mascara (so stencil) e cor em ~45 passes 1920x1080 por
+quadro. Um desenho cujos anexos ja estao no passe aberto fica nele, com o
+pipeline gemeo para o anexo que nao usa.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../renderer_vulkan/vk_graphics_pipeline.cpp  |  29 ++-
+ .../renderer_vulkan/vk_graphics_pipeline.h    |  24 ++-
+ .../renderer_vulkan/vk_pipeline_cache.cpp     |  14 ++
+ .../renderer_vulkan/vk_pipeline_cache.h       |   5 +
+ .../renderer_vulkan/vk_rasterizer.cpp         | 196 +++++++++++++++++-
+ .../renderer_vulkan/vk_rasterizer.h           |  20 ++
+ .../video_core/renderer_vulkan/vk_scheduler.h |   5 +
+ 7 files changed, 283 insertions(+), 10 deletions(-)
+
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index b8256aa..edae952 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -232,7 +232,8 @@ GraphicsPipeline::GraphicsPipeline(
+     vk::PipelineCache pipeline_cache, std::span<const Shader::Info*, MaxShaderStages> infos,
+     std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader_,
+-    std::span<const vk::ShaderModule> modules, SerializationSupport& sdata, bool preloading)
++    std::span<const vk::ShaderModule> modules, SerializationSupport& sdata, bool preloading,
++    Ds3PassPad pad)
+     : Pipeline{instance, scheduler, desc_heap, profile, pipeline_cache}, key{key_},
+       fetch_shader{std::move(fetch_shader_)} {
+     const vk::Device device = instance.GetDevice();
+@@ -497,6 +498,16 @@ GraphicsPipeline::GraphicsPipeline(
+         }
+         color_formats[i] = color_format;
+     }
++    // bonfire (DS3_PASS_JOIN): a colour attachment of the open pass this pipeline does not write.
++    // (The game's mask draws have one colour slot with nothing in it, or none.)
++    const bool pad_color =
++        pad.color != vk::Format::eUndefined &&
++        (key.num_color_attachments == 0 ||
++         (key.num_color_attachments == 1 && color_formats[0] == vk::Format::eUndefined));
++    if (pad_color) {
++        color_formats[0] = pad.color;
++    }
++    const u32 num_colors = pad_color ? 1u : key.num_color_attachments;
+ 
+     std::array<vk::SampleCountFlagBits, AmdGpu::NUM_COLOR_BUFFERS> color_samples;
+     std::ranges::transform(key.color_samples, color_samples.begin(), [&instance](u8 num_samples) {
+@@ -512,12 +523,14 @@ GraphicsPipeline::GraphicsPipeline(
+ 
+     const vk::PipelineRenderingCreateInfo pipeline_rendering_ci = {
+         .pNext = instance.IsMixedDepthSamplesSupported() ? &mixed_samples : nullptr,
+-        .colorAttachmentCount = key.num_color_attachments,
++        .colorAttachmentCount = num_colors,
+         .pColorAttachmentFormats = color_formats.data(),
+-        .depthAttachmentFormat = key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid
++        .depthAttachmentFormat = pad.depth != vk::Format::eUndefined ? pad.depth
++                                 : key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid
+                                      ? depth_format
+                                      : vk::Format::eUndefined,
+-        .stencilAttachmentFormat = key.stencil_format != AmdGpu::DepthBuffer::StencilFormat::Invalid
++        .stencilAttachmentFormat = pad.depth != vk::Format::eUndefined ? pad.depth
++                                   : key.stencil_format != AmdGpu::DepthBuffer::StencilFormat::Invalid
+                                        ? depth_format
+                                        : vk::Format::eUndefined,
+     };
+@@ -621,17 +634,21 @@ GraphicsPipeline::GraphicsPipeline(
+         }
+     }
+ 
++    if (pad_color) {
++        attachments[0] = vk::PipelineColorBlendAttachmentState{}; // no blending, nothing written
++    }
++
+     const vk::PipelineColorBlendStateCreateInfo color_blending = {
+         .logicOpEnable =
+             instance.IsLogicOpSupported() && key.logic_op != AmdGpu::ColorControl::LogicOp::Copy,
+         .logicOp = LiverpoolToVK::LogicOp(key.logic_op),
+-        .attachmentCount = key.num_color_attachments,
++        .attachmentCount = num_colors,
+         .pAttachments = attachments.data(),
+         .blendConstants = std::array{1.0f, 1.0f, 1.0f, 1.0f},
+     };
+ 
+     // DS3 port: what the pass it draws in has (vk_cull_bounds.h draws proxies there).
+-    rendering_formats.num_colors = std::min<u32>(key.num_color_attachments, 8);
++    rendering_formats.num_colors = std::min<u32>(num_colors, 8);
+     for (u32 i = 0; i < rendering_formats.num_colors; ++i) {
+         rendering_formats.colors[i] = color_formats[i];
+         rendering_formats.color_samples[i] = color_samples[i];
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+index e9c530d..828fee3 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -85,6 +85,13 @@ struct GraphicsPipelineKey {
+     bool Deserialize(Serialization::Archive& ar);
+ };
+ 
++/// bonfire (DS3_PASS_JOIN): attachments of the open pass the draw itself does not use. They are in the pipeline's
++/// formats only: colour is never written (mask 0), depth and stencil tests are off (Rasterizer::Ds3JoinPass).
++struct Ds3PassPad {
++    vk::Format color = vk::Format::eUndefined;
++    vk::Format depth = vk::Format::eUndefined; ///< depth and stencil
++};
++
+ class GraphicsPipeline : public Pipeline {
+ public:
+     struct SerializationSupport {
+@@ -107,7 +114,7 @@ public:
+                      std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+                      std::optional<const Shader::Gcn::FetchShaderData> fetch_shader,
+                      std::span<const vk::ShaderModule> modules, SerializationSupport& sdata,
+-                     bool preloading);
++                     bool preloading, Ds3PassPad pad = {});
+     ~GraphicsPipeline();
+ 
+     const std::optional<const Shader::Gcn::FetchShaderData>& GetFetchShader() const noexcept {
+@@ -148,6 +155,19 @@ public:
+         ds3_swap_rb_asked.store(true, std::memory_order_release);
+     }
+ 
++    /// bonfire (DS3_PASS_JOIN): the twin for a pass with one attachment more; asked once on the thread that selects
++    /// pipelines (Rasterizer::Draw), as the one above. Null: not asked, or none.
++    const GraphicsPipeline* Ds3PadVariant() const noexcept {
++        return ds3_pad_variant.load(std::memory_order_acquire);
++    }
++    bool Ds3PadAsked() const noexcept {
++        return ds3_pad_asked.load(std::memory_order_acquire);
++    }
++    void SetDs3PadVariant(const GraphicsPipeline* variant) const noexcept {
++        ds3_pad_variant.store(variant, std::memory_order_release);
++        ds3_pad_asked.store(true, std::memory_order_release);
++    }
++
+ private:
+     void BuildDescSetLayout(bool preloading);
+ 
+@@ -157,6 +177,8 @@ private:
+     PipelineRenderingFormats rendering_formats{};
+     mutable std::atomic<const GraphicsPipeline*> ds3_swap_rb_variant{nullptr}; ///< DS3 port (0264)
+     mutable std::atomic<bool> ds3_swap_rb_asked{false};                        ///< DS3 port (0264)
++    mutable std::atomic<const GraphicsPipeline*> ds3_pad_variant{nullptr};     ///< bonfire (DS3_PASS_JOIN)
++    mutable std::atomic<bool> ds3_pad_asked{false};                            ///< bonfire (DS3_PASS_JOIN)
+ };
+ 
+ /// DS3 port (0264, DS3_SHADER_STATS; vk_ds3_shader_tests.h): one "Shader stats:" line per executable of a
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 669795a..e972550 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -1268,6 +1268,20 @@ const GraphicsPipeline* PipelineCache::GetDs3SwapRbVariant() {
+     return pipeline;
+ }
+ 
++const GraphicsPipeline* PipelineCache::GetDs3PadVariant(const GraphicsPipeline* base, Ds3PassPad pad) {
++    sel.draw_indirect_params = {};
++    if (!RefreshGraphicsKey(sel) || !(sel.graphics_key == base->GetGraphicsKey())) {
++        return nullptr;
++    }
++    CompileTimer timer{CompileKind::Graphics, u64(std::hash<GraphicsPipelineKey>{}(sel.graphics_key))};
++    GraphicsPipeline::SerializationSupport sdata{};
++    ds3_pad_pipelines.push_back(std::make_unique<GraphicsPipeline>(
++        instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos, sel.runtime_infos,
++        sel.fetch_shader, sel.modules, sdata, false, pad));
++    sel.fetch_shader.reset();
++    return ds3_pad_pipelines.back().get();
++}
++
+ const GraphicsPipeline* PipelineCache::FinishPipeline(const GraphicsPipelineKey& key,
+                                                       PendingPipeline& job, bool register_data) {
+     // DS3 port (0375): a background job was built from copies of its stages' Info: the live ones from here on.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+index 857aebe..896d5c4 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -150,6 +150,10 @@ public:
+     /// if new. Null when target 0 is not an 8_8_8_8 Unorm/Srgb target with an identity or BGRA export swizzle.
+     const GraphicsPipeline* GetDs3SwapRbVariant();
+ 
++    /// bonfire (DS3_PASS_JOIN): likewise, the twin of `base` for a pass that has the attachment in `pad` too. Not in the
++    /// shader cache (the driver's cache keeps its work). Null when the registers no longer give `base`.
++    const GraphicsPipeline* GetDs3PadVariant(const GraphicsPipeline* base, Ds3PassPad pad);
++
+     /// bbport: worker side of draw preparation: selects the pipeline key for `sel.regs` without
+     /// creating anything. False when a program or permutation does not exist yet.
+     bool PrepareGraphicsPipeline(PipelineSelection& sel);
+@@ -229,6 +233,7 @@ private:
+     const PreparedDraw* used_prepared = nullptr;
+     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
+     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
++    std::vector<std::unique_ptr<GraphicsPipeline>> ds3_pad_pipelines; ///< bonfire (DS3_PASS_JOIN)
+     PipelineSelection sel{}; ///< GPU thread selection state
+     ComputePipelineKey compute_key{};
+     u32 num_new_pipelines{}; // new pipelines added to the cache since the game start
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 53adc73..0597fc2 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -233,6 +233,18 @@ u64 MeasureTargetsKey(VideoCore::TextureCache& cache, const auto& cb_descs, cons
+     return XXH3_64bits(parts.data(), sizeof(parts));
+ }
+ 
++/// bonfire: DS3_PASS_JOIN=1 (default 0): see Rasterizer::Ds3JoinPass.
++bool Ds3PassJoinOn() {
++    static const bool on = [] {
++        const char* env = std::getenv("DS3_PASS_JOIN");
++        const bool enabled = env && env[0] == '1';
++        std::printf("GPU: interface passes %s (DS3_PASS_JOIN=%d)\n", enabled ? "joined" : "as the game begins them",
++                    enabled ? 1 : 0);
++        return enabled;
++    }();
++    return on;
++}
++
+ /// The text DS3_SKIP_PASS patterns match: "WxH:colour/colour/...:depth" ("-" for an empty slot,
+ /// for no colour target and for no depth).
+ std::string MeasureTargetsText(VideoCore::TextureCache& cache, const auto& cb_descs,
+@@ -3325,6 +3337,9 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
+             Ds3AskSwapRbVariant(pipeline);
+         }
+     }
++    if (Ds3PassJoinOn() && !pipeline->Ds3PadAsked()) {
++        Ds3AskPadVariant(pipeline);
++    }
+     if (pipelined && FilterDrawPasses()) {
+         PostDraw(pipeline, used_prepared, is_indexed, index_offset, nullptr, nullptr, instance_base);
+         return;
+@@ -3332,6 +3347,153 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
+     DrawRecord(pipeline, used_prepared, is_indexed, index_offset, instance_base);
+ }
+ 
++/// bonfire (DS3_PASS_JOIN): no colour slot, or one with nothing in it.
++static bool Ds3NoColour(const auto& formats) {
++    return formats.num_colors == 0 || (formats.num_colors == 1 && formats.colors[0] == vk::Format::eUndefined);
++}
++
++void Rasterizer::Ds3AskPadVariant(const GraphicsPipeline* pipeline) {
++    // The interface's formats only: R8G8B8A8 colour, D32S8 masks.
++    constexpr auto Color = vk::Format::eR8G8B8A8Unorm;
++    constexpr auto Depth = vk::Format::eD32SfloatS8Uint;
++    const auto& formats = pipeline->GetRenderingFormats();
++    const bool mask_draw = Ds3NoColour(formats) && formats.depth == Depth && formats.stencil == Depth &&
++                           Regs().depth_control.stencil_enable;
++    const bool color_draw = formats.num_colors == 1 && formats.colors[0] == Color &&
++                            formats.depth == vk::Format::eUndefined && formats.stencil == vk::Format::eUndefined;
++    if (mask_draw || color_draw) {
++        pipeline->SetDs3PadVariant(pipeline_cache.GetDs3PadVariant(
++            pipeline, mask_draw ? Ds3PassPad{.color = Color} : Ds3PassPad{.depth = Depth}));
++    }
++}
++
++bool Rasterizer::Ds3AttachedAlready(VideoCore::Image& image, vk::ImageView view, vk::ImageLayout layout, bool depth,
++                                    const VideoCore::SubresourceRange& range) {
++    const RenderState* open = Ds3PassJoinOn() ? scheduler.OpenPass() : nullptr;
++    if (!open || image.binding.is_bound || image.backing->state.layout != layout || ds3_num_deferred == 2) {
++        return false;
++    }
++    const auto& attached = depth ? open->depth_stencil_attachment : open->color_attachments[0];
++    if ((!depth && open->num_color_attachments != 1) || attached.image_view != view ||
++        attached.image_layout != layout) {
++        return false;
++    }
++    ds3_deferred[ds3_num_deferred++] = {&image, layout, depth, range};
++    return true;
++}
++
++const GraphicsPipeline* Rasterizer::Ds3JoinPass(const GraphicsPipeline* pipeline, RenderState& state) {
++    const GraphicsPipeline* twin = nullptr;
++    const auto refuse = [&](u32 why) {
++        ++ds3_join_refused[why];
++        return false;
++    };
++    const bool joined = [&] {
++        const RenderState* open = scheduler.OpenPass();
++        if (!open) {
++            return refuse(0);
++        }
++        if (*open == state) {
++            return true;
++        }
++        const auto& ds = state.depth_stencil_attachment;
++        const auto& open_ds = open->depth_stencil_attachment;
++        if (state.width != open->width || state.height != open->height || state.num_layers != open->num_layers ||
++            open->num_color_attachments > 1 || state.num_color_attachments > 1) {
++            return refuse(1);
++        }
++        if (!(ds3_join_state == *open)) {
++            return refuse(2);
++        }
++        if (open->num_color_attachments != 1) {
++            return refuse(3);
++        }
++        if (ds3_fxaa_now || ds3_direct_armed || attachment_feedback_loop || push_data.scene_size != 0 ||
++            pipeline->GetGraphicsKey().motion_vectors ||
++            pipeline->GetRenderingFormats().samples != vk::SampleCountFlagBits::e1) {
++            return refuse(4);
++        }
++        if (ds.depth_clear || ds.stencil_clear) {
++            return refuse(6);
++        }
++        const auto& open_color = open->color_attachments[0];
++        const bool color = state.num_color_attachments == 1 && state.color_attachments[0].image_view;
++        if (color && (state.color_attachments[0].is_clear ||
++                      state.color_attachments[0].image_view != open_color.image_view ||
++                      state.color_attachments[0].image_layout != open_color.image_layout)) {
++            return refuse(7);
++        }
++        const bool depth = bool(ds.image_view), open_depth = bool(open_ds.image_view);
++        if (depth && (ds.image_view != open_ds.image_view || ds.image_layout != open_ds.image_layout ||
++                      ds.has_depth != open_ds.has_depth || ds.has_stencil != open_ds.has_stencil)) {
++            return refuse(8);
++        }
++        if (color && depth == open_depth) {
++            return true; // the same attachments (the open pass cleared them as it began)
++        }
++        if (color == depth || !open_color.image_view) {
++            return refuse(9);
++        }
++        twin = pipeline->Ds3PadVariant();
++        if (!twin && color) {
++            twin = pipeline; // its own formats often name the depth it has no image for
++        }
++        if (twin) {
++            const auto& formats = twin->GetRenderingFormats();
++            if (formats.colors[0] != ds3_join_color || formats.depth != ds3_join_depth ||
++                formats.stencil != ds3_join_depth || !open_ds.has_depth || !open_ds.has_stencil) {
++                twin = nullptr;
++            }
++        }
++        ds3_join_counts[2] += twin ? 0 : 1;
++        return twin != nullptr;
++    }();
++    if (!joined) {
++        // The pass ends after all: the barriers left out for it.
++        bool barrier = false;
++        for (u32 i = 0; i < ds3_num_deferred; ++i) {
++            const auto& d = ds3_deferred[i];
++            barrier |= d.depth ? runtime.Transit(d.image, d.layout,
++                                                 vk::PipelineStageFlagBits2::eEarlyFragmentTests |
++                                                     vk::PipelineStageFlagBits2::eLateFragmentTests,
++                                                 vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
++                                                     vk::AccessFlagBits2::eDepthStencilAttachmentRead,
++                                                 d.range)
++                               : runtime.Transit(d.image, d.layout,
++                                                 vk::PipelineStageFlagBits2::eColorAttachmentOutput,
++                                                 vk::AccessFlagBits2::eColorAttachmentWrite |
++                                                     vk::AccessFlagBits2::eColorAttachmentRead,
++                                                 d.range);
++        }
++        if (ds3_num_deferred) {
++            runtime.FlushBarriers(true);
++        }
++        ds3_num_deferred = 0;
++        return pipeline;
++    }
++    ds3_num_deferred = 0;
++    if (!scheduler.IsRenderingWith(state)) {
++        ++ds3_join_counts[twin ? 1 : 0];
++        state = *scheduler.OpenPass();
++    }
++    if (!twin) {
++        return pipeline;
++    }
++    // The attachment that is not the draw's: never written, never tested.
++    auto& dynamic_state = scheduler.GetDynamicState();
++    if (Ds3NoColour(pipeline->GetRenderingFormats())) {
++        dynamic_state.SetColorWriteMasks({});
++    } else {
++        dynamic_state.SetDepthTestEnabled(false);
++        dynamic_state.SetDepthBoundsTestEnabled(false);
++        dynamic_state.SetStencilTestEnabled(false);
++    }
++    dynamic_state.CommitWith(instance.IsDepthBoundsSupported(), instance.IsDynamicColorWriteMaskSupported(),
++                             instance.IsAttachmentFeedbackLoopLayoutSupported(),
++                             [&](auto&& command) { scheduler.Record(std::move(command)); });
++    return twin;
++}
++
+ void Rasterizer::Ds3AskSwapRbVariant(const GraphicsPipeline* pipeline) {
+     // DS3 port (0264): see Draw. The pipeline cache's selection state is this thread's (as for the draw's own).
+     const GraphicsPipeline* twin = pipeline_cache.GetDs3SwapRbVariant();
+@@ -4320,7 +4482,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+         return;
+     }
+     ds3_direct_allowed = ds3_direct_host != nullptr; // DS3 port (0257): DS3_DISPLAY_DIRECT, direct draws only
+-    const auto state = BeginRendering(pipeline);
++    auto state = BeginRendering(pipeline);
+     ds3_direct_allowed = false;
+     // DS3 port (0264, DS3_FRAME_FORMAT_LIST; vk_ds3_display_direct.h): the display pass draws into a frame through
+     // the frame's own channel order (B8G8R8A8): with its twin, from here on. The twin has the same stages, programs,
+@@ -4636,6 +4798,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+             pass_counts.empty_kept_open += scheduler.IsRendering() ? 1 : 0;
+         }
+     } else {
++        if (Ds3PassJoinOn()) {
++            pipeline = Ds3JoinPass(pipeline, state);
++        }
+         Ds3PrimeBeforePass(state); // DS3 port (0325, DS3_GBUF_PRIME_TEST; nothing when off)
+         NotePassBegin(state);
+         MarkPass(pipeline, state);
+@@ -4644,6 +4809,12 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+         }
+         // DS3 port (stage 2, DS3_LOAD_DONT_CARE): attachments this draw overwrites whole.
+         scheduler.SetPassOverwriteHint(OverwriteMask(pipeline, state, no_effect));
++        if (Ds3PassJoinOn() && !scheduler.IsRenderingWith(state)) {
++            const auto& formats = pipeline->GetRenderingFormats();
++            ds3_join_state = state;
++            ds3_join_color = formats.colors[0];
++            ds3_join_depth = formats.depth == formats.stencil ? formats.depth : vk::Format::eUndefined;
++        }
+         if (scheduler.BeginRendering(state, true)) {
+             // DS3 port (DS3_HOIST_SEGMENT): the pass began in a new command buffer segment, behind
+             // the one reserved for its prepass: the draw's vertex and index buffers and dynamic
+@@ -5977,6 +6148,20 @@ void Rasterizer::PrintPassStats() {
+     const auto& c = pass_counts;
+     const auto per = [&](u64 n) { return double(n) / frames; };
+     const auto& r = c.refused;
++    if (Ds3PassJoinOn()) { // bonfire
++        std::printf("Pass join (since the last line): %llu draws stayed as they are, %llu with a twin, %llu had no twin\n",
++                    (unsigned long long)ds3_join_counts[0], (unsigned long long)ds3_join_counts[1],
++                    (unsigned long long)ds3_join_counts[2]);
++        const auto& why = ds3_join_refused;
++        std::printf("Pass join refused: no open pass %llu, other size or targets %llu, pass not noted %llu, open pass "
++                    "without colour %llu, kind of draw %llu, clears %llu, other colour %llu, other depth "
++                    "%llu, nothing to add %llu\n",
++                    (unsigned long long)why[0], (unsigned long long)why[1], (unsigned long long)why[2],
++                    (unsigned long long)why[3], (unsigned long long)why[4], (unsigned long long)why[6],
++                    (unsigned long long)why[7], (unsigned long long)why[8], (unsigned long long)why[9]);
++        ds3_join_counts = {};
++        ds3_join_refused = {};
++    }
+     std::printf("Render passes (%.0f s, per frame): %.1f begun, %.1f of them the pass just ended "
+                 "begun again (%.1f after a dispatch ended it), %.1f resumed after a cut; empty "
+                 "passes avoided %.1f (%.1f kept the open pass open); dispatches in an open pass "
+@@ -8575,6 +8760,7 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
+ RenderState Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) {
+     BB_SECTION(BeginRendering);
+     ds3_direct_armed = false; // DS3 port (0257): BeginRenderingFull sets it
++    ds3_num_deferred = 0; // bonfire (DS3_PASS_JOIN): likewise
+     ds3_direct_swap_rb = false; // DS3 port (0264): likewise
+     // bbport: RenderStateMemo (see BeginMemo).
+     const bool memo_on = !BbToggle::Disabled(BbToggle::RenderStateMemo) && !FrameCapture::Active();
+@@ -8798,7 +8984,9 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
+                                 vk::AccessFlagBits2::eColorAttachmentWrite |
+                                     vk::AccessFlagBits2::eColorAttachmentRead);
+             attachment_feedback_loop = true;
+-        } else {
++        } else if (is_clear || state.num_color_attachments != 1 ||
++                   !Ds3AttachedAlready(*image, *image_view.image_view, vk::ImageLayout::eColorAttachmentOptimal, false,
++                                       desc.view_info.range)) {
+             needs_barrier |= runtime.Transit(image, vk::ImageLayout::eColorAttachmentOptimal,
+                                              vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                                              vk::AccessFlagBits2::eColorAttachmentWrite |
+@@ -8900,7 +9088,9 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
+                                     ? vk::ImageLayout::eDepthReadOnlyStencilAttachmentOptimal
+                                 : has_stencil ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                                               : vk::ImageLayout::eDepthReadOnlyOptimal;
+-        if (!reduced) needs_barrier |= runtime.Transit(&image, new_layout,
++        if (!reduced && (is_depth_clear || is_stencil_clear ||
++                         !Ds3AttachedAlready(image, *image_view.image_view, new_layout, true, desc.view_info.range)))
++            needs_barrier |= runtime.Transit(&image, new_layout,
+                                          vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                                              vk::PipelineStageFlagBits2::eLateFragmentTests,
+                                          vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index be9ab4a..6d4f877 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -328,6 +328,26 @@ private:
+     /// DS3 port (0264, DS3_FRAME_FORMAT_LIST): Draw (the thread that selects pipelines) asks the pipeline cache once
+     /// for the display pass pipeline's twin and logs what it got.
+     void Ds3AskSwapRbVariant(const GraphicsPipeline* pipeline);
++    /// bonfire (DS3_PASS_JOIN=1): Dark Souls III draws its interface in some 45 passes of 1920x1080 a frame, by turns
++    /// stencil only (masks), colour and stencil, and colour only. A tiler loads and stores the whole screen in each. A
++    /// draw whose attachments are all in the open pass stays in it: with the pipeline's twin for the attachment it does
++    /// not use (Ds3PassPad), and without the barrier of an attachment that never left the pass.
++    void Ds3AskPadVariant(const GraphicsPipeline* pipeline);
++    bool Ds3AttachedAlready(VideoCore::Image& image, vk::ImageView view, vk::ImageLayout layout, bool depth,
++                            const VideoCore::SubresourceRange& range);
++    const GraphicsPipeline* Ds3JoinPass(const GraphicsPipeline* pipeline, RenderState& state);
++    struct Ds3Deferred {
++        VideoCore::Image* image;
++        vk::ImageLayout layout;
++        bool depth;
++        VideoCore::SubresourceRange range;
++    };
++    std::array<Ds3Deferred, 2> ds3_deferred{}; ///< barriers left out because the attachment is in the open pass
++    u32 ds3_num_deferred = 0;
++    RenderState ds3_join_state{};               ///< the pass ds3_join_color and ds3_join_depth are about
++    vk::Format ds3_join_color{}, ds3_join_depth{};
++    std::array<u64, 3> ds3_join_counts{};       ///< joined as it is, with a twin, no twin
++    std::array<u64, 10> ds3_join_refused{};     ///< by reason (PrintPassStats)
+     /// bbport: a draw continuing the open render pass with the same inputs gets the same render
+     /// state (RenderStateMemo); nothing can have broken the pass in between (barriers, copies and
+     /// dispatches end it).
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index 1094f51..1115972 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -1219,6 +1219,11 @@ public:
+         return is_rendering && render_state == state;
+     }
+ 
++    /// bonfire (DS3_PASS_JOIN): the open pass's attachments, or null.
++    [[nodiscard]] const RenderState* OpenPass() const {
++        return is_rendering ? &render_state : nullptr;
++    }
++
+     /// Whether BeginRendering(state) would start a new render pass.
+     [[nodiscard]] bool WillBeginRendering(const RenderState& state) const {
+         return !(is_rendering && render_state == state);
+-- 
+2.56.1
+
