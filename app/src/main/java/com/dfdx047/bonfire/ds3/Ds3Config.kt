@@ -252,6 +252,11 @@ data class Ds3Config(
             // A fisica (Havok) presa nos nucleos lentos atrasava o quadro: a thread principal espera por ela. Solta, vale
             // qualquer nucleo: 25,6 -> 26,9 FPS no Poco X6 Pro. No RP5 (Adreno, limite na GPU) nao muda nada.
             sb.append("export BB_LITTLE_THREADS=\${BB_LITTLE_THREADS-FMOD,MOMain,Nexus}\n")
+            // O Android regula o relogio pelo tempo de quadro que o jogo informa (ADPF). A medida antiga deixava de fora a espera
+            // pelos ajudantes: ~10 ms de 33, o sistema via folga e a thread principal ficava em 2,0 GHz com teto de 2,8. Agora
+            // vai o tempo real, com meta de 60% do quadro: 27,8 -> 29,4 FPS no Poco X6 Pro, igual apos 4 minutos.
+            sb.append("export BB_ADPF_WORK=\${BB_ADPF_WORK:-pacer}\n")
+            sb.append("export BB_ADPF_TARGET_PCT=\${BB_ADPF_TARGET_PCT:-60}\n")
             // O que fica atras do cenario nao e desenhado: desenho inteiro, cada bloco do mapa (pecas grandes divididas) e cada
             // copia de um objeto repetido. No Cemiterio sao 959 de 1853 copias e 289 blocos por quadro; 21,3 -> 24,6 FPS.
             // Mais dois niveis de modelo distante (ate 1 px) e a malha de 222 mil indices desenhada 9 vezes tambem entram.

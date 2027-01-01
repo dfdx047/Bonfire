@@ -3,6 +3,19 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3 na Mali: o Android recebia um tempo de quadro errado (ADPF)
+
+- O teto de relogio do HyperOS varia com o calor (nucleo rapido 1,9 GHz quente, 2,4 a 2,8 frio), mas o jogo fazia os mesmos 27,9 FPS
+  nos dois casos: a thread principal rodava em media a 2,0 GHz mesmo com teto de 2,8.
+- A sessao ADPF do motor informava 10 ms por quadro (mediana), sem a espera pelos ajudantes, para meta de 33 ms. Com
+  `BB_ADPF_WORK=pacer` vai o tempo real. Padrao 27,57 / 27,80; tempo real 28,43 / 28,24; com meta de 75% 29,28 / 29,13.
+- Metas: 75% 29,20 / 29,22; 60% 29,53 / 29,40; 50% 29,58 / 29,26. Ficou 60%. Partida de 4 min: 29,33 FPS de media, sem queda no
+  tempo, bateria 28,9 C. O limitador do jogo da 29,8 nos menus, entao o teto pratico e esse.
+- Sem efeito, desfeito: a launcher informar a CPU por inteiro em vez de um quarto (27,58 / 28,17 contra 27,89 / 27,82).
+- App sem opcoes: 29,16 / medida antiga 27,77 / 29,37 FPS. Andando e girando a camera (32 s): 29,1 contra 28,9 FPS de media, com
+  shaders compilados na primeira rodada; em movimento a cena e mais leve e ja ficava perto do limite. Imagem sem falhas.
+- So na Mali; nao medido com a meta nova na Adreno.
+
 ## 2027-01-01 — DS3: queda rara ao entrar no mundo (causa achada, DS3_RENDER_JOIN)
 
 - "Unimplemented PM4 type 0" / "GPU library assertion failed" ao entrar no mundo: 3 registros no Poco X6 Pro em ~900 rodadas
