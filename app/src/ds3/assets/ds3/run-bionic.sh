@@ -1,4 +1,8 @@
 #!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # Bonfire (com.dfdx047.bonfire, GPL-3.0): modified copy of DS3 Recomp v0.2's run-bionic.sh (ds3-recomp, GPL-3.0, over
 # Bloodborne-Android, GPL-2.0-or-later). Changes, 2026-12-10: the runtime's programs and libraries are the app's native
 # libraries (BB_PROBE_BIN, BB_PREPARE_BIN, BB_LIB_DIR: nativeLibraryDir, where an app targeting API 29+ may execute

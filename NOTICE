@@ -1,0 +1,42 @@
+Bonfire
+Copyright (c) 2026 DFD (dfdx047)
+Repository: https://github.com/dfdx047/Bonfire
+
+Bonfire is licensed under the GNU General Public License v3.0 (GPL-3.0-only;
+see LICENSE).
+
+================================================================================
+Additional Terms under GPLv3 Section 7(b) (DFD (dfdx047) contributions only)
+================================================================================
+
+Pursuant to Section 7(b) of the GNU General Public License version 3, the
+following additional requirement applies ONLY to the code and contributions
+authored by DFD (dfdx047) in this repository:
+
+  Redistributions and modified versions must preserve reasonable legal notices
+  and author attributions for DFD (dfdx047) — including copyright/SPDX headers
+  in the source files authored by DFD (dfdx047) and the author/project
+  attribution displayed in the application's "About" ("Sobre") screen.
+
+This Section 7(b) requirement applies strictly to DFD (dfdx047)'s own original
+contributions and does NOT add restrictions to, nor alter the licenses of, any
+third-party components.
+
+================================================================================
+Third-Party Components and Credits
+================================================================================
+
+- ReXGlue SDK (Tom Clay; Android fork by iExplosiveRage) — BSD-3-Clause
+- Xenia — BSD-3-Clause (https://xenia.jp)
+- DXVK (Philip Rebohle, Joshua Ashton, et al.) — Zlib (pc/ports/dxvk_android, pc/ports/dxvk2_android)
+- AMD FidelityFX FSR 1 — MIT (pc/ports/dxvk_android/fx/ffx)
+- Khronos Vulkan Headers — Apache-2.0
+- ZeroFG — Apache-2.0 OR GPL-2.0-or-later
+- ds2-sotfs-recomp — GPL-3.0 (ported patches in src/ds2_audio_threads.cpp, src/ds2_gpu_wait.cpp, src/ds2_render_size.cpp)
+- libadrenotools (bylaws) — BSD-2-Clause
+- Mesa / Turnip Vulkan drivers — MIT
+- SDL3 — Zlib
+- AndroidX / Jetpack Compose — Apache-2.0
+- React & ReactDOM (`docs/launcher-proposal/_runtime/`) — MIT (Meta Platforms, Inc. and affiliates)
+
+No copyrighted game files from Dark Souls or Dark Souls II are included.

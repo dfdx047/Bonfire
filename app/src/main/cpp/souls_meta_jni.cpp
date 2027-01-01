@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // libsouls_meta.so: lightweight metadata library loaded by the launcher (and game overlay) to read
 // Xbox 360 XDBF achievements (XACH + localized XSTR + section 0x0002 PNG icons) from default.xex
 // without loading the full game runtime.

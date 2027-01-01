@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // Cliente do jogo para a nuvem de saves do Station-Z: conversa com o ContentProvider do app
 // (`com.stationz.cloudsaves`). Sem o app instalado, sem login ou sem plano, nada acontece e o jogo
 // segue normal. Quem decide plano, limites e conflitos é o app e o servidor.

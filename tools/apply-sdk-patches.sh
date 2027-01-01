@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # Aplica os patches do Bonfire ao SDK (external/rexglue-sdk) e ao SDL3 dele, preparados por tools/setup-sdk.sh.
 #
 # patches/sdk/0000-*.patch  = diferenca completa entre o commit fixado em tools/versions.env e o SDK da v0.6.2.

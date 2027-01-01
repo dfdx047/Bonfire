@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # A/B ao vivo de cvars com o jogo ja aberto no ponto de teste (tools/bench.sh ... com KEEP=1).
 # Para cada variante "nome:cvar=valor[;cvar=valor]": muda as cvars pelo AutoPilot, espera 5 s,
 # mede SECS segundos (padrao 30) e escreve a linha do resumo (build/lab/bench/ab.tsv).

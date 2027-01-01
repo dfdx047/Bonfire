@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 /* libbbpresent.so: the app's end of the Bionic game's frame path (tools/android/present/
  * bb_present_proto.h). Listens on a unix socket, receives AHardwareBuffers and frames from the
  * game process and shows them with an ASurfaceControl child of the SurfaceView, scaled to fit.

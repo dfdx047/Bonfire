@@ -169,6 +169,10 @@ Notas técnicas (portugués): [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md)
 - [DXVK](https://github.com/doitsujin/dxvk) (zlib): Direct3D de Dark Souls de PC sobre Vulkan.
 - AMD FidelityFX (CAS, FSR 1), ZeroFG, libadrenotools, Mesa Turnip y PanVK.
 
+## Cómo dar crédito
+
+Si haces fork, redistribuyes o reutilizas código escrito por **DFD (dfdx047)** en Bonfire, conserva [LICENSE](LICENSE), [NOTICE](NOTICE), los encabezados de copyright/SPDX en los archivos de autoría de **DFD (dfdx047)** y la atribución en la pantalla **Acerca de** (término adicional de la **Sección 7(b)** de la GPLv3 solo para la parte de DFD (dfdx047) — consulta [NOTICE](NOTICE)), acreditando a **DFD (dfdx047)** ([https://github.com/dfdx047/Bonfire](https://github.com/dfdx047/Bonfire)) junto con los proyectos de terceros.
+
 ## Licencia
 
 Bonfire se distribuye bajo la **GNU General Public License v3.0** ([LICENSE](LICENSE)). El ReXGlue SDK (BSD-3-Clause, derivado de Xenia), DXVK (zlib) y los demás componentes de terceros conservan sus propias licencias. El código adaptado de ds2-sotfs-recomp / ds3-recomp (GPL-3.0) y de gow3_android_daedalus_fork / tlou-remastered-android (GPL-2.0-or-later) se usa bajo GPL-3.0. No se incluye ningún archivo de los juegos: necesitas tu propia copia.

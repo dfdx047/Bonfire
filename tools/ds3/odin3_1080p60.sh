@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 # Configura o DS3 Recomp (com.lazaer.ds3, v0.2, APK debuggable) para 1080p60 num aparelho Adreno 8xx (medido no AYN Odin 3,
 # Adreno 830, Turnip Gen8 V39): cena 960x540 + GSR 2 até a saída 1080p, unlock de 60 FPS, os dois ganhos que o
 # ds3-recomp só liga no Adreno 7xx e a simplificação de malha (LOD gen) com personagens. Medições: reports/11.

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 """Ferramentas para os arquivos dvdbnd*.bdt/.bhd5 do Dark Souls PTDE (PC).
 
 Formato (confirmado em pc_source/dvdbnd0..3.bhd5):

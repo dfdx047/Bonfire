@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 // Decryption/decompression of a retail Xbox 360 XEX2 image into its raw PE payload
 // (used by libsouls_meta.so to read XDBF achievements metadata and PNG icons without loading the runtime).
 #pragma once
