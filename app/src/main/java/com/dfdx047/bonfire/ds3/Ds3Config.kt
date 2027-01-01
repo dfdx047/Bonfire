@@ -238,6 +238,12 @@ data class Ds3Config(
             // Modelos distantes podem juntar vertices nas emendas de textura: 15,2 -> 17,8 FPS com a mesma folga de 3 px.
             // So galhos finos ao longe somem; com 5 px a textura do chao borrava.
             sb.append("export DS3_LOD_GEN_MODE=\${DS3_LOD_GEN_MODE:-permissive}\n")
+            // A Mali processa todo o intervalo de vertices que o indice alcanca, usado ou nao: os modelos simplificados ganham
+            // vertices proprios e seguidos. Ciclos da GPU por quadro no Cemiterio: 31,6 -> 27,0 milhoes, mesma imagem.
+            sb.append("export DS3_LOD_COMPACT=\${DS3_LOD_COMPACT:-1}\n")
+            // Copias no meio de um passe vao para antes dele em vez de parti-lo: 35 -> 13 passes reabertos por quadro,
+            // 27,0 -> 25,4 milhoes de ciclos.
+            sb.append("export DS3_HOIST_SEGMENT=\${DS3_HOIST_SEGMENT:-1}\n")
         }
         if (device.lowRam) {
             // tools/ds3/mia3_lowram.sh, medido no Mi A3 (reports/12): sem o arquivo as paginas do jogo so iam para a
