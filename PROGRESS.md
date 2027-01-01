@@ -3,6 +3,16 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — v0.6.3 final
+
+- APK feito do commit `d319393`: sha256 `ade17a12bca05a6050aa1ee47fe2b4c18d41ce8c979a459d0ab4461b4d989ee6`, 231.384.737 bytes. Substitui o
+  candidato `59e17b60` citado abaixo. `verifyReleaseEngines` com 20 bibliotecas e 9 assets, `unzip -l` conferido, mesma assinatura da v0.6.2.
+- Aberto pela launcher, sem build de teste: DS1 360, DS2 e DS1 PC no RP5 e DS3 no Poco, todos ate o titulo. Saves iguais ao backup
+  (RP5 84 de 84, Poco 20 de 20). Com este APK final nao se entrou no mundo; as medidas de FPS sao dos builds anteriores da rodada.
+- A pagina de cada jogo diz a versao exata que serve. O Disco 2 do DS2 e obrigatorio; os READMEs diziam opcional.
+- Merge de `origin/main` (NOTICE, cabecalhos SPDX, credito em "Sobre").
+- Licao do adb: `input tap` dura menos que um quadro e o jogo pode nao ver; usar `input swipe x y x y 180`.
+
 ## 2027-01-01 — DS3 1.03 em PT-BR no Poco e candidato novo
 
 - 1.03 com a traducao, dentro do mundo: 29,67 / 29,53 FPS, menus, equipamento e inventario em portugues, 2 de 2 ganchos nos dois grupos.
