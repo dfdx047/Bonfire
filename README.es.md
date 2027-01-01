@@ -90,7 +90,7 @@ de mando, upscalers y generación de fotogramas.
 | GPU | Vulkan 1.1: Adreno 610+ (driver del sistema o Turnip), Mali-G57+ (Valhall). Dark Souls III pide una GPU más potente |
 | RAM | 4 GB mínimo (Mi A3), 8 GB+ recomendado |
 | Almacenamiento | ~4 GB (DS1) + ~7 GB (DS2 + DLC) + ~4 GB (DS1 de PC) + ~25 GB (DS3) libres |
-| Archivos del juego | Tus copias: DS1 de Xbox 360 (Media ID `23025213`), disco 1 de DS2 SotFS de Xbox 360 (Media ID `458B3E06`; DLC Compatibility Pack opcional), Dark Souls: Prepare to Die Edition de PC, Dark Souls III de PS4 |
+| Archivos del juego | Tus copias: DS1 de Xbox 360, disco americano Rev 1 (Media ID `23025213`); DS2 Scholar of the First Sin de Xbox 360, americano, disco 1 (Media ID `458B3E06`) y disco 2 (Compatibility Pack); Dark Souls: Prepare to Die Edition de PC, de Steam en su última actualización (la Remastered no sirve); Dark Souls III: The Fire Fades Edition de PS4, europeo, `CUSA07439` (actualización 1.03 opcional) |
 
 ## Instalación
 

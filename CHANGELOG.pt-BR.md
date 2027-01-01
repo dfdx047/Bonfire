@@ -2,9 +2,9 @@
 
 [English](CHANGELOG.md) · **Português** · [Español](CHANGELOG.es.md)
 
-## v0.6.3 (EM TESTE) — Som no Dark Souls de PC, imagem inteira no Dark Souls de Xbox 360 e mais desempenho no Mali
+## v0.6.3 (01/01/2027) — Som no Dark Souls de PC, imagem inteira no Dark Souls de Xbox 360 e mais desempenho no Mali
 
-**Download:** ainda não publicado (`versionCode 17`, Android 11+, ARM 64 bits). Instala por cima da `v0.6.2`, com os mesmos saves e jogos.
+**Download:** `Bonfire-v0.6.3.apk` (`versionCode 17`, Android 11+, ARM 64 bits). Instala por cima da `v0.6.2`, com os mesmos saves e jogos.
 
 ### Novidades
 - **Dark Souls (PC) com som:** música, ambiente, golpes e menus, com o volume do launcher e silêncio em segundo plano. O motor de som vem do trabalho de [baey825-gif](https://github.com/baey825-gif/darksouls-odin-lite) (GPL-3.0).
@@ -18,11 +18,13 @@
 - **Atualização 1.03 do Dark Souls III pela launcher:** escolha o `.PKG` da atualização em Jogos > Dark Souls III. Ela fica ao lado do jogo, sem mudar os arquivos dele, e pode ser desligada ou removida. O APK já leva o código das versões 1.00 e 1.03.
 - **Dark Souls III em português do Brasil:** textos, itens, diálogos e menus, com tradução feita para o Bonfire. O idioma se troca na página do jogo. Os arquivos do jogo não mudam.
 - **Saves de todos os jogos:** Mais > Saves exporta e importa o progresso de cada jogo, com uma pasta sua para cada um e cópia automática ao sair, se quiser. Antes de importar, os saves atuais são guardados.
-- **Dark Souls III mais rápido na Mali:** no Poco X6 Pro, a mesma cena foi de 13,7 para cerca de 29 FPS: o que fica escondido atrás do cenário não é mais desenhado, e os modelos distantes ficaram mais leves. Galhos finos muito distantes podem sumir. Ainda não chega a 30.
+- **Dark Souls III mais rápido na Mali:** no Poco X6 Pro, a mesma cena foi de 13,7 para cerca de 29 FPS: o que fica escondido atrás do cenário não é mais desenhado, e os modelos distantes ficaram mais leves. Galhos finos muito distantes podem sumir. Medido no Cemitério de Cinza; áreas mais pesadas podem ficar abaixo.
+- **Qual versão de cada jogo você precisa:** a página de cada jogo, na aba Jogos, diz a edição, a região e o código exatos da cópia que serve.
 - **Dark Souls III mais frio:** o limite de FPS baixa em degraus quando o aparelho esquenta e volta quando esfria. Há a opção de 40 FPS nas telas que a comportam.
 
 ### Correções (Issues e Comunidade)
 - **Saves e Station-Z:** o envio para a nuvem acontecia ao abrir o jogo, e não ao sair. Agora acontece ao sair.
+- **Queda rara do Dark Souls III ao entrar no mundo:** duas partes do próprio jogo podiam escrever ao mesmo tempo no mesmo bloco de comandos da GPU em aparelhos mais lentos.
 - **Instalação do Dark Souls III:** trocar de aba não cancela nem repete mais a extração; cópias de ISO e DLC cortadas no meio dão erro em vez de parecerem prontas.
 - **Dark Souls III aberto com a tela bloqueada ou em pé:** o jogo parava num retângulo estreito. Agora espera a tela.
 - **Teclado:** não cobre mais o campo de texto no Dark Souls III e no Dark Souls de PC.

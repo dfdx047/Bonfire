@@ -33,6 +33,9 @@ Third-Party Components and Credits
 - Khronos Vulkan Headers — Apache-2.0
 - ZeroFG — Apache-2.0 OR GPL-2.0-or-later
 - ds2-sotfs-recomp — GPL-3.0 (ported patches in src/ds2_audio_threads.cpp, src/ds2_gpu_wait.cpp, src/ds2_render_size.cpp)
+- darksouls-odin-lite (baey825-gif) — GPL-3.0 (sound engine of the PC Dark Souls, pc/runtime/audio, pc/runtime/ds1_fmod_host.cpp)
+- DragonBlast (dfdx047) — GPL-3.0 (vertex fetch of the Xbox 360 renderer)
+- DS3 Recomp runtime and recompiler — GPL-3.0 (patches/ds3, tools/ds3); its GPU backend derives from shadPS4 — GPL-2.0-or-later
 - libadrenotools (bylaws) — BSD-2-Clause
 - Mesa / Turnip Vulkan drivers — MIT
 - SDL3 — Zlib

@@ -53,6 +53,15 @@
 
     <!-- Jogos & Importação -->
     <string name="games_selected_label">Configurando:</string>
+    <string name="games_need_title">Versão que você precisa</string>
+    <string name="games_need_sub">O Bonfire não traz os jogos. Use a sua própria cópia, exatamente desta versão.</string>
+    <string name="games_need_ds1">Dark Souls de Xbox 360, disco americano (USA), revisão 1. Media ID: %1$s.</string>
+    <string name="games_need_ds1_note">Aceita ISO ou pasta extraída. Discos de outra região ou revisão podem não abrir; o Media ID 53830F53 não abre.</string>
+    <string name="games_need_ds2">Dark Souls II: Scholar of the First Sin de Xbox 360, americano (USA), 2 discos. Media ID do Disco 1: %1$s.</string>
+    <string name="games_need_ds2_note">O Disco 1 é o jogo. O Disco 2 (Compatibility Pack / DLC) também é necessário. A edição comum de Dark Souls II, sem Scholar of the First Sin, não serve.</string>
+    <string name="games_need_pc">Dark Souls: Prepare to Die Edition de PC, edição da Steam (AppID 211420) na última atualização.</string>
+    <string name="games_need_pc_note">Não servem: a Remastered, a versão antiga com Games for Windows Live e o DARKSOULS.exe ainda com a proteção da Steam. Aceita a pasta DATA ou um .ZIP; .7z e .rar precisam ser extraídos antes.</string>
+    <string name="games_need_pc_sha">SHA-1 do DARKSOULS.exe testado: %1$s</string>
     <string name="games_status_title">Arquivos do jogo (%1$s)</string>
     <string name="games_status_sub">Cada jogo tem sua própria pasta, configurações e saves independentes.</string>
     <string name="games_status_installed">Arquivos verificados e prontos</string>

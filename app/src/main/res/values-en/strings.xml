@@ -49,6 +49,15 @@
     <string name="settings_saved_note">All options are saved automatically to the selected game\'s .toml file.</string>
 
     <string name="games_selected_label">Configuring:</string>
+    <string name="games_need_title">Version you need</string>
+    <string name="games_need_sub">Bonfire does not include the games. Use your own copy, of exactly this version.</string>
+    <string name="games_need_ds1">Dark Souls for Xbox 360, American disc (USA), revision 1. Media ID: %1$s.</string>
+    <string name="games_need_ds1_note">Takes an ISO or an extracted folder. Discs from another region or revision may not start; Media ID 53830F53 does not start.</string>
+    <string name="games_need_ds2">Dark Souls II: Scholar of the First Sin for Xbox 360, American (USA), 2 discs. Disc 1 Media ID: %1$s.</string>
+    <string name="games_need_ds2_note">Disc 1 is the game. Disc 2 (Compatibility Pack / DLC) is needed too. The regular Dark Souls II, without Scholar of the First Sin, does not work.</string>
+    <string name="games_need_pc">Dark Souls: Prepare to Die Edition for PC, Steam edition (AppID 211420) on its last update.</string>
+    <string name="games_need_pc_note">These do not work: the Remastered, the old Games for Windows Live version, and a DARKSOULS.exe that still has the Steam protection. Takes the DATA folder or a .ZIP; extract .7z and .rar files first.</string>
+    <string name="games_need_pc_sha">SHA-1 of the tested DARKSOULS.exe: %1$s</string>
     <string name="games_status_title">Game files (%1$s)</string>
     <string name="games_status_sub">Each game keeps its own directory, settings and save data.</string>
     <string name="games_status_installed">Files verified and ready</string>

@@ -2,9 +2,9 @@
 
 **English** · [Português](CHANGELOG.pt-BR.md) · [Español](CHANGELOG.es.md)
 
-## v0.6.3 (IN TESTING) — Sound in the PC Dark Souls, full image in the Xbox 360 Dark Souls, and more speed on Mali
+## v0.6.3 (2027-01-01) — Sound in the PC Dark Souls, full image in the Xbox 360 Dark Souls, and more speed on Mali
 
-**Download:** not published yet (`versionCode 17`, Android 11+, 64-bit ARM). Installs over `v0.6.2` and keeps your saves and games.
+**Download:** `Bonfire-v0.6.3.apk` (`versionCode 17`, Android 11+, 64-bit ARM). Installs over `v0.6.2` and keeps your saves and games.
 
 ### New
 - **Dark Souls (PC) has sound:** music, ambience, hits and menus, with the launcher's volume and silence in the background. The sound engine comes from the work of [baey825-gif](https://github.com/baey825-gif/darksouls-odin-lite) (GPL-3.0).
@@ -18,11 +18,13 @@
 - **Dark Souls III 1.03 update from the launcher:** pick the update `.PKG` in Games > Dark Souls III. It sits next to the game without changing its files, and can be turned off or removed. The APK ships the code for versions 1.00 and 1.03.
 - **Dark Souls III in Brazilian Portuguese:** texts, items, dialogue and menus, translated for Bonfire. Change the language on the game's page. The game files stay untouched.
 - **Saves for every game:** More > Saves exports and imports each game's progress, with a folder of yours for each one and an optional automatic copy when you leave. Current saves are backed up before an import.
-- **Faster Dark Souls III on Mali:** on the Poco X6 Pro the same scene went from 13.7 to about 29 FPS: scenery hidden behind other scenery is no longer drawn, and distant models are lighter. Thin branches far away may disappear. It does not reach 30 yet.
+- **Faster Dark Souls III on Mali:** on the Poco X6 Pro the same scene went from 13.7 to about 29 FPS: scenery hidden behind other scenery is no longer drawn, and distant models are lighter. Thin branches far away may disappear. Measured at the Cemetery of Ash; heavier areas may run lower.
+- **Which version of each game you need:** each game page, in the Games tab, gives the exact edition, region and code of the copy that works.
 - **Cooler Dark Souls III:** the FPS limit steps down when the device gets hot and comes back when it cools. There is a 40 FPS option on screens that support it.
 
 ### Fixes (Issues and Community)
 - **Saves and Station-Z:** the cloud upload ran when a game was opened, not when it was closed. It now runs on exit.
+- **Rare Dark Souls III crash when entering the world:** on slower devices two parts of the game itself could write to the same GPU command block at once.
 - **Installing Dark Souls III:** switching tabs no longer cancels or repeats the extraction; ISO and DLC copies cut short now fail instead of looking finished.
 - **Dark Souls III opened with the screen locked or upright:** the game stopped in a narrow rectangle. It now waits for the screen.
 - **Keyboard:** no longer covers the text field in Dark Souls III and the PC Dark Souls.

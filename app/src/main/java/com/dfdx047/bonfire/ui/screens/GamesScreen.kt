@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Verified
@@ -99,6 +100,22 @@ fun GamesScreen(vm: LauncherViewModel) {
                 selected = game,
                 onSelect = vm::selectGame,
             )
+        }
+
+        SectionCard(stringResource(R.string.games_need_title), Icons.Filled.Info, subtitle = stringResource(R.string.games_need_sub)) {
+            val (need, note) = when (game) {
+                SoulsGame.DS1_PC -> stringResource(R.string.games_need_pc) to stringResource(R.string.games_need_pc_note)
+                SoulsGame.DS2 -> stringResource(R.string.games_need_ds2, game.supportedMediaIdHex ?: "?") to stringResource(R.string.games_need_ds2_note)
+                else -> stringResource(R.string.games_need_ds1, game.supportedMediaIdHex ?: "?") to stringResource(R.string.games_need_ds1_note)
+            }
+            Text(need, style = MaterialTheme.typography.bodyLarge)
+            Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (game.isPc) {
+                Text(
+                    stringResource(R.string.games_need_pc_sha, game.knownXexSha1 ?: "?"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         SectionCard(stringResource(R.string.games_status_title, game.displayName), Icons.Filled.Album) {

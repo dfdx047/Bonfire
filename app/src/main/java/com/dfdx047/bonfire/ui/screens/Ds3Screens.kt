@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terrain
@@ -291,6 +292,26 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
             if (Ds3PkgExtractor.isToolPresent(ctx)) StatusLine(tr("Extrator de .PKG PS4 + AOT embutidos", "PS4 .PKG extractor + AOT bundled"), Level.OK)
         }
 
+        SectionCard(tr("Versão que você precisa", "Version you need"), Icons.Filled.Info, subtitle = tr(
+            "O Bonfire não traz os jogos. Use a sua própria cópia, exatamente desta versão.",
+            "Bonfire does not include the games. Use your own copy, of exactly this version.",
+        )) {
+            Text(
+                tr(
+                    "Dark Souls III: The Fire Fades Edition de PS4, edição europeia, código CUSA07439, versão 1.00.",
+                    "Dark Souls III: The Fire Fades Edition for PS4, European edition, code CUSA07439, version 1.00.",
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                tr(
+                    "A atualização 1.03 do mesmo código é opcional. Aceita .PKG (fPKG) ou pasta já extraída. Outras edições, como CUSA03388 e CUSA03365, não foram testadas e podem não abrir.",
+                    "Update 1.03 for the same code is optional. Takes a .PKG (fPKG) or an extracted folder. Other editions, such as CUSA03388 and CUSA03365, are untested and may not start.",
+                ),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         SectionCard(tr("1. Jogo (arquivo .PKG ou pasta)", "1. Game (.PKG file or folder)"), Icons.Filled.Album, subtitle = tr(
             "Selecione o .PKG do Dark Souls III (PS4 fPKG: jogo base, atualização 1.03 ou DLC) para extrair direto no Bonfire, ou escolha uma pasta já extraída (com eboot.bin, sce_sys/ e dvdroot_ps4/). A atualização fica ao lado do jogo, sem mudar os arquivos dele.",
             "Select the Dark Souls III .PKG (PS4 fPKG: base game, update 1.03 or DLC) to extract directly inside Bonfire, or choose an already extracted folder (with eboot.bin, sce_sys/ and dvdroot_ps4/). The update sits next to the game and does not change its files.",
@@ -352,6 +373,12 @@ fun Ds3GamesScreen(vm: LauncherViewModel) {
                     else -> chk.problem ?: "?"
                 }
                 StatusLine(txt, if (chk.ok && chk.problem == null) Level.OK else if (chk.ok) Level.WARN else Level.ERROR)
+                if (chk.ok && chk.titleId != null && chk.titleId != com.dfdx047.bonfire.data.SoulsGame.DS3.titleIdHex) {
+                    StatusLine(tr(
+                        "O Bonfire foi feito para o CUSA07439 (europeu). Esta cópia é ${chk.titleId}: não foi testada e pode não abrir.",
+                        "Bonfire was made for CUSA07439 (European). This copy is ${chk.titleId}: it is untested and may not start.",
+                    ), Level.WARN)
+                }
                 if (chk.ok && chk.version != null && aot?.match == Ds3Runtime.AotMatch.MISSING) {
                     StatusLine(tr(
                         "Este dump é da versão ${chk.version}. O Bonfire roda as versões $versions.",
