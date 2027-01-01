@@ -63,8 +63,8 @@ elif [ "${BONFIRE_REQUIRE_MALI_LAYER:-0}" = "1" ]; then
     exit 1
 fi
 # Codigo nativo AOT do DS3 (libbbaot.so + libbbaot.json): empacotado direto no APK (obrigatorio em Release).
-# Usa por padrao aot-v80 (ARMv8.0-A universal, compativel com todos os SoCs ARM64).
-aot_dir=${BONFIRE_DS3_AOT_DIR:-$root/build/lab/ds3/aot-v80}
+# Gerado por tools/ds3/build_aot.sh (ARMv8.0-A universal, compativel com todos os SoCs ARM64).
+aot_dir=${BONFIRE_DS3_AOT_DIR:-$root/build/lab/ds3/aot100-r1}
 assets_out=${ASSETS_OUT:-$root/app/build/generated/ds3-assets}/ds3
 rm -rf "$assets_out"
 mkdir -p "$assets_out"
@@ -81,7 +81,7 @@ elif [ "${BONFIRE_REQUIRE_DS3_AOT:-0}" = "1" ]; then
     exit 1
 fi
 # O mesmo para o eboot.bin da atualizacao 1.03 (tools/ds3/version_map.py e port_aot_data.py fazem as entradas dela).
-aot103_dir=${BONFIRE_DS3_AOT103_DIR:-$root/build/lab/ds3/aot103-v80/aot}
+aot103_dir=${BONFIRE_DS3_AOT103_DIR:-$root/build/lab/ds3/aot103-r1}
 if [ "$aot103_dir" != off ] && [ -f "$aot103_dir/libbbaot.so" ] && [ -f "$aot103_dir/libbbaot.json" ]; then
     cp "$aot103_dir/libbbaot.so" "$out/libbbaot103.so"
     cp "$aot103_dir/libbbaot.json" "$assets_out/libbbaot103.json"

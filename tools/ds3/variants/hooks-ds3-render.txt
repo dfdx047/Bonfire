@@ -1,0 +1,7 @@
+# Bonfire (GPL-3.0): pontos de gancho da espera pela thread de desenho (DS3_RENDER_JOIN, src/probe.c do runtime). Enderecos da
+# imagem do CUSA07439 1.00; nada do jogo aqui. port_aot_data.py leva para a 1.03.
+# 212fad3: a GXRenderThread vai pegar o trabalho, `mov rdi,[rbx+0x20]`: rbx e o objeto dela, +0x20 o trabalho (0 = parada).
+# 2386a57: a thread principal vai limpar as tres superficies de um efeito novo no contexto imediato, sem trava.
+
+hook 212fad3 4 snap
+hook 2386a57 4 snap

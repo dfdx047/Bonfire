@@ -3,6 +3,21 @@
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
 
+## 2027-01-01 — DS3: queda rara ao entrar no mundo (causa achada, DS3_RENDER_JOIN)
+
+- "Unimplemented PM4 type 0" / "GPU library assertion failed" ao entrar no mundo: 3 registros no Poco X6 Pro em ~900 rodadas
+  (`build/lab/ds3/queda_pm4/`). Depois de soltar a fisica vieram 2 em ~22 rodadas e nenhuma nas 40 seguintes: nao da para dizer
+  que ficou mais frequente.
+- Causa: corrida do proprio jogo. Na entrada a thread principal cria um efeito com tres superficies (+0x2386710) e as limpa pelo
+  contexto imediato, sem trava, com a GXRenderThread ainda gravando o quadro anterior no mesmo buffer de comandos.
+- A suspeita antiga (ordem de memoria do x86) estava errada: com `--tso=full` a corrida continua e custa ~2,4 FPS. Descartado.
+- Correcao: dois ganchos no codigo recompilado (`tools/ds3/variants/hooks-ds3-render.txt`) e a principal espera a de desenho parar,
+  250 ms no maximo. `DS3_RENDER_JOIN=0` desliga. Nas 15 primeiras entradas a espera agiu em 13 (1 a 14 ms), sem estourar o limite.
+- Prova (8 entradas com medidor de laboratorio): a de desenho parada em todas quando a limpeza comeca (a espera agiu em 6) e o
+  trabalho seguinte dela so 30 a 397 ms depois. Nenhuma queda em 23 entradas, o que sozinho nao provaria nada numa queda tao rara.
+- As duas bibliotecas do jogo saem agora de `tools/ds3/build_aot.sh 100|103 SAIDA`. A 1.03 de 2026-12-31 tinha sido gerada em -O1
+  (modo jogador do bb-recomp) por descuido; a 1.00 era -O2. As duas novas sao -O2. Nada disso foi publicado.
+
 ## 2027-01-01 — DS3 na Mali: escritas so esperam os pixels que as leem (DS3_FRAGMENT_READS)
 
 - O trabalho adiantado (copias e compute) esperava todos os pixels do quadro. Agora as leituras dos shaders de pixel sao
@@ -11,6 +26,8 @@
 - App sem opcoes, tudo junto: 27,67 / 28,03 / 27,74 FPS; com a configuracao do dia anterior, 24,13. Quadro 2712x1220 antes,
   1080p ampliado pela tela agora.
 - Teto sem GPU na mesma serie: 27,68 FPS. O limite agora e a CPU: mais ganho de GPU nao aparece nessa cena.
+- Ajudantes de desenho (GXWorker) soltos dos nucleos rapidos: 28,30 / 28,08, so a principal presa: 28,00 / 27,93, padrao:
+  28,21 / 28,17 FPS. Sem efeito, descartado.
 
 ## 2027-01-01 — DS3 na Mali: fisica fora dos nucleos lentos
 

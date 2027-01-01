@@ -1,0 +1,112 @@
+From c546d86819b4763c881376bd3f47dc37e821c5f6 Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 08:27:13 +0000
+Subject: [PATCH 11/12] bonfire: a thread principal espera a de desenho ao
+ criar efeitos (DS3_RENDER_JOIN)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gpu/shim/bbgpu.cpp        |  3 +++
+ src/probe.c               | 44 +++++++++++++++++++++++++++++++++++++++
+ src/runtime_ds3_version.c |  2 ++
+ 3 files changed, 49 insertions(+)
+
+diff --git a/gpu/shim/bbgpu.cpp b/gpu/shim/bbgpu.cpp
+index 5cdad0a..d078901 100644
+--- a/gpu/shim/bbgpu.cpp
++++ b/gpu/shim/bbgpu.cpp
+@@ -440,6 +440,9 @@ extern "C" int bbgpu_handle_fault(void* ucontext, void* address) {
+ extern "C" void bbgpu_patch_image(unsigned char* image, uint64_t size) {
+     // DS3 port: the image for BB_TRACE_RES's guest return addresses (every game; it patches nothing).
+     BbResTrace::SetImage(image, size);
++#if !defined(__x86_64__)
++    BbGnmHooks::PatchImage(image, size); // bonfire: the same for the driver-write records (it patches nothing here)
++#endif
+     // bbport: hooks and patches at offsets of Bloodborne 1.09's executable: for that game only (the runtime's
+     // choice, src/runtime_game.c; 1 is RUNTIME_GAME_BLOODBORNE). Another game runs without them.
+     if (runtime_game() != 1) {
+diff --git a/src/probe.c b/src/probe.c
+index 7bc53f7..3a09232 100644
+--- a/src/probe.c
++++ b/src/probe.c
+@@ -1975,6 +1975,49 @@ static int ds3_join_audit(uint64_t image_size) {
+     }
+     return 1;
+ }
++/* bonfire: DS3_RENDER_JOIN (default on; 0 turns it off). At the entry of the world the game's main thread makes an effect with three
++ * surfaces and clears them through the immediate context, which has no lock, while the game's render thread (GXRenderThread) may still
++ * record the frame before into the same command buffer: two writers, a broken packet, and the GPU library stopped the game
++ * ("Unimplemented PM4 type 0", 3 of ~900 starts on the Poco X6 Pro). On a faster renderer the thread is idle by then. Two hooks: the
++ * render thread's loop gives its object ([+0x20] is the job it has, 0 when idle), and the main thread waits there for 0 before it
++ * clears, 250 ms at most ( a job that waits for the main thread itself goes on as before). */
++static uint64_t ds3_render_object;
++static void ds3_render_loop_hook(GuestRegs *regs) {
++    __atomic_store_n(&ds3_render_object, regs->gpr[GUEST_RBX], __ATOMIC_RELEASE);
++}
++static void ds3_render_join_hook(GuestRegs *regs) {
++    (void)regs;
++    const uint64_t object = __atomic_load_n(&ds3_render_object, __ATOMIC_ACQUIRE);
++    if (!object) return;
++    const volatile uint64_t *job = (const volatile uint64_t *)(uintptr_t)(object + 0x20);
++    const uint64_t start = ds3_nap_mono_ns();
++    uint64_t now = start;
++    while (__atomic_load_n(job, __ATOMIC_ACQUIRE) && now - start < 250000000u) {
++        const struct timespec nap = {0, 50000};
++        nanosleep(&nap, NULL);
++        now = ds3_nap_mono_ns();
++    }
++    static _Atomic unsigned said;
++    if (now != start && said++ < 20)
++        printf("CPU: render join: the main thread waited %.2f ms for the render thread%s\n", (double)(now - start) / 1e6,
++               __atomic_load_n(job, __ATOMIC_ACQUIRE) ? " (still busy: gone on)" : "");
++}
++static void ds3_render_join(uint64_t image_size) {
++    const char *env = getenv("DS3_RENDER_JOIN");
++    if (env && !strcmp(env, "0")) { printf("CPU: render join off (DS3_RENDER_JOIN=0)\n"); return; }
++    static const struct { uint32_t at; unsigned char code[4]; GuestHook hook; } sites[] = {
++        {0x212fad3u, {0x48,0x8b,0x7b,0x20}, ds3_render_loop_hook}, /* mov rdi,[rbx+0x20] */
++        {0x2386a57u, {0x49,0x8b,0x45,0x00}, ds3_render_join_hook}, /* mov rax,[r13] */
++    };
++    int set = 0;
++    for (size_t i = 0; i < 2; ++i) {
++        const uint32_t at = ds3_at(sites[i].at);
++        if (image_size < (uint64_t)at + 4 || memcmp(image + at, sites[i].code, 4) || !guest_cpu_hook((uintptr_t)image + at, 4, sites[i].hook)) break;
++        ++set;
++    }
++    printf("CPU: render join %s (DS3_RENDER_JOIN: the main thread waits for the render thread before it clears a new effect's surfaces; "
++           "%d of 2 sites hooked)\n", set == 2 ? "on" : "off: another build of the game, or a library without tools/ds3/variants/hooks-ds3-render.txt", set);
++}
+ static void ds3_spin_yield(uint64_t image_size) {
+     if (ds3_join_audit(image_size)) return; /* DS3 port (0425) */
+     const char *nap = getenv("BB_SPIN_NAP"); /* DS3 port (0363) */
+@@ -2373,6 +2416,7 @@ int main(int argc, char **argv) {
+     if (runtime_game() == RUNTIME_GAME_DS3) ds3_quality(size); /* DS3 port (0201): DS3_Q_* and DS3_DOF_BYTE */
+     if (runtime_game() == RUNTIME_GAME_DS3) ds3_ctrl_live(size); /* DS3 port (0190): the CTRL menu's detail choices, live */
+     if (runtime_game() == RUNTIME_GAME_DS3) ds3_spin_yield(size); /* DS3 port (0242): BB_SPIN_YIELD */
++    if (runtime_game() == RUNTIME_GAME_DS3) ds3_render_join(size); /* bonfire: DS3_RENDER_JOIN */
+ #endif
+     if (!cpu_only) {
+         bbgpu_patch_image(image, size); /* Bloodborne's hooks and patches only (bbgpu.cpp) */
+diff --git a/src/runtime_ds3_version.c b/src/runtime_ds3_version.c
+index 436169a..1d225fd 100644
+--- a/src/runtime_ds3_version.c
++++ b/src/runtime_ds3_version.c
+@@ -21,6 +21,7 @@ static const struct { uint32_t v100, v103; } table[] = { /* sorted by the first
+     {0x17fef1e, 0x18047be},
+     {0x210f237, 0x2115687},
+     {0x210f4a0, 0x21158f0},
++    {0x212fad3, 0x2135f23},
+     {0x21331cd, 0x213961d},
+     {0x2133200, 0x2139650},
+     {0x22687f0, 0x226ede0},
+@@ -29,6 +30,7 @@ static const struct { uint32_t v100, v103; } table[] = { /* sorted by the first
+     {0x231f140, 0x2325730},
+     {0x2371d89, 0x2378489},
+     {0x2373bb1, 0x237a2b1},
++    {0x2386a57, 0x238d157},
+     {0x4014a80, 0x401a0c0},
+     {0x403c7a0, 0x4041e10},
+     {0x4071880, 0x4077000},
+-- 
+2.56.1
+

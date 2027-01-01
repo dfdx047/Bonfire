@@ -47,10 +47,10 @@ val ds2Sources = rootProject.file("generated/ds2/sources.cmake")
 val ds1PcSources = rootProject.file("pc/generated/dfd_gen_table.cpp")
 val ds3Runtime = rootProject.file("external/ds3_src/bb-full/out/bionic/bin/bb-probe")
 val ds3MaliLayer = rootProject.file("build/lab/ds3/mali/layer/libVkLayer_bonfire_mali.so")
-val ds3AotDir = rootProject.file((project.findProperty("ds.ds3AotDir") as String?) ?: "build/lab/ds3/aot-v80")
+val ds3AotDir = rootProject.file((project.findProperty("ds.ds3AotDir") as String?) ?: "build/lab/ds3/aot100-r1")
 val ds3AotSo = File(ds3AotDir, "libbbaot.so")
 val ds3AotJson = File(ds3AotDir, "libbbaot.json")
-val ds3Aot103Dir = rootProject.file((project.findProperty("ds.ds3Aot103Dir") as String?) ?: "build/lab/ds3/aot103-v80/aot")
+val ds3Aot103Dir = rootProject.file((project.findProperty("ds.ds3Aot103Dir") as String?) ?: "build/lab/ds3/aot103-r1")
 
 val buildDs1 = !uiOnly && (project.findProperty("ds.buildDs1") as String?) != "false" && ds1Sources.isFile
 // Em Release, todos os motores (DS1, DS2, DS1 PC + DXVK e DS3 + Mali layer) sao obrigatorios por padrao.
