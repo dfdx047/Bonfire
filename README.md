@@ -79,7 +79,10 @@ upscalers and frame generation.
   (fp16 pixel shaders, R11G11B10 render targets, MSAA 2x → 1x, Mali driver quirks).
 - **Sound in every game**, with the launcher's volume and silence in the background.
 - **Dynamic resolution (DRS)** in the Xbox 360 games and heat control in Dark Souls III.
-- **Protected saves**: backup and restore, a short history for Dark Souls on PC and optional sync.
+- **Dark Souls III in Brazilian Portuguese**, switched on the game's page, and the **1.03 update** installed from the launcher (`.PKG`).
+- **Saves for all four games**: export and import, with a folder of yours for each game, an automatic copy when you leave, a short history for
+  Dark Souls on PC and optional sync.
+- **The right version of each game**: the **Games** tab gives the edition, region and code of the copy that works.
 
 ## Requirements
 
@@ -116,9 +119,13 @@ column was measured on the same bench.
 | Xiaomi Mi A3 (Adreno 610) | Dark Souls (Xbox 360), 360p | 19.6 | **30** (1) |
 | | Dark Souls II (Xbox 360), 360p | 19.9 | **22–24** |
 | | Dark Souls (PC) | 5.9 | **11.7** |
+| Poco X6 Pro (Mali-G615) | Dark Souls III, 360p | (2) | **29–30** |
 
 (1) Normal game speed, with 15 new images per second: the others are in-betweens the game itself makes when the GPU cannot keep up.
-Heavier areas can run below these numbers. Dark Souls III was not measured in this round; it needs a stronger GPU than those of the Mi A3 and the RG Cube.
+Heavier areas can run below these numbers.
+
+(2) No comparable v0.6.2 measurement in this scene. Measured at the Cemetery of Ash, with the preset the launcher picks for Mali. Dark Souls III needs
+a stronger GPU than those of the Mi A3 and the RG Cube.
 
 ## Roadmap
 
@@ -136,8 +143,11 @@ Heavier areas can run below these numbers. Dark Souls III was not measured in th
 - [x] Dark Souls: Prepare to Die Edition (PC) and Dark Souls III (PS4) in the same app.
 - [x] New version notice with the notes in 3 languages and APK download.
 - [x] Dark Souls on PC with sound.
+- [x] Dark Souls III: 1.03 update from the launcher, Brazilian Portuguese, and close to 30 FPS on the Poco X6 Pro.
+- [x] Saves export and import for all four games.
 
 **Next**
+- [ ] Dark Souls III: measure more areas than the Cemetery of Ash and fix the flat water in the light preset.
 - [ ] **Native Direct3D renderer** for the Xbox 360 DS1 and DS2, without emulating the console's GPU (being studied).
 - [ ] **DS2 720p60 on upper-mid phones** (Poco X6 Pro class): further reduce draw-call / deferred-lighting GPU and CPU cost.
 - [ ] Fix the cut left side at DS2 1440p and the small leftovers (green bar at DS1 360p, dark edge at DS1 720p).

@@ -80,7 +80,10 @@ de mando, upscalers y generación de fotogramas.
   Mali (pixel shaders en fp16, render targets R11G11B10, MSAA 2x → 1x, correcciones de driver).
 - **Sonido en todos los juegos**, con el volumen del launcher y silencio en segundo plano.
 - **Resolución dinámica (DRS)** en los juegos de Xbox 360 y control de calor en Dark Souls III.
-- **Partidas protegidas**: copia y restauración, historial corto en Dark Souls de PC y sincronización opcional.
+- **Dark Souls III en portugués de Brasil**, con el cambio de idioma en la página del juego, y **actualización 1.03** instalada desde el launcher (`.PKG`).
+- **Partidas de los cuatro juegos**: exportar e importar, con una carpeta tuya para cada juego, copia automática al salir, historial corto en
+  Dark Souls de PC y sincronización opcional.
+- **La versión correcta de cada juego**: la pestaña **Juegos** indica la edición, la región y el código de la copia que sirve.
 
 ## Requisitos
 
@@ -117,9 +120,13 @@ columna v0.6.2 se midió en el mismo banco de pruebas.
 | Xiaomi Mi A3 (Adreno 610) | Dark Souls (Xbox 360), 360p | 19,6 | **30** (1) |
 | | Dark Souls II (Xbox 360), 360p | 19,9 | **22–24** |
 | | Dark Souls (PC) | 5,9 | **11,7** |
+| Poco X6 Pro (Mali-G615) | Dark Souls III, 360p | (2) | **29–30** |
 
 (1) Velocidad normal del juego, con 15 imágenes nuevas por segundo: las demás son intermedias, hechas por el propio juego cuando la GPU
-no alcanza. Las zonas más pesadas pueden quedar por debajo de estos números. Dark Souls III no se midió en esta ronda; pide una GPU más potente que las del Mi A3 y la RG Cube.
+no alcanza. Las zonas más pesadas pueden quedar por debajo de estos números.
+
+(2) Sin medida comparable de la v0.6.2 en esta escena. Medido en el Cementerio de Ceniza, con el perfil que el launcher elige para Mali. Dark Souls III
+pide una GPU más potente que las del Mi A3 y la RG Cube.
 
 ## Hoja de ruta
 
@@ -137,8 +144,11 @@ no alcanza. Las zonas más pesadas pueden quedar por debajo de estos números. D
 - [x] Dark Souls: Prepare to Die Edition (PC) y Dark Souls III (PS4) en la misma app.
 - [x] Aviso de versión nueva con las notas en 3 idiomas y descarga del APK.
 - [x] Dark Souls de PC con sonido.
+- [x] Dark Souls III: actualización 1.03 desde el launcher, portugués de Brasil y cerca de 30 FPS en el Poco X6 Pro.
+- [x] Exportar e importar partidas de los cuatro juegos.
 
 **Siguiente**
+- [ ] Dark Souls III: medir más zonas además del Cementerio de Ceniza y corregir el agua plana en el perfil ligero.
 - [ ] **Renderizador nativo de Direct3D** en DS1 y DS2 de Xbox 360, sin emular la GPU de la consola (en estudio).
 - [ ] **DS2 a 720p60 en móviles de gama media-alta** (clase Poco X6 Pro): reducir aún más el coste de draw calls / iluminación diferida en GPU y CPU.
 - [ ] Corregir el lado izquierdo cortado en DS2 a 1440p y los detalles restantes (barra verde en DS1 a 360p, borde oscuro en DS1 a 720p).
