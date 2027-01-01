@@ -244,6 +244,18 @@ data class Ds3Config(
             // Copias no meio de um passe vao para antes dele em vez de parti-lo: 35 -> 13 passes reabertos por quadro,
             // 27,0 -> 25,4 milhoes de ciclos.
             sb.append("export DS3_HOIST_SEGMENT=\${DS3_HOIST_SEGMENT:-1}\n")
+            // O que fica atras do cenario nao e desenhado: desenho inteiro, cada bloco do mapa (pecas grandes divididas) e cada
+            // copia de um objeto repetido. No Cemiterio sao 959 de 1853 copias e 289 blocos por quadro; 21,3 -> 24,6 FPS.
+            // Mais dois niveis de modelo distante (ate 1 px) e a malha de 222 mil indices desenhada 9 vezes tambem entram.
+            // Pede ~360 MB para as malhas, entao nao vale em aparelho com pouca memoria.
+            if (!device.lowRam) {
+                sb.append("export DS3_LOD_GEN_LEVELS=\${DS3_LOD_GEN_LEVELS:-5}\n")
+                sb.append("export DS3_LOD_CHUNKS=\${DS3_LOD_CHUNKS:-9000}\n")
+                sb.append("export DS3_LOD_GEN_MORE=\${DS3_LOD_GEN_MORE:-1}\n")
+                if (lodGenMb == "auto") sb.append("export DS3_LOD_GEN_MB=\${DS3_LOD_GEN_MB:-500}\n")
+                sb.append("export DS3_HIDDEN_SKIP=\${DS3_HIDDEN_SKIP:-1}\n")
+                sb.append("export DS3_HIDDEN_PARTS=\${DS3_HIDDEN_PARTS:-1}\n")
+            }
         }
         if (device.lowRam) {
             // tools/ds3/mia3_lowram.sh, medido no Mi A3 (reports/12): sem o arquivo as paginas do jogo so iam para a

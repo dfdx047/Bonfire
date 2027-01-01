@@ -1,0 +1,886 @@
+From 84446940170e8876db3a88cdb660a5bd56ba1eb2 Mon Sep 17 00:00:00 2001
+From: dfdx047 <58916837+dfdx047@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:33:26 +0000
+Subject: [PATCH] bonfire: partes escondidas, blocos do mapa e mais niveis de
+ modelo (desligados)
+
+DS3_LOD_CHUNKS: pecas grandes do mapa em blocos, cada um com seus niveis e fora da vista quando for o caso.
+DS3_LOD_GEN_LEVELS: ate 5 niveis; os novos respeitam as normais e so entram ate 1 pixel de erro.
+DS3_LOD_GEN_MORE: niveis tambem para vs 99bab602 (222.756 indices x 9 instancias).
+DS3_HIDDEN_PARTS: o teste do DS3_HIDDEN_SKIP por bloco e por instancia.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../renderer_vulkan/vk_ds3_lod_gen.cpp        | 313 +++++++++++++++++-
+ .../renderer_vulkan/vk_ds3_lod_gen.h          |  55 ++-
+ .../renderer_vulkan/vk_rasterizer.cpp         | 162 ++++++++-
+ .../renderer_vulkan/vk_rasterizer.h           |   3 +-
+ 4 files changed, 507 insertions(+), 26 deletions(-)
+
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp
+index 6b2e970..8a9d590 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.cpp
+@@ -45,7 +45,16 @@ u64 NowNs() {
+ }
+ 
+ /// Each level's target error, relative to the mesh's extent (0.5, 2 and 8 pixels when it spans 1000).
+-constexpr std::array<float, Ds3LodGen::MaxLevels> LevelErrors{1.0f / 2000.0f, 1.0f / 500.0f, 1.0f / 125.0f};
++constexpr std::array<float, Ds3LodGen::MaxLevels> LevelErrors{1.0f / 2000.0f, 1.0f / 500.0f, 1.0f / 125.0f,
++                                                                1.0f / 40.0f, 1.0f / 14.0f};
++/// bonfire: DS3_LOD_GEN_LEVELS (read once): 3 by default; 4 and 5 add the last two, drawn under the same pixel bound.
++u32 LevelsMade() noexcept {
++    static const u32 levels = [] {
++        const char* env = std::getenv("DS3_LOD_GEN_LEVELS");
++        return env ? u32(std::clamp(std::atoi(env), 1, int(Ds3LodGen::MaxLevels))) : 3u;
++    }();
++    return levels;
++}
+ /// An attribute error that costs as much as the level's whole geometric error: the normal, a UV (1/2048 a unit).
+ constexpr float NormalError = 0.05f;
+ constexpr float UvError = 1.0f / 1024.0f;
+@@ -53,6 +62,9 @@ constexpr float UvError = 1.0f / 1024.0f;
+ constexpr float WeightError = 0.05f;
+ /// A level is kept with at most this share of the last kept level's indices.
+ constexpr float KeepShare = 0.85f;
++/// bonfire: DS3_LOD_GEN_LEVELS' coarser levels within this error: within 3 pixels the far gravestones of the Cemetery
++/// (30 pixels of a 640 pixel wide scene) lost their edges.
++constexpr double CoarsePixels = 1.0;
+ constexpr u32 MaxVertices = 1u << 21;
+ constexpr u32 MaxQueued = 64; // 0222: pointers only
+ constexpr u32 IdleFrames = 1800;  ///< not drawn for this long: freed (an area unloaded)
+@@ -838,6 +850,13 @@ Ds3LodGen::Ds3LodGen(const Instance& instance_, Scheduler& scheduler_, Mode mode
+                     compact ? "each level and the original with its own vertex records, in the order they are used"
+                             : "NOT ON: it needs DS3_LOD_GEN=1 and no cluster cull");
+     }
++    // bonfire: DS3_LOD_CHUNKS=N: map pieces of 2 N indices or more in blocks of about N (at most MaxChunks).
++    if (const char* env = std::getenv("DS3_LOD_CHUNKS"); env && std::atoi(env) > 0) {
++        chunk_indices = compact ? u32(std::clamp(std::atoi(env), 900, 1 << 20)) : 0u;
++        std::printf("LOD gen: DS3_LOD_CHUNKS=%s: %s\n", env,
++                    chunk_indices ? "large map pieces in blocks, each at its own level, none outside the view"
++                                  : "NOT ON: it needs DS3_LOD_COMPACT=1");
++    }
+     // 0271: DS3_LOD_EVICT_PROTECT=1 (off by default; it changes every shader's eviction: its own A/B).
+     if (const char* env = std::getenv("DS3_LOD_EVICT_PROTECT"); env && env[0] == '1') {
+         evict_protect = true;
+@@ -910,7 +929,7 @@ Ds3LodGen::~Ds3LodGen() {
+ u32 Ds3LodGen::LevelRecipe() const noexcept {
+     // DS3 port (0417): every setting and constant Build's result depends on; another value starts a new level file.
+     // Bump Version when Build, BuildClusters or AppendClusters change what they make.
+-    constexpr u32 Version = 1;
++    const u32 Version = LevelsMade() > 3 ? 2 : 1; // bonfire: 2: the coarser levels weigh the normals
+     struct {
+         u32 version, simplify, cluster, cluster_gpu, level_cull, max_levels, cluster_vertices, cluster_triangles,
+             attribute_count, meshopt_version;
+@@ -927,7 +946,7 @@ u32 Ds3LodGen::LevelRecipe() const noexcept {
+     r.attribute_count = AttributeCount;
+     r.meshopt_version = MESHOPTIMIZER_VERSION;
+     for (u32 k = 0; k < MaxLevels; ++k) {
+-        r.errors[k] = LevelErrors[k];
++        r.errors[k] = k < LevelsMade() ? LevelErrors[k] : 0.0f;
+     }
+     r.normal = NormalError;
+     r.uv = UvError;
+@@ -1015,6 +1034,7 @@ void Ds3LodGen::Worker() {
+                 }
+                 if (compact) {
+                     Compact(work, result); // bonfire
++                    MakeChunks(work, result);
+                 }
+             }
+         }
+@@ -1112,7 +1132,9 @@ u32 Ds3LodGen::Read(const Job& job, Work& w, Result& r) {
+         std::memcpy(w.records.data(), reinterpret_cast<const void*>(r.vertex_begin), r.vertex_end - r.vertex_begin);
+         read += r.vertex_end - r.vertex_begin;
+     }
+-    if (simplify != Simplify::Permissive) {
++    // bonfire: the coarser levels (DS3_LOD_GEN_LEVELS) weigh the normals in every mode: by positions alone the hard
++    // edges of a gravestone took their neighbours' normals and its faces were lit as if they were round.
++    if (simplify != Simplify::Permissive || (LevelsMade() > 3 && !s.bone_address)) {
+         const auto normals = range(s.normal_address, s.normal_stride, 4);
+         const auto uvs = range(s.uv_address, s.uv_stride, 8);
+         w.has[0] = s.normal_address && !UnmappedSince(job.epoch, normals.first, normals.second);
+@@ -1236,6 +1258,145 @@ void Ds3LodGen::Compact(const Work& job, Result& out) const {
+     out.rejected = NoReason;
+ }
+ 
++void Ds3LodGen::MakeChunks(const Work& job, Result& out) const {
++    const size_t total = job.indices.size();
++    if (chunk_indices == 0 || !job.map_piece || job.skinned || !out.compact || simplify != Simplify::Permissive ||
++        total < size_t(chunk_indices) * 2) {
++        return;
++    }
++    u32 depth = 0;
++    while ((1u << (depth + 1)) <= MaxChunks && (total >> depth) > chunk_indices) {
++        ++depth;
++    }
++    // The triangles split at the median of their centres along the longest side, `depth` times.
++    const u32 tris = u32(total / 3);
++    const auto at = [&](u32 t, u32 corner, u32 axis) {
++        return job.positions[size_t(job.indices[size_t(t) * 3 + corner]) * 3 + axis];
++    };
++    std::vector<u32> order(tris);
++    for (u32 t = 0; t < tris; ++t) {
++        order[t] = t;
++    }
++    std::vector<std::pair<u32, u32>> parts{{0u, tris}};
++    for (u32 d = 0; d < depth; ++d) {
++        std::vector<std::pair<u32, u32>> next;
++        for (const auto& [from, to] : parts) {
++            std::array<float, 3> lo, hi;
++            lo.fill(std::numeric_limits<float>::max());
++            hi.fill(-std::numeric_limits<float>::max());
++            const auto centre = [&](u32 t, u32 a) { return at(t, 0, a) + at(t, 1, a) + at(t, 2, a); };
++            for (u32 i = from; i < to; ++i) {
++                for (u32 a = 0; a < 3; ++a) {
++                    lo[a] = std::min(lo[a], centre(order[i], a));
++                    hi[a] = std::max(hi[a], centre(order[i], a));
++                }
++            }
++            u32 axis = 0;
++            for (u32 a = 1; a < 3; ++a) {
++                axis = hi[a] - lo[a] > hi[axis] - lo[axis] ? a : axis;
++            }
++            const u32 mid = from + (to - from) / 2;
++            std::nth_element(order.begin() + from, order.begin() + mid, order.begin() + to, [&](u32 x, u32 y) {
++                const float cx = centre(x, axis), cy = centre(y, axis);
++                return cx != cy ? cx < cy : x < y;
++            });
++            next.push_back({from, mid});
++            next.push_back({mid, to});
++        }
++        parts = std::move(next);
++    }
++    std::vector<u32> remap(job.vertices, ~0u);
++    std::vector<Result::ChunkWork> chunks;
++    bool fits = true;
++    for (const auto& [from, to] : parts) {
++        if (from == to) {
++            continue;
++        }
++        auto& chunk = chunks.emplace_back();
++        std::sort(order.begin() + from, order.begin() + to); // the game's order of triangles
++        // The block's vertices numbered from 0: `back` the mesh's number.
++        std::vector<u32> indices, back;
++        std::vector<float> positions;
++        indices.reserve(size_t(to - from) * 3);
++        chunk.low.fill(std::numeric_limits<float>::max());
++        chunk.high.fill(-std::numeric_limits<float>::max());
++        for (u32 i = from; i < to; ++i) {
++            for (u32 c = 0; c < 3; ++c) {
++                const u32 v = job.indices[size_t(order[i]) * 3 + c];
++                if (remap[v] == ~0u) {
++                    remap[v] = u32(back.size());
++                    back.push_back(v);
++                    for (u32 a = 0; a < 3; ++a) {
++                        const float x = job.positions[size_t(v) * 3 + a];
++                        positions.push_back(x);
++                        chunk.low[a] = std::min(chunk.low[a], x);
++                        chunk.high[a] = std::max(chunk.high[a], x);
++                    }
++                }
++                indices.push_back(remap[v]);
++            }
++        }
++        for (const u32 v : back) {
++            remap[v] = ~0u;
++        }
++        const auto pack = [&](const u32* list, size_t count, Result::Packed& to_pack) {
++            std::vector<u32> ordered(count), number(back.size(), ~0u), used;
++            meshopt_optimizeVertexCache(ordered.data(), list, count, back.size());
++            to_pack.indices.resize(count);
++            for (size_t i = 0; i < count; ++i) {
++                u32& n = number[ordered[i]];
++                if (n == ~0u) {
++                    n = u32(used.size());
++                    used.push_back(back[ordered[i]]);
++                }
++                to_pack.indices[i] = n;
++            }
++            to_pack.vertices.resize(used.size() * job.stride);
++            for (size_t v = 0; v < used.size(); ++v) {
++                std::memcpy(&to_pack.vertices[v * job.stride], &job.records[size_t(used[v]) * job.stride], job.stride);
++            }
++            fits &= used.size() < 0xffff;
++        };
++        pack(indices.data(), indices.size(), chunk.packed[0]);
++        const float scale = meshopt_simplifyScale(positions.data(), back.size(), 12);
++        if (!(scale > 0.0f) || !std::isfinite(scale)) {
++            continue;
++        }
++        std::vector<u32> dst(indices.size());
++        size_t last = indices.size();
++        for (u32 k = 0; k < 4; ++k) {
++            float error = 0.0f;
++            // The block's edges against its neighbours are open borders of its own list: locked with the piece's.
++            constexpr unsigned Options = meshopt_SimplifyLockBorder | meshopt_SimplifyPermissive;
++            size_t count = 0;
++            if (k < 3) {
++                count = meshopt_simplify(dst.data(), indices.data(), indices.size(), positions.data(), back.size(), 12,
++                                         0, LevelErrors[k], Options, &error);
++            } else if (job.has[0]) { // as Build's coarser levels: the normal weighs as much as the surface
++                std::vector<float> normals(back.size() * 3);
++                for (size_t v = 0; v < back.size(); ++v) {
++                    std::memcpy(&normals[v * 3], &job.attributes[size_t(back[v]) * AttributeCount], 12);
++                }
++                const float w = LevelErrors[k] / NormalError;
++                const std::array<float, 3> weights{w, w, w};
++                count = meshopt_simplifyWithAttributes(dst.data(), indices.data(), indices.size(), positions.data(),
++                                                       back.size(), 12, normals.data(), 12, weights.data(), 3, nullptr,
++                                                       0, LevelErrors[k], Options, &error);
++            }
++            if (count < 3 || double(count) > double(last) * KeepShare) {
++                continue;
++            }
++            ++chunk.num_levels;
++            chunk.errors[chunk.num_levels] = error * scale;
++            pack(dst.data(), count, chunk.packed[chunk.num_levels]);
++            last = count;
++        }
++    }
++    out.fits16 &= fits;
++    out.packed[0] = {};
++    out.chunks = std::move(chunks);
++}
++
+ void Ds3LodGen::Build(const Work& job, Result& out) const {
+     out.vertices = job.vertices;
+     // The vertices the indices use, packed (meshoptimizer measures the extent of all it is given).
+@@ -1353,14 +1514,17 @@ void Ds3LodGen::Build(const Work& job, Result& out) const {
+     out.level_clusters = level_clusters;
+     out.level_first[0] = 0;
+     out.level_count[0] = u32(out.clusters.size());
+-    for (u32 k = 0; k < MaxLevels; ++k) {
++    // bonfire: a character keeps the first three: its shape matters more than its share of the triangles.
++    const u32 levels_made = job.skinned ? std::min(LevelsMade(), 3u) : LevelsMade();
++    for (u32 k = 0; k < levels_made; ++k) {
+         const float target = LevelErrors[k];
+         float error = 0.0f;
+         size_t count = 0;
+-        if (attributes) {
++        const bool coarse = simplify == Simplify::Permissive && !job.skinned; // bonfire: the normal alone, from k 3 on
++        if (attributes && (!coarse || k >= 3)) {
+             // An error of NormalError in the normal or UvError in a UV costs as much as the level's geometric error.
+             const float wn = job.has[0] ? target / NormalError : 0.0f;
+-            const float wu = job.has[1] ? target / UvError : 0.0f;
++            const float wu = job.has[1] && !coarse ? target / UvError : 0.0f;
+             const float ww = target / WeightError; // 0221
+             const std::array<float, AttributeCount + 4> weights{wn, wn, wn, wu, wu, wu, wu, ww, ww, ww, ww};
+             count = meshopt_simplifyWithAttributes(dst.data(), indices.data(), indices.size(), positions.data(), used,
+@@ -1374,6 +1538,9 @@ void Ds3LodGen::Build(const Work& job, Result& out) const {
+         if (count < 3 || double(count) > double(last) * KeepShare) {
+             continue;
+         }
++        if (k >= 3) {
++            out.coarse_from = std::min(out.coarse_from, out.num_levels); // bonfire
++        }
+         auto& level = out.levels[out.num_levels];
+         level.resize(count);
+         std::fill(seen.begin(), seen.end(), u8(0));
+@@ -1684,6 +1851,20 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+             offsets[k - 1] = packed_indices[k];
+         }
+     }
++    std::vector<Mesh::Chunk> chunks(r.chunks.size()); // bonfire: the blocks, the same way
++    for (size_t c = 0; c < chunks.size(); ++c) {
++        const auto& from = r.chunks[c];
++        chunks[c].low = from.low;
++        chunks[c].high = from.high;
++        chunks[c].num_levels = from.num_levels;
++        chunks[c].levels = {};
++        for (u32 k = 0; k <= from.num_levels; ++k) {
++            const auto& packed = from.packed[k];
++            const u64 indices_at = bytes + ((packed.vertices.size() + 3) & ~size_t(3));
++            chunks[c].levels[k] = {u32(packed.indices.size()), 0, from.errors[k], indices_at, bytes};
++            bytes = (indices_at + u64(packed.indices.size()) * index_bytes + 15) & ~u64(15);
++        }
++    }
+     u64 order_offset = 0, records_offset = 0;
+     if (gpu_clusters) {
+         order_offset = bytes;
+@@ -1732,16 +1913,26 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+     }
+     // Written before the submission that first reads it (a queue submission makes host writes visible).
+     auto* mapped = static_cast<u8*>(info.pMappedData);
+-    for (u32 k = 0; r.compact && k <= r.num_levels; ++k) { // bonfire
+-        const auto& packed = r.packed[k];
+-        std::memcpy(mapped + packed_vertices[k], packed.vertices.data(), packed.vertices.size());
++    const auto write_packed = [&](const Result::Packed& packed, u64 vertices_at, u64 indices_at) { // bonfire
++        if (packed.indices.empty()) {
++            return;
++        }
++        std::memcpy(mapped + vertices_at, packed.vertices.data(), packed.vertices.size());
+         if (r.fits16) {
+-            auto* out = reinterpret_cast<u16*>(mapped + packed_indices[k]);
++            auto* out = reinterpret_cast<u16*>(mapped + indices_at);
+             for (size_t i = 0; i < packed.indices.size(); ++i) {
+                 out[i] = u16(packed.indices[i]);
+             }
+         } else {
+-            std::memcpy(mapped + packed_indices[k], packed.indices.data(), packed.indices.size() * sizeof(u32));
++            std::memcpy(mapped + indices_at, packed.indices.data(), packed.indices.size() * sizeof(u32));
++        }
++    };
++    for (u32 k = 0; r.compact && k <= r.num_levels; ++k) {
++        write_packed(r.packed[k], packed_vertices[k], packed_indices[k]);
++    }
++    for (size_t c = 0; c < chunks.size(); ++c) {
++        for (u32 k = 0; k <= chunks[c].num_levels; ++k) {
++            write_packed(r.chunks[c].packed[k], chunks[c].levels[k].vertices, chunks[c].levels[k].offset);
+         }
+     }
+     for (u32 k = 0; k < r.num_levels && !level_clusters && !r.compact; ++k) { // 0317: in the cluster order below
+@@ -1833,6 +2024,8 @@ void Ds3LodGen::Install(Result& r, u32 at) {
+         e.mesh.levels[k] = {counts[k], r.distinct_levels[k], r.errors[k], offsets[k], packed_vertices[k + 1]};
+     }
+     e.mesh.compact = r.compact; // bonfire
++    e.mesh.coarse_from = r.coarse_from;
++    e.mesh.chunks = std::move(chunks);
+     if (r.compact) {
+         e.mesh.original = {u32(r.packed[0].indices.size()), r.distinct, 0.0f, packed_indices[0], packed_vertices[0]};
+     }
+@@ -2076,6 +2269,7 @@ void Ds3LodGen::Forget(const Source& s) {
+ 
+ u32 Ds3LodGen::Pick(const Mesh& mesh, std::span<const std::array<double, 3>> c, const std::array<float, 3>& camera,
+                     const std::array<float, 16>& clip, float xscale, float yscale, float px) const {
++    picked_size = std::numeric_limits<double>::infinity();
+     if (c.size() != 8 || mesh.num_levels == 0) {
+         return 0; // several boxes (matrices) or none: the original
+     }
+@@ -2096,6 +2290,7 @@ u32 Ds3LodGen::Pick(const Mesh& mesh, std::span<const std::array<double, 3>> c,
+ u32 Ds3LodGen::PickPoints(const Mesh& mesh, std::span<const std::array<double, 3>> c, double s,
+                           const std::array<float, 3>& camera, const std::array<float, 16>& clip, float xscale,
+                           float yscale, float px) const {
++    picked_size = std::numeric_limits<double>::infinity();
+     if (mesh.num_levels == 0 || c.empty() || !(s > 0.0) || !std::isfinite(s)) {
+         return 0;
+     }
+@@ -2117,13 +2312,88 @@ u32 Ds3LodGen::PickPoints(const Mesh& mesh, std::span<const std::array<double, 3
+     const double per_unit =
+         s * std::max(std::abs(double(xscale)) * (rx + rw), std::abs(double(yscale)) * (ry + rw)) / w_near;
+     for (u32 k = mesh.num_levels; k >= 1; --k) {
+-        if (per_unit * double(mesh.levels[k - 1].error) <= double(px)) {
++        if (k == mesh.num_levels) {
++            picked_size = per_unit * double(std::max({mesh.extent[0], mesh.extent[1], mesh.extent[2]})); // bonfire
++        }
++        const double most = k > mesh.coarse_from ? std::min(double(px), CoarsePixels) : double(px);
++        if (per_unit * double(mesh.levels[k - 1].error) <= most) {
+             return k;
+         }
+     }
+     return 0;
+ }
+ 
++u32 Ds3LodGen::PickChunks(const Mesh& mesh, const std::array<float, 12>* m, const std::array<float, 3>& camera,
++                          const std::array<float, 16>& clip, float xscale, float yscale, float px,
++                          std::array<ChunkPick, MaxChunks>& out,
++                          const std::function<bool(std::span<const std::array<double, 3>>)>* hidden) const {
++    u32 n = 0;
++    if (!m) {
++        for (u32 i = 0; i < mesh.chunks.size() && n < MaxChunks; ++i) {
++            out[n++] = {i, 0};
++        }
++        return n;
++    }
++    const auto& o = *m;
++    double s = 0.0;
++    for (u32 a = 0; a < 3; ++a) {
++        s = std::max(s, std::sqrt(double(o[a]) * o[a] + double(o[4 + a]) * o[4 + a] + double(o[8 + a]) * o[8 + a]));
++    }
++    const auto length = [&](u32 row) {
++        return std::sqrt(double(clip[row]) * clip[row] + double(clip[row + 1]) * clip[row + 1] +
++                         double(clip[row + 2]) * clip[row + 2]);
++    };
++    const double rw = length(12);
++    const double per_w = s * std::max(std::abs(double(xscale)) * (length(0) + rw),
++                                      std::abs(double(yscale)) * (length(4) + rw));
++    u32 fewest = 0;
++    for (u32 i = 0; i < mesh.chunks.size() && n < MaxChunks; ++i) {
++        const auto& chunk = mesh.chunks[i];
++        const auto last = [&](const Mesh::Chunk& c) { return c.levels[c.num_levels].count; };
++        fewest = last(chunk) < last(mesh.chunks[fewest]) ? i : fewest;
++        std::array<u32, 5> outside{}; // corners beyond the left, right, bottom, top and eye planes
++        double w_near = std::numeric_limits<double>::infinity();
++        std::array<std::array<double, 3>, 8> world;
++        for (u32 c = 0; c < 8; ++c) {
++            const double x = c & 1 ? chunk.high[0] : chunk.low[0], y = c & 2 ? chunk.high[1] : chunk.low[1],
++                         z = c & 4 ? chunk.high[2] : chunk.low[2];
++            std::array<double, 3> p;
++            for (u32 a = 0; a < 3; ++a) {
++                world[c][a] = o[a * 4] * x + o[a * 4 + 1] * y + o[a * 4 + 2] * z + o[a * 4 + 3];
++                p[a] = world[c][a] - camera[a];
++            }
++            const auto row = [&](u32 r) {
++                return clip[r] * p[0] + clip[r + 1] * p[1] + clip[r + 2] * p[2] + clip[r + 3];
++            };
++            const double cx = row(0), cy = row(4), w = row(12);
++            const double margin = 0.02 * std::abs(w) + 0.05; // for float's error and the levels' moved surfaces
++            outside[0] += cx < -w - margin;
++            outside[1] += cx > w + margin;
++            outside[2] += cy < -w - margin;
++            outside[3] += cy > w + margin;
++            outside[4] += w < -0.05;
++            w_near = std::min(w_near, w);
++        }
++        if (std::find(outside.begin(), outside.end(), 8u) != outside.end() || (hidden && (*hidden)(world))) {
++            continue;
++        }
++        u32 level = 0;
++        if (w_near > NearW && std::isfinite(per_w)) {
++            for (u32 k = chunk.num_levels; k >= 1; --k) {
++                if (per_w / w_near * double(chunk.levels[k].error) <= double(px)) {
++                    level = k;
++                    break;
++                }
++            }
++        }
++        out[n++] = {i, level};
++    }
++    if (n == 0) { // the piece as a whole was in view for the game: its cheapest block keeps the draw a draw
++        out[n++] = {fewest, mesh.chunks[fewest].num_levels};
++    }
++    return n;
++}
++
+ void Ds3LodGen::NoteDraw(u64 indices_before, u64 indices_after, u64 invocations_before, u64 invocations_after,
+                          u32 instances_swapped, u32 runs, u64 ns, bool timed) noexcept {
+     ++window.draws;
+@@ -2262,6 +2532,23 @@ void Ds3LodGen::PrintLine(u32 at) {
+         double(cpu) / 1e6, static_cast<unsigned long long>(totals.worker_meshes), double(totals.worker_ns) / 1e6,
+         double(totals.worker_max_ns) / 1e6, double(window.read_bytes) / double(1 << 20),
+         double(window.read_ns) / 1e6);
++    if (chunk_indices) {
++        std::printf("LOD gen: blocks (DS3_LOD_CHUNKS=%u): a frame %.1f map pieces, %.1f of their %.1f blocks drawn, M "
++                    "indices %.3f -> %.3f\n",
++                    chunk_indices, per_frame(window.chunked), per_frame(window.chunks_drawn), per_frame(window.chunks),
++                    per_frame(window.chunk_before) / 1e6, per_frame(window.chunk_after) / 1e6);
++    }
++    // bonfire: where the drawn indices are, by the mesh's size on screen.
++    for (u32 kind = 0; kind < 2; ++kind) {
++        char text[256];
++        int n = 0;
++        for (u32 b = 0; b < SizeBuckets && n < int(sizeof(text)); ++b) {
++            n += std::snprintf(text + n, sizeof(text) - size_t(n), " %s%u:%.3f", b + 1 < SizeBuckets ? "<" : ">=",
++                               b + 1 < SizeBuckets ? 8u << b : 8u << (b - 1), per_frame(window.by_size[kind][b]) / 1e6);
++        }
++        std::printf("LOD gen: %u levels; M indices drawn a frame by size on screen (px), %s:%s\n", LevelsMade(),
++                    kind ? "map pieces" : "objects", text);
++    }
+     // DS3 port (0317): the parts of a draw's CPU time (the same one-in-16 sample), and the levels' clusters.
+     if (window.part_draws != 0) {
+         const auto us = [&](Part p) { return double(window.part_ns[u32(p)]) / double(window.part_draws) / 1e3; };
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h
+index 6f634c7..fcfcff1 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_ds3_lod_gen.h
+@@ -145,7 +145,8 @@ public:
+         return ClusterMode() != 0;
+     }
+ 
+-    static constexpr u32 MaxLevels = 3;
++    /// bonfire: 3 as made so far; DS3_LOD_GEN_LEVELS=4|5 adds 1/40 and 1/14 of the extent (objects far away).
++    static constexpr u32 MaxLevels = 5;
+     static constexpr u32 MaxRuns = 8;
+     static constexpr u32 NoReason = ~0u;
+ 
+@@ -238,6 +239,20 @@ public:
+         /// `buffer`, in the order its triangles use them: the draw binds them in the game's stream's place.
+         bool compact = false;
+         Level original{};
++        u32 coarse_from = MaxLevels; ///< bonfire: levels[coarse_from..] are DS3_LOD_GEN_LEVELS' (see CoarsePixels)
++        /// bonfire (DS3_LOD_CHUNKS): a large map piece in blocks, each with the original's triangles ([0]) and its own
++        /// levels, packed as above; the blocks' borders keep every vertex, so neighbours at different levels meet.
++        /// With blocks `original` is not kept: all blocks at level 0 are the original.
++        struct Chunk {
++            std::array<float, 3> low, high; ///< object space
++            std::array<Level, MaxLevels + 1> levels;
++            u32 num_levels;
++        };
++        std::vector<Chunk> chunks;
++    };
++    static constexpr u32 MaxChunks = 16;
++    struct ChunkPick {
++        u32 chunk, level;
+     };
+ 
+     /// Every draw first, with BbStats' frame number: a new frame installs the worker's meshes, frees what is due and
+@@ -256,6 +271,13 @@ public:
+     [[nodiscard]] u32 PickPoints(const Mesh& mesh, std::span<const std::array<double, 3>> points, double s,
+                                  const std::array<float, 3>& camera, const std::array<float, 16>& clip, float xscale,
+                                  float yscale, float px) const;
++    /// bonfire (DS3_LOD_CHUNKS): the blocks to draw and their levels (0: the block's original): one wholly outside a
++    /// side of the view is left out, and one `hidden` (DS3_HIDDEN_PARTS; its world-space corners; null: none). `m`: the
++    /// object-to-world rows, null: unknown (every block, whole). Never empty.
++    u32 PickChunks(const Mesh& mesh, const std::array<float, 12>* m, const std::array<float, 3>& camera,
++                   const std::array<float, 16>& clip, float xscale, float yscale, float px,
++                   std::array<ChunkPick, MaxChunks>& out,
++                   const std::function<bool(std::span<const std::array<double, 3>>)>* hidden = nullptr) const;
+     /// 0221: the CTRL menu's live choices (ctrl-live.state) and the character switches.
+     /// bonfire: DS3_LOD_COMPACT=1 (never with the cluster cull, whose indices are the game's).
+     [[nodiscard]] bool CompactOn() const noexcept {
+@@ -290,6 +312,22 @@ public:
+     /// DS3 port (0253): `timed` false: `ns` was not taken (DS3_PERDRAW_CLOCKS times one draw in 16).
+     void NoteDraw(u64 indices_before, u64 indices_after, u64 invocations_before, u64 invocations_after,
+                   u32 instances_swapped, u32 runs, u64 ns, bool timed = true) noexcept;
++    /// bonfire: the indices one Pick's choice draws, by the mesh's size on screen (the last Pick's).
++    void NoteSize(bool map_piece, u64 indices) noexcept {
++        u32 b = 0;
++        for (double edge = 8.0; b + 1 < SizeBuckets && picked_size >= edge; edge *= 2.0) {
++            ++b;
++        }
++        window.by_size[map_piece ? 1 : 0][b] += indices;
++    }
++    void NoteChunks(u32 blocks, u32 drawn, u64 before, u64 after) noexcept { // bonfire: DS3_LOD_CHUNKS
++        ++window.chunked;
++        window.chunks += blocks;
++        window.chunks_drawn += drawn;
++        window.chunk_before += before;
++        window.chunk_after += after;
++    }
++    static constexpr u32 SizeBuckets = 9; ///< < 8, 16, 32, 64, 128, 256, 512, 1024 pixels, more
+     /// DS3 port (0253): whether to time this draw for the "CPU x us a draw" statistic.
+     [[nodiscard]] bool TimeDraw(bool sampled) noexcept {
+         return !sampled || (++time_tick & 15) == 0;
+@@ -475,6 +513,14 @@ private:
+         };
+         bool compact = false;
+         std::array<Packed, MaxLevels + 1> packed;
++        u32 coarse_from = MaxLevels;
++        struct ChunkWork {
++            std::array<float, 3> low, high;
++            std::array<Packed, MaxLevels + 1> packed;
++            std::array<float, MaxLevels + 1> errors{};
++            u32 num_levels = 0;
++        };
++        std::vector<ChunkWork> chunks; ///< DS3_LOD_CHUNKS
+     };
+     static constexpr u32 AttributeCount = 7; ///< normal x y z, UV 0 u v, UV 1 u v
+ 
+@@ -487,6 +533,8 @@ private:
+     /// bonfire (DS3_LOD_COMPACT=1): the original's and each level's triangles in vertex cache order, each with its own
+     /// copy of the vertex records it uses in first-use order (out.packed). The same triangles and attributes.
+     void Compact(const Work& work, Result& out) const;
++    /// bonfire (DS3_LOD_CHUNKS): a large map piece's blocks, after Compact.
++    void MakeChunks(const Work& work, Result& out) const;
+     /// 0223: the meshlets of the packed mesh (`indices` into `positions`, `used` vertices) into out.clusters. 0226:
+     /// and with the GPU cull their triangles in cluster order into out.cluster_order (`back`: a packed vertex's
+     /// number relative to `vmin`).
+@@ -556,6 +604,7 @@ private:
+     } cluster_window;
+ 
+     bool compact = false; ///< bonfire: DS3_LOD_COMPACT
++    u32 chunk_indices = 0; ///< bonfire: DS3_LOD_CHUNKS, the indices a block aims at (0: no blocks)
+     std::unordered_map<Key, Binding, KeyHash> bindings;
+     std::unordered_map<u64, MeshEntry> meshes;
+     std::unique_ptr<MemoEntry[]> memo; ///< 0265: only with DS3_CULL_MEMO=1
+@@ -600,10 +649,14 @@ private:
+         u64 read_ns = 0, read_bytes = 0, reads = 0;
+         std::array<u64, 10> rejected_by{};
+     } totals;
++    mutable double picked_size = 0.0; ///< bonfire: pixels, the last Pick's mesh
+     struct Window {
+         u32 first_frame = 0;
+         u64 draws = 0, swapped = 0, instances_swapped = 0, multi_run = 0;
+         u64 indices_before = 0, indices_after = 0, invocations_before = 0, invocations_after = 0;
++        std::array<std::array<u64, SizeBuckets>, 2> by_size{};
++        u64 chunked = 0, chunks = 0, chunks_drawn = 0, chunk_before = 0, chunk_after = 0; ///< bonfire: NoteChunks
++        ///< bonfire: NoteSize (objects, map pieces)
+         u64 ns = 0;
+         u64 timed_draws = 0; ///< DS3 port (0253): the draws of `ns`
+         std::array<u64, u32(Part::Count)> part_ns{}; ///< 0317: NoteParts
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index cf27e3b..53adc73 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -3836,6 +3836,17 @@ void Rasterizer::RecordCullProxy(const GraphicsPipeline* pipeline, CullDraw& cul
+     }
+ }
+ 
++/// bonfire: DS3_LOD_GEN_MORE=1: vs 99bab602 (the 222,756-index mesh the Cemetery of Ash draws as 9 instances in one
++/// draw, 2 M indices a frame, all of them in view) gets generated levels as vs fd44ce67 does: its position path and
++/// buffers are the same (0269), and Ds3MoreLayout pins its layout at every draw. Not with the cluster cull covering it.
++static bool Ds3LodMore(u64 vs) {
++    static const bool on = [] {
++        const char* env = std::getenv("DS3_LOD_GEN_MORE");
++        return env && env[0] == '1';
++    }();
++    return on && vs == 0x99bab602ull && Ds3ClusterCull::MoreShader(vs) == 0;
++}
++
+ CullResult::Status Rasterizer::Ds3InstanceInputs(const GraphicsPipeline* pipeline,
+                                                  const PreparedDraw* prepared, u32 index_offset,
+                                                  u32 first_instance, u32 instances,
+@@ -3857,7 +3868,8 @@ CullResult::Status Rasterizer::Ds3InstanceInputs(const GraphicsPipeline* pipelin
+     }
+     // 0270: vs 99bab602 only while the switch covers it (its number 1), its layout pinned (Ds3MoreLayout).
+     const bool more = vs.pgm_hash != 0xfd44ce67ull;
+-    if (more && (Ds3ClusterCull::MoreShader(vs.pgm_hash) != 1 || !Ds3MoreLayout(vs, *fetch, 1))) {
++    if (more && ((Ds3ClusterCull::MoreShader(vs.pgm_hash) != 1 && !Ds3LodMore(vs.pgm_hash)) ||
++                 !Ds3MoreLayout(vs, *fetch, 1))) {
+         return CullResult::NotDecoded;
+     }
+     const auto readable = [&](VAddr address, u64 bytes) {
+@@ -4232,6 +4244,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     }
+     // DS3 port (0220, DS3_LOD_GEN; vk_ds3_lod_gen.h): a new frame installs the worker's levels; no plan yet.
+     ds3_lod_num_runs = 0;
++    ds3_lod_partial = false;
+     if (ds3_lod) {
+         ds3_lod->BeginDraw(BbStats::frame_number.load(std::memory_order_relaxed));
+     }
+@@ -4437,7 +4450,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     // (every re-emit below reads index_bind; the draw's own is put back after the draw). Runs of instances at
+     // several levels keep the draw's own here and bind each run's list as they draw (below).
+     const auto ds3_lod_own = index_bind;
+-    const bool ds3_lod_swap = is_indexed && ds3_lod_num_runs == 1 && ds3_lod_runs[0].buffer;
++    const bool ds3_lod_swap = is_indexed && ds3_lod_num_runs == 1 && ds3_lod_runs[0].buffer && !ds3_lod_partial;
+     if (ds3_lod_swap) {
+         index_bind = {ds3_lod_runs[0].buffer, ds3_lod_runs[0].offset, ds3_lod_runs[0].type};
+         if (ds3_lod_runs[0].compact) { // bonfire: its own vertex records (the binds are resolved again every draw)
+@@ -4716,7 +4729,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+             cmdbuf.bindIndexBuffer(own.handle, own.offset, own.type);
+             occ.End(cmdbuf);
+         });
+-    } else if (game_draw && is_indexed && ds3_lod_num_runs > 1) {
++    } else if (game_draw && is_indexed && (ds3_lod_num_runs > 1 || ds3_lod_partial)) {
+         // DS3 port (0220, DS3_LOD_GEN=1): an instanced draw as runs of its instances in their order, each with its
+         // level's index list (a null buffer: the draw's own), the draw's own bound again after them.
+         const OcclusionStatsDraw occ{state, regs}; // DS3 port: BB_OCCLUSION_STATS
+@@ -4868,6 +4881,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+         std::tie(index_bind.handle, index_bind.offset) = buffer_cache.LiveArena(index_bind.handle, index_bind.offset);
+     }
+     ds3_lod_num_runs = 0;
++    ds3_lod_partial = false;
+     ds3_depth1080_view = false; // 0212: its viewport and scissor are set (UpdateDynamicState above)
+     if (!empty_draw) {
+         // DS3 port: BB_GPU_PROFILE_ALL (a DS3_FRUSTUM_SKIP draw as a skipped one; 0262: one our FXAA replaced too).
+@@ -11505,7 +11519,7 @@ bool Rasterizer::Ds3HiddenDraw(const GraphicsPipeline* pipeline, const PreparedD
+         return false;
+     }
+     const bool map_piece = vs.pgm_hash == 0x612549bcull;
+-    if ((!map_piece && vs.pgm_hash != 0xfd44ce67ull) || !is_indexed) {
++    if ((!map_piece && vs.pgm_hash != 0xfd44ce67ull && !Ds3LodMore(vs.pgm_hash)) || !is_indexed) {
+         hidden.NoteUntested(Untested::NotDecoded, vs.pgm_hash, vertices);
+         return false;
+     }
+@@ -11885,6 +11899,59 @@ bool Rasterizer::Ds3FoliageIndirect(const GraphicsPipeline* pipeline) {
+     return false;
+ }
+ 
++namespace {
++
++/// bonfire: DS3_HIDDEN_PARTS=1, with DS3_HIDDEN_SKIP=1 and DS3_LOD_GEN=1: the same test for each block of a map piece
++/// (DS3_LOD_CHUNKS) and each instance of an instanced object, and an instance wholly outside the view left out. A
++/// "Hidden parts:" line every 600 frames.
++struct Ds3HiddenParts {
++    u32 since = ~0u;
++    u64 instances = 0, instances_hidden = 0, instances_outside = 0, blocks = 0, blocks_hidden = 0;
++
++    static bool On() {
++        static const bool on = [] {
++            const char* env = std::getenv("DS3_HIDDEN_PARTS");
++            return env && env[0] == '1';
++        }();
++        return on;
++    }
++    void Tick(u32 frame) {
++        if (since == ~0u) {
++            since = frame;
++        }
++        if (frame - since < 600) {
++            return;
++        }
++        const double n = frame - since;
++        std::printf("Hidden parts: a frame %.1f instances, %.1f hidden, %.1f outside the view; %.1f blocks in view, %.1f "
++                    "hidden\n",
++                    double(instances) / n, double(instances_hidden) / n, double(instances_outside) / n,
++                    double(blocks) / n, double(blocks_hidden) / n);
++        std::fflush(stdout);
++        *this = {};
++        since = frame;
++    }
++};
++
++/// Whether every point lies beyond one side of the view or behind the eye (the margin of Ds3LodGen::PickChunks).
++bool Ds3OutOfView(std::span<const std::array<double, 3>> points, const std::array<float, 3>& camera,
++                  const std::array<float, 16>& clip) {
++    std::array<u32, 5> outside{};
++    for (const auto& point : points) {
++        const std::array<double, 3> p{point[0] - camera[0], point[1] - camera[1], point[2] - camera[2]};
++        const auto row = [&](u32 r) { return clip[r] * p[0] + clip[r + 1] * p[1] + clip[r + 2] * p[2] + clip[r + 3]; };
++        const double x = row(0), y = row(4), w = row(12), margin = 0.02 * std::abs(w) + 0.05;
++        outside[0] += x < -w - margin;
++        outside[1] += x > w + margin;
++        outside[2] += y < -w - margin;
++        outside[3] += y > w + margin;
++        outside[4] += w < -0.05;
++    }
++    return std::find(outside.begin(), outside.end(), u32(points.size())) != outside.end();
++}
++
++} // namespace
++
+ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw* prepared, u32 index_offset,
+                             u32 instance_base, const CullDraw& cull) {
+     // DS3 port (0220, DS3_LOD_GEN; vk_ds3_lod_gen.h): world G-buffer draws (5 colour targets and a depth) of the
+@@ -11926,7 +11993,7 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+         }
+     }
+     const bool skinned = lod.Characters() && vs.pgm_hash == 0x77b72e89ull;
+-    if (!map_piece && vs.pgm_hash != 0xfd44ce67ull && more == 0 && !skinned) {
++    if (!map_piece && vs.pgm_hash != 0xfd44ce67ull && more == 0 && !skinned && !Ds3LodMore(vs.pgm_hash)) {
+         // 0269: with DS3_CLUSTER_CULL_MORE on, the world G-buffer's vs 816dc7d0 and 83c75fb3 when not covered say their
+         // vertex layout once (0270: 816dc7d0 is covered when the switch names it).
+         if (Ds3ClusterCull::MoreCovered() != 0 && ds3_cull && targets == 5 && !character &&
+@@ -12126,9 +12193,32 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+     // 0226: a candidate's corners and rows from fully checked bounds (CPU and GPU writes, the sample): clusters are
+     // left out only on those, as 0219 leaves draws out. A failed check draws it whole (its source changed: the LOD
+     // worker reads it again) and the level is chosen on the cached boxes as before.
+-    CullResult::Status corner_status = CullBounds::Get()->WorldCorners(
+-        mesh, view, ds3_instance_bases, frame, cluster_candidate, gpu_written, ds3_lod_corners, per_base,
+-        lod.ClusterFrame(frame) || cluster_candidate ? &ds3_cluster_matrices : nullptr);
++    // bonfire (DS3_HIDDEN_PARTS): parts are left out on fully checked bounds only, as 0219 leaves draws out.
++    static Ds3HiddenParts parts;
++    if (Ds3HiddenParts::On()) {
++        parts.Tick(frame);
++    }
++    bool hide_parts = Ds3HiddenParts::On() && !cluster_candidate && ds3_hidden && targets == 5 && !character &&
++                      ds3_hidden->GetMode() == Ds3HiddenSkip::Mode::Skip &&
++                      ds3_hidden->Usable() == Ds3HiddenSkip::Doubt::None && !(cull.blockers & CullOcclusionBlockers) &&
++                      (!map_piece || !levels->chunks.empty());
++    auto* const matrices_out =
++        lod.ClusterFrame(frame) || cluster_candidate || !levels->chunks.empty() ? &ds3_cluster_matrices : nullptr;
++    CullResult::Status corner_status =
++        CullBounds::Get()->WorldCorners(mesh, view, ds3_instance_bases, frame, cluster_candidate || hide_parts,
++                                        gpu_written, ds3_lod_corners, per_base, matrices_out);
++    if (hide_parts && corner_status != CullResult::Ok) {
++        hide_parts = false;
++        corner_status = CullBounds::Get()->WorldCorners(mesh, view, ds3_instance_bases, frame, false, gpu_written,
++                                                        ds3_lod_corners, per_base, matrices_out);
++    }
++    const Ds3LodGen::Occluded part_hidden = [this, &view](std::span<const std::array<double, 3>> points) {
++        Ds3HiddenSkip::Doubt why{};
++        const bool hidden = ds3_hidden->Test(points, u32(points.size()), view.camera, view.projection, why) ==
++                            Ds3HiddenSkip::Verdict::Hidden;
++        parts.blocks_hidden += hidden;
++        return hidden;
++    };
+     const bool cluster_bounds = cluster_candidate && corner_status == CullResult::Ok;
+     if (cluster_candidate && corner_status != CullResult::Ok) {
+         if (corner_status == CullResult::Changed) {
+@@ -12186,12 +12276,27 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+     struct Run {
+         u32 level, first, count;
+     };
+-    std::array<Run, std::tuple_size_v<decltype(ds3_lod_runs)>> runs{};
++    std::array<Run, Ds3LodGen::MaxRuns> runs{};
+     u32 num_runs = 0;
+     u32 finest = ~0u;
+     bool too_many = false;
+     const std::span<const std::array<double, 3>> corners{ds3_lod_corners};
++    bool gap = false; // bonfire (DS3_HIDDEN_PARTS): an instance was left out since the last run
+     for (u32 b = 0; b < bases; ++b) {
++        if (hide_parts && !map_piece) {
++            const auto own = corners.subspan(size_t(b) * per_base, per_base);
++            Ds3HiddenSkip::Doubt why{};
++            const bool outside = Ds3OutOfView(own, view.camera, view.projection);
++            const bool hidden = !outside && ds3_hidden->Test(own, per_base, view.camera, view.projection, why) ==
++                                                Ds3HiddenSkip::Verdict::Hidden;
++            ++parts.instances;
++            parts.instances_outside += outside;
++            parts.instances_hidden += hidden;
++            if (outside || hidden) {
++                gap = true;
++                continue;
++            }
++        }
+         // 0269: a newly covered shader (DS3_CLUSTER_CULL_MORE) always at the original: the cull alone is exact.
+         const u32 level = more != 0 ? 0u
+                                     : lod.Pick(*levels, corners.subspan(size_t(b) * per_base, per_base), view.camera,
+@@ -12199,10 +12304,15 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+         finest = std::min(finest, level);
+         const u32 first = map_piece ? 0 : b;
+         const u32 count = map_piece ? instances : 1;
+-        if (num_runs && runs[num_runs - 1].level == level) {
++        lod.NoteSize(map_piece, u64(level ? levels->levels[level - 1].count : regs.num_indices) * count); // bonfire
++        if (num_runs && runs[num_runs - 1].level == level &&
++            (map_piece || runs[num_runs - 1].first + runs[num_runs - 1].count == first)) {
+             runs[num_runs - 1].count += count;
+         } else if (num_runs < runs.size()) {
+             runs[num_runs++] = {level, first, count};
++        } else if (gap || hide_parts) { // the last run reaches this one, at the finer of their levels
++            auto& last = runs[num_runs - 1];
++            last = {std::min(last.level, level), last.first, first + count - last.first};
+         } else {
+             too_many = true;
+         }
+@@ -12211,6 +12321,10 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+         num_runs = 1;
+         runs[0] = {finest, 0, instances};
+     }
++    if (num_runs == 0) { // bonfire: every instance hidden or outside: nothing to draw
++        ds3_lod_num_runs = 0;
++        return true;
++    }
+     part_end(Ds3LodGen::Part::Pick); // 0317 (the CPU-only test of a sampled frame, DS3_CLUSTER_CULL=2, counts here)
+     u64 indices_after = 0, invocations_after = 0;
+     u32 swapped = 0;
+@@ -12227,7 +12341,7 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+         }
+     }
+     const bool packed = levels->compact && ds3_lod_streams != 0; // bonfire: the original too is drawn packed
+-    if ((swapped || packed) && lod.GetMode() == Ds3LodGen::Mode::Draw && lod.LiveOn()) {
++    if ((swapped || packed || gap) && lod.GetMode() == Ds3LodGen::Mode::Draw && lod.LiveOn()) {
+         for (u32 r = 0; r < num_runs; ++r) {
+             const auto& run = runs[r];
+             if (run.level == 0 && !packed) {
+@@ -12239,6 +12353,32 @@ bool Rasterizer::Ds3LodDraw(const GraphicsPipeline* pipeline, const PreparedDraw
+             }
+         }
+         ds3_lod_num_runs = num_runs;
++        ds3_lod_partial = gap;
++        // bonfire (DS3_LOD_CHUNKS): a large map piece in blocks, unless one level of the whole draws less.
++        if (map_piece && packed && !levels->chunks.empty()) {
++            std::array<Ds3LodGen::ChunkPick, Ds3LodGen::MaxChunks> picks;
++            const bool placed = per_base == 8 && ds3_cluster_matrices.size() == 1;
++            const u32 count = lod.PickChunks(*levels, placed ? &ds3_cluster_matrices[0] : nullptr, view.camera,
++                                             view.projection, xscale, yscale, px, picks,
++                                             hide_parts ? &part_hidden : nullptr);
++            parts.blocks += count;
++            u64 sum = 0;
++            for (u32 c = 0; c < count; ++c) {
++                sum += levels->chunks[picks[c].chunk].levels[picks[c].level].count;
++            }
++            constexpr u64 DrawWorth = 300; // indices another draw may cost
++            const u32 whole = runs[0].level;
++            if (whole == 0 || levels->levels[whole - 1].count > sum + DrawWorth * (count - 1)) {
++                for (u32 c = 0; c < count; ++c) {
++                    const auto& level = levels->chunks[picks[c].chunk].levels[picks[c].level];
++                    ds3_lod_runs[c] = {levels->buffer, level.offset, levels->type, level.count,
++                                       0,              instances,    true,         level.vertices};
++                }
++                ds3_lod_num_runs = count;
++                lod.NoteChunks(u32(levels->chunks.size()), count, indices_after, sum * instances);
++                indices_after = sum * instances;
++            }
++        }
+     }
+     // DS3 port (0226, DS3_CLUSTER_CULL=1|3; vk_ds3_cluster_cull.h): the GPU cluster cull, at level 0 only (a draw 0220
+     // swaps to a generated level, any of its instances, draws the level whole). Each instance record's rows (a map
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index e8a2cd5..be9ab4a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -777,7 +777,8 @@ private:
+     /// bonfire (DS3_LOD_COMPACT): the draw's per-vertex bindings (bit per binding), each one's byte in the record.
+     u32 ds3_lod_streams = 0;
+     std::array<u32, 32> ds3_lod_stream_at{};
+-    std::array<Ds3LodRun, 8> ds3_lod_runs{};
++    bool ds3_lod_partial = false; ///< bonfire (DS3_HIDDEN_PARTS): the runs leave some of the draw's instances out
++    std::array<Ds3LodRun, 16> ds3_lod_runs{}; ///< bonfire: 16 (Ds3LodGen::MaxChunks), 8 of them for instances
+     u32 ds3_lod_num_runs = 0;
+     std::vector<std::array<double, 3>> ds3_lod_corners;
+     std::vector<std::array<float, 12>> ds3_cluster_matrices; ///< 0223: DS3_CLUSTER_CULL's rows per instance
+-- 
+2.56.1
+

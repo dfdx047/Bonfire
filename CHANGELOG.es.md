@@ -18,7 +18,7 @@
 - **Actualización 1.03 de Dark Souls III desde el lanzador:** elige el `.PKG` de la actualización en Juegos > Dark Souls III. Queda junto al juego sin cambiar sus archivos, y se puede desactivar o quitar. El APK incluye el código de las versiones 1.00 y 1.03.
 - **Dark Souls III en portugués de Brasil:** textos, objetos, diálogos y menús, traducidos para Bonfire. El idioma se cambia en la página del juego. Los archivos del juego no cambian.
 - **Partidas de todos los juegos:** Más > Partidas exporta e importa el progreso de cada juego, con una carpeta tuya para cada uno y copia automática al salir, si quieres. Antes de importar se guardan las partidas actuales.
-- **Dark Souls III más rápido en Mali:** en el Poco X6 Pro la misma escena pasó de 13,7 a 17,8 FPS. Las ramas finas muy lejanas pueden desaparecer. Aún no llega a 30.
+- **Dark Souls III más rápido en Mali:** en el Poco X6 Pro la misma escena pasó de 13,7 a unos 24 FPS: lo que queda oculto tras el escenario ya no se dibuja y los modelos lejanos son más ligeros. Las ramas finas muy lejanas pueden desaparecer. Aún no llega a 30.
 - **Dark Souls III más frío:** el límite de FPS baja por escalones cuando el dispositivo se calienta y vuelve cuando se enfría. Hay una opción de 40 FPS en las pantallas que la admiten.
 
 ### Correcciones (Issues y Comunidad)

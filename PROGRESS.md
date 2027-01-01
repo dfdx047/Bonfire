@@ -2,6 +2,20 @@
 
 > Memória do trabalho autônomo. Se a sessão reiniciar, continuar a partir daqui.
 
+
+## 2027-01-01 — DS3 na Mali (Poco X6 Pro) e no RP5: geometria escondida
+
+Cena: Cemitério, 640×360, save de teste, APK de depuração. Valores por quadro, contadores da própria GPU.
+
+- **Resultado, A-B-A sem opção manual:** 24,72 → 21,30 → 24,45 FPS (novo, antigo, novo; 37–39 °C). Ciclos da GPU 21,5 M contra 25,3 M. Andando e girando a câmera: 22,6–27,6 FPS.
+- **O que mudou (patch 0009, ligado só na Mali e fora de aparelho com pouca memória):** teste de ocultação por desenho, por bloco do mapa (`DS3_LOD_CHUNKS=9000`) e por instância (`DS3_HIDDEN_PARTS`): 959 de 1853 instâncias e ~280 blocos por quadro. Níveis também para vs 99bab602 (222.756 índices × 9, toda escondida nesta cena).
+- **Imagem:** parado, só mudam nuvens, névoa e respiração. Em movimento (vídeo de 32 s), busca com compensação de movimento não achou peça que suma por um quadro.
+- **Lição (lápides):** os níveis extras simplificavam sem olhar as normais e as lápides ficavam com luz de objeto redondo. Agora pesam as normais e só entram até 1 px de erro.
+- **Lição (medida):** toda mudança na receita dos níveis refaz ~200 malhas no primeiro uso, o que rouba 1–2 FPS. Só vale a segunda rodada.
+- **Descartado:** dividir o G-buffer em partes para sobrepor vértices e pixels (23,5 contra 22,9 FPS, com mais ciclos); código retirado.
+- **Teto:** a GPU do Poco não passa de ~593 M ciclos/s, com limite de resfriamento 40 informado pelo sistema mesmo fria e o modo Desempenho do HyperOS desligado. 30 FPS pedem ≤ 19,8 M ciclos por quadro.
+- **RP5 (Adreno 650):** abre, entra no mundo, 26,3 / 25,8 FPS sem limite de FPS; GPU a 905 MHz e 97% de uso. Sem folhagem 26,6: não compensa tirar.
+
 ## Atualização — Hotfix v0.6.2 (Blindagem Motor DS3, Conquistas DS3, Notificação de Atualização, ADPF em Todos os Jogos e Triagem Discord/Issues — 2026-12-17)
 
 - **Relatório completo:** [`reports/15-hotfix-0.6.2-motor-ds3.md`](file:///home/dfdx047/AndroidStudioProjects/DarkSoulsAndroid/reports/15-hotfix-0.6.2-motor-ds3.md).
