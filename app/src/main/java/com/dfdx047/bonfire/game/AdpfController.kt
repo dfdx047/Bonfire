@@ -222,8 +222,10 @@ class AdpfController @JvmOverloads constructor(
         val phm = appCtx.getSystemService(PerformanceHintManager::class.java) ?: return
         val selfTids = discoverThreadIds(Process.myPid())
         val childPid = runCatching { childPidProvider() }.getOrDefault(0)
+        // O jogo em outro processo (DS3) vem primeiro: as 12 vagas eram todas da launcher, e o sistema, vendo threads
+        // quase paradas, deixava CPU e GPU em relogio baixo.
         val combinedTids = if (childPid > 0 && childPid != Process.myPid()) {
-            (selfTids + discoverThreadIds(childPid)).distinct().take(MAX_HINT_TIDS).toIntArray()
+            (discoverThreadIds(childPid) + selfTids).distinct().take(MAX_HINT_TIDS).toIntArray()
         } else {
             selfTids
         }
@@ -235,6 +237,7 @@ class AdpfController @JvmOverloads constructor(
             val ok = runCatching { existing.setThreads(combinedTids) }.isSuccess
             if (ok) {
                 activeTids = combinedTids
+                AppLog.i("adpf", "ADPF threads (${game.id}): ${describeThreads(combinedTids)}")
                 return
             }
             if (childPid > 0 && selfTids.isNotEmpty()) {
@@ -247,15 +250,11 @@ class AdpfController @JvmOverloads constructor(
 
         runCatching { existing?.close() }
         hintSession = null
-        val created = createSession(phm, combinedTids)
-            ?: if (childPid > 0 && selfTids.isNotEmpty()) createSession(phm, selfTids) else null
+        val created = createSession(phm, combinedTids)?.let { it to combinedTids }
+            ?: if (childPid > 0 && selfTids.isNotEmpty()) createSession(phm, selfTids)?.let { it to selfTids } else null
         if (created != null) {
-            hintSession = created
-            activeTids = if (childPid > 0 && combinedTids.size != selfTids.size) {
-                combinedTids
-            } else {
-                selfTids
-            }
+            hintSession = created.first
+            activeTids = created.second
         }
     }
 
@@ -295,7 +294,12 @@ class AdpfController @JvmOverloads constructor(
         // Na ordem: as vagas sao poucas (12), e as primeiras linhas sao as threads que seguram o quadro. O comm do
         // Linux tem 15 letras ("HighGraphics..." e "Main XThread..." chegam cortados).
         private val THREAD_RANKS = listOf(
-            listOf("gpu commands", "highgraphics", "main xthread", "ds1-pc", "bbgpu", "bb-probe"),
+            listOf(
+                "gpu commands", "highgraphics", "main xthread", "ds1-pc", "bbgpu", "bb-probe",
+                // DS3: a thread principal do jogo leva o nome do executavel.
+                "libbbprobe", "gxrenderthread", "shadps4:gpucomm", "bb:drawrec", "bb:vkrecorder", "bb:present",
+                "fd4jobworker:1",
+            ),
             listOf("audio", "xma"),
             listOf("sdl", "bbpresent", "bbcpu", "dxvk-submit", "dxvk-queue", "dxvk-cs"),
             listOf("gpu", "xthread", "dxvk", "render", "worker"),
